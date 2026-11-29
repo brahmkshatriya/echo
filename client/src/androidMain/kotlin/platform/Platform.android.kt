@@ -4,20 +4,22 @@ import android.content.ClipData
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.imeAnimationSource
-import androidx.compose.foundation.layout.imeAnimationTarget
+import android.view.PointerIcon as AndroidPointerIcon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
@@ -40,10 +42,6 @@ actual val hasTouchInput: State<Boolean>
     }
 
 @Composable
-actual fun imeAnimationInsetsOrNull(): Pair<WindowInsets, WindowInsets>? =
-    WindowInsets.imeAnimationSource to WindowInsets.imeAnimationTarget
-
-@Composable
 actual fun KeepScreenAwake(enabled: Boolean) {
     val view = LocalView.current
     DisposableEffect(view, enabled) {
@@ -51,6 +49,14 @@ actual fun KeepScreenAwake(enabled: Boolean) {
         if (enabled) view.keepScreenOn = true
         onDispose { if (enabled) view.keepScreenOn = wasKeepingScreenOn }
     }
+}
+
+@Composable
+internal actual fun Modifier.hidePlayerCursor(hidden: Boolean): Modifier {
+    val icon = remember {
+        PointerIcon(AndroidPointerIcon.create(createBitmap(1, 1), 0f, 0f))
+    }
+    return pointerHoverIcon(if (hidden) icon else PointerIcon.Default, overrideDescendants = hidden)
 }
 
 actual suspend fun Clipboard.setPlainText(text: String) {

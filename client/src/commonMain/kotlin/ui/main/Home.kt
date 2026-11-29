@@ -2,7 +2,6 @@ package dev.brahmkshatriya.echo.app.ui.main
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -59,9 +60,13 @@ import dev.brahmkshatriya.echo.app.ui.components.BetterImage
 import dev.brahmkshatriya.echo.app.ui.components.CircleCutoutShape
 import dev.brahmkshatriya.echo.app.ui.components.FastScrollbar
 import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
+import dev.brahmkshatriya.echo.app.ui.components.isCompactListWindow
+import dev.brahmkshatriya.echo.app.ui.components.listHeader
 import dev.brahmkshatriya.echo.app.ui.components.materialGroup
+import dev.brahmkshatriya.echo.app.ui.components.rememberCompactListHeaders
 import dev.brahmkshatriya.echo.app.ui.components.rememberScrollbarThumbMover
 import dev.brahmkshatriya.echo.app.ui.components.scrollbarState
+import dev.brahmkshatriya.echo.app.ui.components.stickyHeaderEdgeMask
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
@@ -156,7 +161,14 @@ fun Header(i: String) {
 
 @Composable
 fun Home() {
-    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(rememberTopAppBarState())
+    val compactWindow = isCompactListWindow()
+    val showAccountInTopBar = useBottomNavigationBar()
+    val appBarState = rememberTopAppBarState()
+    val scrollBehavior = if (compactWindow) {
+        TopAppBarDefaults.exitUntilCollapsedScrollBehavior(appBarState)
+    } else {
+        TopAppBarDefaults.enterAlwaysScrollBehavior(appBarState)
+    }
     Scaffold(
         modifier = Modifier.fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -202,28 +214,7 @@ fun Home() {
                     }
                 },
                 actions = {
-                    Box(
-                        contentAlignment = Alignment.BottomEnd,
-                        modifier = Modifier.padding(top = 8.dp)
-                    ) {
-                        IconButton(
-                            onClick = { },
-                            shapes = IconButtonDefaults.shapes(),
-                            modifier = Modifier
-                        ) {
-                            BetterImage(
-                                model = { "https://avatars.githubusercontent.com/u/69040506" },
-                                "Shivam",
-                                modifier = Modifier.clip(CircleCutoutShape(16.dp, 2.dp, 2.dp))
-                                    .padding(4.dp).clip(Circle.toShape())
-                            )
-                        }
-                        BetterImage(
-                            model = { "https://play-lh.googleusercontent.com/7ynvVIRdhJNAngCg_GI7i8TtH8BqkJYmffeUHsG-mJOdzt1XLvGmbsKuc5Q1SInBjDKN" },
-                            "Spotify",
-                            modifier = Modifier.padding(8.dp).size(12.dp).clip(Circle.toShape())
-                        )
-                    }
+                    if (showAccountInTopBar) AccountSwitcher(Modifier.padding(top = 8.dp))
                 },
                 scrollBehavior = scrollBehavior,
                 contentPadding = TopAppBarDefaults.ContentPadding
@@ -235,11 +226,12 @@ fun Home() {
     ) { innerPadding ->
         Box(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
             val listState = rememberLazyListState()
+            val headerPinning = rememberCompactListHeaders(listState, compactWindow)
+            val headerOffset = if (headerPinning != null) headerPinning::offset else null
             val scrollbarState = listState.scrollbarState(
                 itemsAvailable = HomeScrollableItems,
                 itemIndex = { homeScrollbarItemIndex(it.index) },
                 isScrollbarItem = { it.contentType != HomeHeaderContentType },
-                itemSize = { it.size }
             )
 
             val backStack = LocalMainBackStack.current
@@ -249,13 +241,29 @@ fun Home() {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .then(headerPinning?.scrollModifier ?: Modifier),
             ) {
+                val pinHeaders = headerPinning?.pinned ?: true
                 (0..4).forEach { i ->
-                    stickyHeader("Header $i", HomeHeaderContentType) {
-                        Header(i.toString())
+                    val headerKey = "Header $i"
+                    listHeader(headerKey, HomeHeaderContentType, pinHeaders) {
+                        Box(
+                            (headerPinning?.measureModifier ?: Modifier)
+                                .stickyHeaderEdgeMask(
+                                    listState,
+                                    headerKey,
+                                    headerOffset = headerOffset
+                                )
+                        ) {
+                            Header(i.toString())
+                        }
                     }
-                    materialGroup(listState) {
+                    materialGroup(
+                        listState,
+                        stickyHeaderOffset = headerOffset,
+                        minimumViewportTopPadding = if (compactWindow) 8.dp else null,
+                    ) {
                         (0..10).forEach {
                             card(
                                 modifier = Modifier.padding(horizontal = 8.dp),
@@ -281,7 +289,6 @@ fun Home() {
                     .align(Alignment.TopEnd),
                 state = scrollbarState,
                 scrollInProgress = listState.isScrollInProgress,
-                orientation = Orientation.Vertical,
                 onThumbMoved = rememberScrollbarThumbMover(
                     itemsAvailable = HomeScrollableItems,
                     itemSize = {
@@ -294,5 +301,28 @@ fun Home() {
                 }
             )
         }
+    }
+}
+
+@Composable
+internal fun AccountSwitcher(modifier: Modifier = Modifier) {
+    Box(modifier, contentAlignment = Alignment.BottomEnd) {
+        IconButton(
+            onClick = { },
+            shapes = IconButtonDefaults.shapes(),
+            modifier = Modifier.semantics { contentDescription = "Switch account" },
+        ) {
+            BetterImage(
+                model = { "https://avatars.githubusercontent.com/u/69040506" },
+                contentDescription = "Shivam",
+                modifier = Modifier.clip(CircleCutoutShape(16.dp, 2.dp, 2.dp))
+                    .padding(4.dp).clip(Circle.toShape()),
+            )
+        }
+        BetterImage(
+            model = { "https://play-lh.googleusercontent.com/7ynvVIRdhJNAngCg_GI7i8TtH8BqkJYmffeUHsG-mJOdzt1XLvGmbsKuc5Q1SInBjDKN" },
+            contentDescription = "Spotify",
+            modifier = Modifier.padding(8.dp).size(12.dp).clip(Circle.toShape()),
+        )
     }
 }

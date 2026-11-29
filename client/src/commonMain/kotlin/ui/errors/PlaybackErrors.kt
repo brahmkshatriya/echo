@@ -1,30 +1,34 @@
 package dev.brahmkshatriya.echo.app.ui.errors
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.brahmkshatriya.echo.app.platform.setPlainText
+import dev.brahmkshatriya.echo.app.playback.PlaybackError
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
+import dev.brahmkshatriya.echo.app.ui.components.materialGroup
+import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
+import echo.client.generated.resources.ic_content_copy
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
@@ -59,9 +63,9 @@ fun PlaybackErrors(
     startPadding: androidx.compose.ui.unit.Dp,
     endPadding: androidx.compose.ui.unit.Dp,
     bottomPadding: androidx.compose.ui.unit.Dp,
+    onViewError: (PlaybackError) -> Unit,
 ) {
-    var detailsTitle by rememberSaveable { mutableStateOf<String?>(null) }
-    var detailsTrace by rememberSaveable { mutableStateOf("") }
+    val viewError by rememberUpdatedState(onViewError)
     LaunchedEffect(session, sheet.snackBarHostState) {
         snapshotFlow { session.pendingErrors.firstOrNull() }
             .filterNotNull()
@@ -73,11 +77,8 @@ fun PlaybackErrors(
                         withDismissAction = true,
                         duration = SnackbarDuration.Long,
                     )
-                if (result == SnackbarResult.ActionPerformed) {
-                    detailsTitle = error.title
-                    detailsTrace = error.details
-                }
                 session.dismissError(error.id)
+                if (result == SnackbarResult.ActionPerformed) viewError(error)
             }
     }
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
@@ -105,13 +106,17 @@ fun PlaybackErrors(
         val fallbackExpandedBottom =
             constraints.maxHeight - safeBottom.roundToPx() - 64.dp.roundToPx() - gap
         layout(constraints.maxWidth, constraints.maxHeight) {
+            if (child.height == 0) {
+                child.placeRelative(start, baseBottom)
+                return@layout
+            }
             val progress = sheet.progressState.value
             val tickerTop = anchors.tickerBounds[session.currentEntryId]?.top
             val expandedBottom =
                 tickerTop
                     ?.takeIf {
                         it >= child.height + safeTop.roundToPx() + gap &&
-                            it <= constraints.maxHeight
+                                it <= constraints.maxHeight
                     }
                     ?.minus(gap)
                     ?.roundToInt() ?: fallbackExpandedBottom
@@ -126,9 +131,6 @@ fun PlaybackErrors(
             child.placeRelative(start, y)
         }
     }
-    detailsTitle?.let { title ->
-        ErrorDetailsPage(title, detailsTrace, onBack = { detailsTitle = null })
-    }
 }
 
 @Composable
@@ -138,6 +140,7 @@ private fun PlaybackErrorSnackbar(data: SnackbarData) {
     val colors = if (appColors.surface.luminance() < 0.5f) appColors else fallbackColors
     MaterialTheme(colorScheme = colors) {
         Snackbar(
+            shape = MaterialTheme.shapes.large,
             containerColor = colors.surfaceContainerHigh,
             contentColor = colors.onSurface,
             actionOnNewLine = true,
@@ -175,51 +178,78 @@ private fun PlaybackErrorSnackbar(data: SnackbarData) {
 }
 
 @Composable
-private fun ErrorDetailsPage(title: String, details: String, onBack: () -> Unit) {
+internal fun ErrorDetailsPage(title: String, details: String, onBack: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    Dialog(
-        onDismissRequest = onBack,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Scaffold(
-                topBar = {
-                    TopAppBar(
-                        title = { Text("Playback error") },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    painterResource(Res.drawable.ic_back),
-                                    contentDescription = "Back",
-                                )
-                            }
-                        },
-                        actions = {
-                            TextButton(
-                                onClick = { scope.launch { clipboard.setPlainText(details) } }
-                            ) {
-                                Text("Copy")
-                            }
-                        },
+        Scaffold(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0.dp),
+            topBar = {
+                TopAppBar(
+                    title = { Text("Playback error") },
+                    expandedHeight = 56.dp,
+                    windowInsets = WindowInsets(0.dp),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    navigationIcon = {
+                        IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
+                            Icon(
+                                painterResource(Res.drawable.ic_back),
+                                contentDescription = "Back",
+                            )
+                        }
+                    },
+                )
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = { scope.launch { clipboard.setPlainText(details) } },
+                ) {
+                    Icon(
+                        painterResource(Res.drawable.ic_content_copy),
+                        contentDescription = "Copy error details",
                     )
                 }
-            ) { padding ->
-                SelectionContainer {
-                    Column(
-                        Modifier.fillMaxSize()
-                            .padding(padding)
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Text(title, style = MaterialTheme.typography.headlineSmall)
+            },
+        ) { padding ->
+            val listState = rememberLazyListState()
+            val cardColors = CardDefaults.cardColors(containerColor = LocalSurfaceColor.current)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .padding(bottom = 8.dp),
+                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp),
+            ) {
+                item(key = "error-title") {
+                    SelectionContainer {
                         Text(
-                            details,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
+                            title,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                .semantics { heading() },
+                            style = MaterialTheme.typography.titleLarge,
                         )
                     }
+                }
+                materialGroup(listState) {
+                    card(key = "error-details", contentType = "error-details", colors = cardColors) {
+                        SelectionContainer {
+                            Text(
+                                details,
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+                }
+                item(key = "copy-button-spacing") {
+                    Spacer(Modifier.height(80.dp))
                 }
             }
         }

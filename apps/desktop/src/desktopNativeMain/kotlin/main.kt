@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -27,15 +28,17 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.TitleBar
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.materialkolor.PaletteStyle
-import com.materialkolor.dynamicColorScheme
 import com.materialkolor.dynamiccolor.ColorSpec
-import com.skydoves.landscapist.image.LocalLandscapist
+import com.materialkolor.material3.dynamicColorScheme
+import dev.brahmkshatriya.echo.app.platform.LocalWindowFullscreenControl
+import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
 import dev.brahmkshatriya.echo.app.playback.createPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.App
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
@@ -70,6 +73,21 @@ fun main() = application {
             position = WindowPosition.Aligned(Alignment.Center),
             size = DpSize((960 * InitialDensityMultiplier).dp, (640 * InitialDensityMultiplier).dp),
         )
+    val fullscreenControl = remember(windowState) {
+        var placementBeforeFullscreen = WindowPlacement.Floating
+        WindowFullscreenControl(
+            isFullscreen = derivedStateOf { windowState.placement == WindowPlacement.Fullscreen },
+            toggle = {
+                val placement = windowState.placement
+                if (placement == WindowPlacement.Fullscreen) {
+                    windowState.placement = placementBeforeFullscreen
+                } else {
+                    placementBeforeFullscreen = placement
+                    windowState.placement = WindowPlacement.Fullscreen
+                }
+            },
+        )
+    }
     Window(
         onCloseRequest = { exitApplication() },
         state = windowState,
@@ -77,10 +95,16 @@ fun main() = application {
         icon = painterResource(Res.drawable.compose_multiplatform),
         titleBar = TitleBar.Auto(foreground = if (isDarkTheme) Color.White else Color.Black),
         onKeyEvent = { event ->
-            if (event.key != Key.Escape) false
-            else {
-                if (event.type == KeyEventType.KeyDown) escapeNavigationInput.back()
-                true
+            when (event.key) {
+                Key.Escape -> {
+                    if (event.type == KeyEventType.KeyDown) escapeNavigationInput.back()
+                    true
+                }
+                Key.F11 -> {
+                    if (event.type == KeyEventType.KeyUp) fullscreenControl.toggle()
+                    true
+                }
+                else -> false
             }
         },
     ) {
@@ -94,6 +118,7 @@ fun main() = application {
         val dynamicTheme =
             accentColor?.let {
                 dynamicColorScheme(
+                    seedColor = it,
                     primary = it,
                     isDark = isDarkTheme,
                     style = PaletteStyle.Rainbow,
@@ -104,7 +129,7 @@ fun main() = application {
             LocalCustomTheme provides dynamicTheme,
             LocalDensityMultiplier provides densityMultiplier,
             LocalPlaybackComponent provides playback,
-            LocalLandscapist provides playback.imageLoader,
+            LocalWindowFullscreenControl provides fullscreenControl,
         ) {
             Box(
                 Modifier.fillMaxSize().onCtrlScrollDensityChange {

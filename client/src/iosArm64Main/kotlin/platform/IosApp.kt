@@ -1,4 +1,4 @@
-package dev.brahmkshatriya.echo.app.ui
+package dev.brahmkshatriya.echo.app.platform
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitView
+import dev.brahmkshatriya.echo.app.ui.App
 import dev.brahmkshatriya.echo.app.ui.player.components.LocalAudioOutputPicker
 import dev.brahmkshatriya.kaudiooutput.AudioOutputs
 import dev.brahmkshatriya.kaudiooutput.createRoutePickerView

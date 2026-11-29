@@ -83,10 +83,10 @@ class EchoPlaybackService : MediaNotificationService() {
                 .distinctUntilChanged()
                 .collectLatest { playing ->
                     if (!playing) {
-                        if (focusHeld) abandonFocus()
+                        if (focusHeld || focusRequest != null) abandonFocus()
                         return@collectLatest
                     }
-                    if (!focusHeld && !requestFocus()) {
+                    if (!focusHeld && !requestFocusForPlayback()) {
                         session.pause()
                         session.reportError(
                             "Playback unavailable",
@@ -108,7 +108,10 @@ class EchoPlaybackService : MediaNotificationService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun requestFocus(): Boolean {
+    private fun requestFocusForPlayback(): Boolean {
+        val inCall = audio.mode.let {
+            it == AudioManager.MODE_IN_CALL || it == AudioManager.MODE_IN_COMMUNICATION
+        }
         val result =
             if (Build.VERSION.SDK_INT >= 26) {
                 val request =
@@ -119,6 +122,7 @@ class EchoPlaybackService : MediaNotificationService() {
                                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                 .build()
                         )
+                        .setAcceptsDelayedFocusGain(inCall)
                         .setOnAudioFocusChangeListener(focusListener)
                         .build()
                 focusRequest = request
@@ -130,14 +134,19 @@ class EchoPlaybackService : MediaNotificationService() {
                     AudioManager.AUDIOFOCUS_GAIN,
                 )
         focusHeld = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (focusHeld) session.engine.setDucking(1f)
-        return focusHeld
+        // An explicit Play during a call may mix with it. Keep the delayed request
+        // registered so Android grants normal focus when the call releases it.
+        val canPlay = focusHeld ||
+                (Build.VERSION.SDK_INT >= 26 && inCall && result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        if (canPlay) session.engine.setDucking(1f)
+        return canPlay
     }
 
     @Suppress("DEPRECATION")
     private fun abandonFocus() {
         if (Build.VERSION.SDK_INT >= 26) focusRequest?.let(audio::abandonAudioFocusRequest)
         else audio.abandonAudioFocus(focusListener)
+        focusRequest = null
         focusHeld = false
         session.engine.setDucking(1f)
     }

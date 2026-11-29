@@ -1,13 +1,11 @@
 package dev.brahmkshatriya.echo.app.ui.player.song
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -15,25 +13,30 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonColors
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialShapes
@@ -44,8 +47,9 @@ import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.FloatState
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -58,9 +62,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,25 +73,34 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.RoundedPolygon
+import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
+import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.ui.components.BetterImage
-import dev.brahmkshatriya.echo.app.ui.components.PolygonIconRipple
+import dev.brahmkshatriya.echo.app.ui.components.SwitchingIcon
+import dev.brahmkshatriya.echo.app.ui.components.TransparentIconButton
+import dev.brahmkshatriya.echo.app.ui.components.animatedButtonShape
 import dev.brahmkshatriya.echo.app.ui.components.animatedPolygonIconShape
 import dev.brahmkshatriya.echo.app.ui.errors.playerTickerAnchor
-import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerPadding
+import dev.brahmkshatriya.echo.app.ui.player.LocalKineticShapesEnabled
+import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerPresentation
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
-import dev.brahmkshatriya.echo.app.ui.player.artwork.PlayerArtwork
-import dev.brahmkshatriya.echo.app.ui.player.collapsedHorizontalPadding
-import dev.brahmkshatriya.echo.app.ui.player.components.QueueButton
+import dev.brahmkshatriya.echo.app.ui.player.PlayerButtonGroupInnerCornerRadius
+import dev.brahmkshatriya.echo.app.ui.player.PlayerPageNavDisplay
+import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationMode
+import dev.brahmkshatriya.echo.app.ui.player.QueueActionButtons
+import dev.brahmkshatriya.echo.app.ui.player.components.PlayerBarPlaybackContent
 import dev.brahmkshatriya.echo.app.ui.player.playerBottomBarControlSize
 import dev.brahmkshatriya.echo.app.ui.player.playerScrollFade
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.FullLyricsBottomFadeHeight
@@ -98,164 +112,131 @@ import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LyricsSelectionPillCont
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LyricsTicker
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LyricsTimingIndex
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.MotionLyrics
+import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.MotionLyricsTiming
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.NoLyricsTicker
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.lyricsEdgeFade
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.rememberMotionLyricsPosition
+import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerItemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemBackgroundColor
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import echo.client.generated.resources.Res
-import echo.client.generated.resources.ic_format_quotes
+import echo.client.generated.resources.ic_back
+import echo.client.generated.resources.ic_close_fullscreen
+import echo.client.generated.resources.ic_edit
+import echo.client.generated.resources.ic_info
 import echo.client.generated.resources.ic_keyboard_arrow_down
+import echo.client.generated.resources.ic_open_in_full
+import echo.client.generated.resources.ic_playlist_play
+import echo.client.generated.resources.ic_playlist_remove
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
+import kotlin.math.roundToInt
 
-private class PlayerHeroContentState(
-    val showLyrics: Boolean,
-    val showKineticShapes: Boolean,
-    val lyrics: Lyrics?,
-    val timingIndex: LyricsTimingIndex?,
-) {
-    override fun equals(other: Any?): Boolean {
-        if (
-            other !is PlayerHeroContentState ||
-                showLyrics != other.showLyrics ||
-                showKineticShapes != other.showKineticShapes
-        )
-            return false
-        if (!showLyrics) return true
-        return lyrics === other.lyrics && timingIndex === other.timingIndex
-    }
+private class PlayerLyricsContentState(val lyrics: Lyrics?, val timingIndex: LyricsTimingIndex?) {
+    override fun equals(other: Any?): Boolean =
+        other is PlayerLyricsContentState && lyrics === other.lyrics && timingIndex === other.timingIndex
 
-    override fun hashCode(): Int =
-        if (!showLyrics) {
-            if (showKineticShapes) 2 else 0
-        } else 31 + if (lyrics == null) 0 else 1
+    override fun hashCode(): Int = if (lyrics == null) 0 else 1
 }
 
-private data class PlayerHeroTransitionState(
-    val content: PlayerHeroContentState,
-    val chromeCollapsed: Boolean,
-)
-
-private class PlayerHeroGeometry(val timeline: ExpandedTimelineGeometry) {
+private class PlayerHeroGeometry(
+    private val timeline: ExpandedTimelineGeometry,
+    private val landscape: Boolean,
+) {
     var heightPx by mutableIntStateOf(0)
     var topBarHeightPx by mutableIntStateOf(0)
+    val expandedChromeHeightPx: Float
+        get() = if (landscape) 0f else timeline.expandedHeightPx.toFloat()
     val maxCoverHeightPx: Int
-        get() = (heightPx - topBarHeightPx - timeline.metadataHeightPx).coerceAtLeast(0)
+        get() = (heightPx - topBarHeightPx - if (landscape) 0 else timeline.metadataHeightPx)
+            .coerceAtLeast(0)
 
-    fun coverHeightPx(collapseProgress: Float): Float =
-        (heightPx - topBarHeightPx - timeline.visibleHeightPx(collapseProgress)).coerceAtLeast(0f)
+    fun coverHeightPx(collapseProgress: Float): Float {
+        val chromeHeight = if (landscape) 0f else timeline.visibleHeightPx(collapseProgress)
+        return (heightPx - topBarHeightPx - chromeHeight).coerceAtLeast(0f)
+    }
 
-    fun kineticHeightPx(collapseProgress: Float): Float {
+    fun kineticLyricsBottomInsetPx(collapseProgress: Float): Float {
+        if (landscape) return 0f
         val progress = collapseProgress.coerceIn(0f, 1f)
-        return (heightPx - timeline.visibleHeightPx(progress) * (1f - progress)).coerceAtLeast(0f)
+        return (timeline.visibleHeightPx(progress) * (1f - progress)).coerceIn(
+            0f,
+            heightPx.toFloat()
+        )
     }
 }
 
 @Composable
-fun PlayerHero(
+internal fun PlayerHero(
     media: PlayableMedia?,
     timelineState: PlayerTimelineState,
     isPlaying: Boolean,
-    bassLevel: FloatState,
     onSeek: (Float) -> Unit,
     timelineContent: @Composable (ExpandedTimelineGeometry, Boolean, Boolean, () -> Float) -> Unit,
     lyrics: Lyrics?,
     lyricsTimingIndex: LyricsTimingIndex?,
+    motionLyricsTiming: MotionLyricsTiming,
     showLyrics: Boolean,
     showKineticShapes: Boolean,
+    showQueue: Boolean,
+    queueCount: Int,
+    queueSummary: String,
+    onClearQueue: () -> Unit,
+    queueContent: @Composable (Boolean) -> Unit,
     pageActive: Boolean,
+    isCurrentItem: Boolean,
     immersiveContentActive: Boolean,
     @Suppress("ModifierParameter") transformModifier: Modifier,
+    chromeOffset: State<Int>,
+    heroOpacity: () -> Float,
     collapseTimelineRowsForLyrics: Boolean,
     onCollapseTimelineRowsForLyricsChange: (Boolean) -> Unit,
     onLyricsChromeInteraction: () -> Unit,
+    onLyricsScrollStateChanged: (ScrollableState?) -> Unit,
     onKineticShapesChromeClick: () -> Unit,
     userScrollEnabled: Boolean,
-    topPadding: Dp,
     viewportWidth: Dp,
-    onLargeArtworkClick: () -> Unit,
+    showCompactArtwork: Boolean,
+    onCompactArtworkChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    landscape: Boolean = false,
+    desktop: Boolean = false,
+    desktopChromeProgress: State<Float>? = null,
+    landscapeKineticOpacity: MutableState<(() -> Float)?>? = null,
 ) {
-    val immersiveMode = showLyrics || showKineticShapes
-    // One clock keeps artwork, immersive content and chrome aligned even
-    // when composing the incoming cover takes longer than a frame.
-    val heroTransition =
-        updateTransition(
-            targetState =
-                PlayerHeroTransitionState(
-                    content =
-                        PlayerHeroContentState(
-                            showLyrics,
-                            showKineticShapes,
-                            lyrics,
-                            lyricsTimingIndex,
-                        ),
-                    chromeCollapsed = immersiveMode && collapseTimelineRowsForLyrics,
-                ),
-            label = "Player hero mode",
-        )
-    val chromeCollapseProgress =
-        heroTransition.animateFloat(
-            transitionSpec = {
-                tween(LyricsModeTransitionDurationMs, easing = FastOutSlowInEasing)
-            },
-            label = "Lyrics player chrome collapse",
-        ) {
-            if (it.chromeCollapsed) 1f else 0f
-        }
-    val coverVisibility =
-        heroTransition.animateFloat(
-            transitionSpec = {
-                tween(
-                    if (!targetState.content.showLyrics && !targetState.content.showKineticShapes)
-                        LyricsModeTransitionDurationMs
-                    else LyricsModeTransitionDurationMs / 2,
-                    easing = FastOutSlowInEasing,
-                )
-            },
-            label = "Player cover visibility",
-        ) {
-            if (it.content.showLyrics || it.content.showKineticShapes) 0f else 1f
-        }
-    val lyricsVisibility =
-        heroTransition.animateFloat(
-            transitionSpec = {
-                tween(
-                    if (targetState.content.showLyrics) LyricsModeTransitionDurationMs
-                    else LyricsModeTransitionDurationMs / 2,
-                    easing = FastOutSlowInEasing,
-                )
-            },
-            label = "Full lyrics visibility",
-        ) {
-            if (it.content.showLyrics) 1f else 0f
-        }
-    val kineticVisibility =
-        heroTransition.animateFloat(
-            transitionSpec = {
-                tween(LyricsModeTransitionDurationMs, easing = FastOutSlowInEasing)
-            },
-            label = "Kinetic lyrics visibility",
-        ) {
-            if (it.content.showKineticShapes) 1f else 0f
-        }
-    var lyricsMounted by remember { mutableStateOf(false) }
-    var kineticMounted by remember { mutableStateOf(false) }
-    LaunchedEffect(showLyrics, showKineticShapes, pageActive) {
-        if (showLyrics && pageActive) lyricsMounted = true
-        if (showKineticShapes && pageActive) kineticMounted = true
+    val immersiveMode = !desktop && (showLyrics || showKineticShapes || showQueue)
+    val shaderMode = LocalPlayerItemTheme.current == SongItemTheme.Shader
+    val sheet = LocalPlayerSheet.current
+    // Let the shader shapes apply the hero fade on their own blended layer.
+    val heroFade = if (shaderMode) Modifier.graphicsLayer { alpha = heroOpacity() } else Modifier
+    val presentation = LocalPlayerPresentation.current
+    val artwork = checkNotNull(LocalSongPlayerArtwork.current)
+    // Chrome follows committed navigation only, never a predictive-back preview.
+    val chromeCollapseProgress = animateFloatAsState(
+        if (immersiveMode && collapseTimelineRowsForLyrics) 1f else 0f,
+        tween(LyricsModeTransitionDurationMs, easing = FastOutSlowInEasing),
+        label = "Player chrome collapse",
+    )
+    SideEffect {
+        artwork.chromeCollapseProgress = if (landscape) null else chromeCollapseProgress
+        artwork.desktopChromeProgress = desktopChromeProgress
     }
     val timelineGeometry = remember { ExpandedTimelineGeometry() }
-    val geometry = remember(timelineGeometry) { PlayerHeroGeometry(timelineGeometry) }
+    val geometry = remember(timelineGeometry, landscape) {
+        PlayerHeroGeometry(timelineGeometry, landscape)
+    }
+    val kineticState = if (landscape || desktop || !LocalKineticShapesEnabled.current.value) null
+        else remember(media?.artworkUri) { KineticShapesState() }
     val lyricsViewportHeight =
         remember(geometry, chromeCollapseProgress) {
             { geometry.coverHeightPx(chromeCollapseProgress.value) }
         }
-    var compactArtwork by remember { mutableStateOf(false) }
-
     val currentOnLyricsChromeInteraction by rememberUpdatedState(onLyricsChromeInteraction)
     val currentOnKineticShapesChromeClick by rememberUpdatedState(onKineticShapesChromeClick)
     val kineticShapesInteractionSource = remember { MutableInteractionSource() }
     val chromeInteractionModifier =
-        if (immersiveMode)
+        if (!landscape && immersiveMode)
             Modifier.pointerInput(Unit) {
                 awaitEachGesture {
                     var consumedByDescendant: Boolean
@@ -276,524 +257,813 @@ fun PlayerHero(
     Layout(
         modifier = modifier.then(if (immersiveMode) Modifier.clipToBounds() else Modifier),
         content = {
-            TopBar(media?.album, transformModifier)
-            Box(transformModifier.then(chromeInteractionModifier)) {
-                timelineContent(
-                    timelineGeometry,
-                    immersiveMode && collapseTimelineRowsForLyrics,
-                    compactArtwork,
-                    { chromeCollapseProgress.value },
-                )
-            }
-            Box(
-                Modifier.fillMaxSize().graphicsLayer {
-                    clip = true
-                    shape =
-                        PlayerViewportShape(geometry.kineticHeightPx(chromeCollapseProgress.value))
+            Box(if (landscape) Modifier else heroFade.then(transformModifier).then(chromeInteractionModifier)) {
+                if (!landscape) {
+                    timelineContent(
+                        timelineGeometry,
+                        immersiveMode && collapseTimelineRowsForLyrics,
+                        showCompactArtwork,
+                    ) { chromeCollapseProgress.value }
                 }
-            ) {
-                if ((showKineticShapes && pageActive) || kineticMounted)
-                    Box(
-                        Modifier.fillMaxSize()
-                            .retainedPlayerPage(
-                                kineticVisibility,
-                                compositingStrategy = CompositingStrategy.Offscreen,
+            }
+            PlayerPageNavDisplay(
+                presentation = presentation,
+                isCurrentItem = isCurrentItem,
+                isBackEnabled = immersiveContentActive && !presentation.lyricsSelectorMounted &&
+                        !presentation.overlayMounted,
+                blendKineticShapes = shaderMode || landscapeKineticOpacity != null,
+                modifier = Modifier.fillMaxSize(),
+            ) { page, pageOpacity ->
+                when (page) {
+                    PlayerPresentationMode.Cover -> Box(
+                        heroFade.fillMaxSize()
+                            .then(
+                                if (desktop) Modifier
+                                else Modifier.coverPageViewport(geometry, chromeCollapseProgress)
                             )
+                            .then(if (landscape) Modifier.clipToBounds() else Modifier),
+                        contentAlignment = if (landscape) Alignment.Center else Alignment.TopStart,
                     ) {
-                        Box(
-                            modifier =
-                                transformModifier
-                                    .fillMaxSize()
-                                    .clipToBounds()
-                                    .lyricsEdgeFade(
-                                        topFadeHeight = FullLyricsTopFadeHeight,
-                                        bottomFadeHeight = FullLyricsBottomFadeHeight,
-                                        viewportHeightPx = {
-                                            geometry.kineticHeightPx(chromeCollapseProgress.value)
-                                        },
-                                        backgroundColor = colorScheme.primaryContainer,
-                                    )
-                                    .clickable(
-                                        interactionSource = kineticShapesInteractionSource,
-                                        indication = null,
-                                        onClick = { currentOnKineticShapesChromeClick() },
-                                    )
-                        ) {
-                            KineticShapesBackground(
-                                bassLevel = bassLevel,
-                                artworkKey = media?.artworkUri.orEmpty(),
-                                active = showKineticShapes && immersiveContentActive,
-                            )
-                            val positionMs =
-                                rememberMotionLyricsPosition(
-                                    timelineState,
-                                    active = showKineticShapes && immersiveContentActive,
-                                )
-                            MotionLyrics(
-                                lyrics = lyrics,
-                                positionMs = positionMs,
-                                modifier =
-                                    Modifier.fillMaxSize()
-                                        .graphicsLayer {
-                                            translationY =
-                                                (geometry.kineticHeightPx(
-                                                    chromeCollapseProgress.value
-                                                ) - geometry.heightPx) / 2f
-                                        }
-                                        .padding(24.dp),
-                            )
-                        }
-                    }
-            }
-            Box(
-                Modifier.fillMaxSize()
-                    .then(
-                        if (immersiveMode)
-                            Modifier.graphicsLayer {
-                                clip = true
-                                shape = PlayerViewportShape(lyricsViewportHeight())
+                        if (landscape) {
+                            Box(transformModifier.verticalScroll(rememberScrollState())) {
+                                timelineContent(timelineGeometry, false, false) { 0f }
                             }
-                        else Modifier
-                    )
-            ) {
-                // Keep artwork ready behind the immersive pages so returning
-                // to it does not build an image subtree on the first frame.
-                Box(Modifier.fillMaxSize().graphicsLayer { alpha = coverVisibility.value }) {
-                    CoverArt(
-                        album = media?.album,
-                        topPadding = topPadding,
-                        viewportWidth = viewportWidth,
-                        interactive = !immersiveMode,
-                        geometry = geometry,
-                        chromeCollapseProgress = chromeCollapseProgress,
-                        onCompactArtworkChange = { compactArtwork = it },
-                        onClick = onLargeArtworkClick,
-                    )
-                }
-                if ((showLyrics && pageActive) || lyricsMounted)
-                    Box(Modifier.fillMaxSize().retainedPlayerPage(lyricsVisibility)) {
-                        AnimatedContent(
-                            targetState =
-                                PlayerHeroContentState(
-                                    true,
-                                    showKineticShapes = false,
-                                    lyrics = lyrics,
-                                    timingIndex = lyricsTimingIndex,
-                                ),
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                            transitionSpec = {
-                                val sourceAnimation =
-                                    tween<IntOffset>(
-                                        LyricsTransitionDurationMs,
-                                        easing = FastOutSlowInEasing,
-                                    )
-                                val enter =
-                                    fadeIn(tween(LyricsTransitionDurationMs)) +
-                                        slideInVertically(sourceAnimation) { it / 20 }
-                                val exit =
-                                    fadeOut(tween(LyricsTransitionDurationMs / 2)) +
-                                        slideOutVertically(sourceAnimation) { -it / 32 }
-                                enter togetherWith exit
-                            },
-                        ) { state ->
-                            if (state.lyrics != null)
-                                LyricsPanel(
-                                    timelineState = timelineState,
-                                    isPlaying = isPlaying,
-                                    onSeek = onSeek,
-                                    modifier = transformModifier.fillMaxSize(),
-                                    lyrics = state.lyrics,
-                                    timingIndex = state.timingIndex,
-                                    userScrollEnabled = userScrollEnabled,
-                                    chromeCollapsed = collapseTimelineRowsForLyrics,
-                                    onChromeInteraction = currentOnLyricsChromeInteraction,
-                                    onViewportMotionChange = { moving ->
-                                        onCollapseTimelineRowsForLyricsChange(moving)
-                                    },
-                                    active =
-                                        showLyrics &&
-                                            immersiveContentActive &&
-                                            state.lyrics === lyrics,
-                                    viewportHeightPx = lyricsViewportHeight,
-                                )
-                            else
+                        } else {
+                            CoverArtworkFrame(viewportWidth, geometry, desktop) {
                                 Box(
-                                    modifier = transformModifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "No Lyrics",
-                                        style = typography.headlineSmall,
-                                        color = colorScheme.primary,
-                                    )
-                                }
+                                    Modifier.fillMaxSize()
+                                        .graphicsLayer { alpha = artwork.coverGhostAlpha() }
+                                        .background(playerItemContentColor.copy(alpha = 0.25f))
+                                )
+                            }
                         }
                     }
+
+                    PlayerPresentationMode.Kinetic -> {
+                        if (landscapeKineticOpacity != null) {
+                            val currentOpacity = rememberUpdatedState(pageOpacity)
+                            DisposableEffect(landscapeKineticOpacity) {
+                                val animatedOpacity = { currentOpacity.value() }
+                                landscapeKineticOpacity.value = animatedOpacity
+                                onDispose {
+                                    if (landscapeKineticOpacity.value === animatedOpacity)
+                                        landscapeKineticOpacity.value = null
+                                }
+                            }
+                        }
+                        if (desktop) return@PlayerPageNavDisplay
+                        val fadeColor = playerItemBackgroundColor
+                        val opacity: (() -> Float)? = if (shaderMode) {
+                            {
+                                pageOpacity() * heroOpacity() * (sheet?.expandedControlsAlpha?.value
+                                    ?: 0f)
+                            }
+                        } else null
+
+                        fun Modifier.edgeFade(
+                            blendMode: BlendMode = BlendMode.SrcOver,
+                            layerAlpha: (() -> Float)? = opacity,
+                        ): Modifier =
+                            lyricsEdgeFade(
+                                topFadeHeight = FullLyricsTopFadeHeight,
+                                bottomFadeHeight = FullLyricsBottomFadeHeight,
+                                bottomFadeExtensionPx = { geometry.expandedChromeHeightPx },
+                                backgroundColor = fadeColor,
+                                layerBlendMode = blendMode,
+                                layerAlpha = layerAlpha,
+                            )
+
+                        val contentFade = if (landscape) Modifier else Modifier.edgeFade()
+                        val placement =
+                            if (shaderMode) Modifier.offset { IntOffset(0, chromeOffset.value) }
+                            else transformModifier
+                        Box(
+                            Modifier.fillMaxSize()
+                                .then(
+                                    if (landscape) {
+                                        Modifier.coverPageViewport(geometry, chromeCollapseProgress)
+                                    } else Modifier
+                                )
+                                .then(placement).clipToBounds()
+                                .then(if (shaderMode) Modifier else contentFade)
+                                .clickable(
+                                    enabled = !landscape && showKineticShapes &&
+                                            !presentation.pageBackGestureActive,
+                                    interactionSource = kineticShapesInteractionSource,
+                                    indication = null,
+                                    onClick = { currentOnKineticShapesChromeClick() },
+                                )
+                        ) {
+                            val positionMs = rememberMotionLyricsPosition(
+                                timelineState,
+                                active = pageActive && immersiveContentActive,
+                            )
+                            // Keep the field and fade anchored behind the full chrome.
+                            if (kineticState != null) {
+                                val shapesOpacity = rememberKineticShapesOpacity(motionLyricsTiming, positionMs)
+                                KineticShapesBackground(
+                                    artworkKey = media?.artworkUri.orEmpty(),
+                                    state = kineticState,
+                                    active = pageActive && immersiveContentActive,
+                                    modifier = if (shaderMode) Modifier.edgeFade(
+                                        kineticShaderBlendMode(isSystemInDarkTheme()),
+                                        layerAlpha = { (opacity?.invoke() ?: 1f) * shapesOpacity.value },
+                                    ) else Modifier.graphicsLayer { alpha = shapesOpacity.value },
+                                )
+                            }
+                            MotionLyrics(
+                                timing = motionLyricsTiming,
+                                positionMs = positionMs,
+                                modifier = Modifier.fillMaxSize()
+                                    .then(if (shaderMode) contentFade else Modifier)
+                                    .graphicsLayer {
+                                        if (landscape) {
+                                            alpha = pageOpacity() * if (shaderMode)
+                                                (sheet?.expandedControlsAlpha?.value ?: 1f)
+                                            else 1f
+                                        }
+                                        translationY = -geometry.kineticLyricsBottomInsetPx(
+                                            chromeCollapseProgress.value
+                                        ) / 2f
+                                    }.padding(24.dp),
+                            )
+                        }
+                    }
+
+                    PlayerPresentationMode.Lyrics -> Box(
+                        heroFade.fillMaxSize().coverPageViewport(geometry, chromeCollapseProgress)
+                    ) {
+                        SongLyricsContent(
+                            lyrics = lyrics,
+                            timingIndex = lyricsTimingIndex,
+                            timelineState = timelineState,
+                            isPlaying = isPlaying,
+                            onSeek = onSeek,
+                            userScrollEnabled = userScrollEnabled,
+                            active = immersiveContentActive,
+                            modifier = transformModifier,
+                            chromeCollapsed = collapseTimelineRowsForLyrics,
+                            onChromeInteraction = currentOnLyricsChromeInteraction,
+                            onViewportMotionChange = onCollapseTimelineRowsForLyricsChange,
+                            onScrollStateChanged = onLyricsScrollStateChanged,
+                            viewportHeightPx = lyricsViewportHeight,
+                        )
+                    }
+
+                    PlayerPresentationMode.Queue -> Box(
+                        heroFade.fillMaxSize().coverPageViewport(geometry, chromeCollapseProgress)
+                    ) {
+                        Box(transformModifier.fillMaxSize().layout { measurable, constraints ->
+                            val height = (geometry.coverHeightPx(1f) - 12.dp.toPx()).toInt()
+                                .coerceIn(0, constraints.maxHeight)
+                            val content = measurable.measure(
+                                constraints.copy(
+                                    minHeight = height,
+                                    maxHeight = height
+                                )
+                            )
+                            layout(
+                                constraints.maxWidth,
+                                constraints.maxHeight
+                            ) { content.placeRelative(0, 0) }
+                        }) { queueContent(false) }
+                    }
+
+                }
+            }
+
+            if (!desktop) {
+                TopBar(
+                    album = media?.album,
+                    modifier = heroFade.then(transformModifier),
+                    queueVisible = showQueue,
+                    queueCount = queueCount,
+                    queueSummary = queueSummary,
+                    queueActionsEnabled = immersiveContentActive,
+                    onClearQueue = onClearQueue,
+                )
             }
         },
     ) { measurables, constraints ->
         // Measure the largest content viewport once. Chrome movement changes
         // clips/translations rather than constraints on every animation frame.
         val childConstraints = constraints.copy(minHeight = 0)
-        val topBar = measurables[0].measure(childConstraints)
-        val timeline = measurables[1].measure(childConstraints)
+        val chromeWidth = if (desktop) {
+            (artwork.coverWidthWithin(constraints.maxWidth) + DesktopChromeGutter.roundToPx() * 2)
+                .coerceAtMost(constraints.maxWidth)
+        } else constraints.maxWidth
+        val chromeConstraints = if (desktop)
+            childConstraints.copy(minWidth = chromeWidth, maxWidth = chromeWidth)
+        else childConstraints
+        val header = if (desktop) null else measurables[2].measure(childConstraints)
+        val timeline = measurables[0].measure(chromeConstraints)
         geometry.heightPx = constraints.maxHeight
-        geometry.topBarHeightPx = topBar.height
-        val kineticShapes =
-            measurables[2].measure(childConstraints.copy(minHeight = constraints.maxHeight))
-        val coverHeight = geometry.maxCoverHeightPx
-        val cover =
-            measurables[3].measure(
-                childConstraints.copy(minHeight = coverHeight, maxHeight = coverHeight)
+        val topBarHeight = header?.height ?: 0
+        geometry.topBarHeightPx = topBarHeight
+        if (landscape) {
+            val pages = measurables[1].measure(childConstraints.copy(minHeight = constraints.maxHeight))
+            return@Layout layout(constraints.maxWidth, constraints.maxHeight) {
+                pages.placeRelative(0, 0)
+                header?.placeRelative(0, 0)
+            }
+        }
+        val coverViewportWidth = minOf(viewportWidth.roundToPx(), constraints.maxWidth)
+        val measuredCover = songCoverBounds(
+            coverViewportWidth,
+            geometry.maxCoverHeightPx,
+            geometry.coverHeightPx(0f),
+            desktop = desktop,
+        )
+        val heroWidth = if (desktop) {
+            constraints.constrainWidth(
+                measuredCover.width.roundToInt() + DesktopChromeGutter.roundToPx() * 2,
             )
+        } else constraints.maxWidth
+        val coverBounds = if (desktop) {
+            measuredCover.translate(Offset((heroWidth - coverViewportWidth) / 2f, 0f))
+        } else measuredCover
+        val pages = measurables[1].measure(
+            if (desktop) Constraints.fixed(heroWidth, constraints.maxHeight)
+            else childConstraints.copy(minHeight = constraints.maxHeight),
+        )
+        val chromeStart = if (desktop) 0 else (heroWidth - chromeWidth) / 2
+        val chromeLeft = if (layoutDirection == LayoutDirection.Ltr) chromeStart
+            else heroWidth - chromeWidth - chromeStart
+        val chromeBottom = if (desktop) {
+            val coverBottom = topBarHeight + coverBounds.bottom.roundToInt()
+            (coverBottom + DesktopCoverBottomPadding.roundToPx() + timelineGeometry.expandedHeightPx)
+                .coerceAtMost(constraints.maxHeight)
+        } else constraints.maxHeight
+        val expandedChromeTop = chromeBottom - timelineGeometry.expandedHeightPx
+        val collapsedChromeTop = chromeBottom - timelineGeometry.metadataHeightPx
+        val desktopFocusOffsetY = if (desktop) {
+            val stackHeight = expandedChromeTop + timelineGeometry.metadataHeightPx - coverBounds.top
+            ((constraints.maxHeight - stackHeight) / 2f).coerceAtLeast(0f) - coverBounds.top
+        } else 0f
+        artwork.hero = SongArtworkHeroGeometry(
+            cover = coverBounds.translate(Offset(0f, topBarHeight.toFloat())),
+            chromeExpanded = timelineGeometry.artworkBounds.translate(
+                Offset(chromeLeft.toFloat(), expandedChromeTop.toFloat()),
+            ),
+            chromeCollapsed = timelineGeometry.artworkBounds.translate(
+                Offset(chromeLeft.toFloat(), collapsedChromeTop.toFloat()),
+            ),
+            desktopFocusOffsetY = desktopFocusOffsetY,
+        )
+        onCompactArtworkChange(coverBounds.width < 64.dp.toPx())
 
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            kineticShapes.placeRelative(0, 0)
-            topBar.placeRelative(0, 0)
-            cover.placeRelative(0, topBar.height)
-            timeline.placeRelativeWithLayer(
-                0,
-                constraints.maxHeight - timelineGeometry.metadataHeightPx,
-            ) {
+        layout(heroWidth, constraints.maxHeight) {
+            pages.placeRelative(0, 0)
+            header?.placeRelative(0, 0)
+            timeline.placeRelativeWithLayer(chromeStart, collapsedChromeTop) {
                 translationY =
                     -timelineGeometry.secondaryHeightPx *
-                        (1f - chromeCollapseProgress.value.coerceIn(0f, 1f))
-            }
-        }
-    }
-}
-
-private fun Modifier.retainedPlayerPage(
-    visibility: State<Float>,
-    compositingStrategy: CompositingStrategy = CompositingStrategy.Auto,
-): Modifier = layout { measurable, constraints ->
-    val page = measurable.measure(constraints)
-    layout(page.width, page.height) {
-        if (visibility.value > 0f) {
-            page.placeRelativeWithLayer(0, 0) {
-                alpha = visibility.value
-                // Resolve the kinetic paint and its fade into one surface before
-                // ancestor transforms sample their shared edge.
-                this.compositingStrategy = compositingStrategy
+                            (1f - chromeCollapseProgress.value.coerceIn(0f, 1f)) +
+                        artwork.desktopCoverOffsetY()
             }
         }
     }
 }
 
 @Composable
-private fun CoverArt(
-    album: String?,
-    topPadding: Dp,
-    viewportWidth: Dp,
-    interactive: Boolean,
+internal fun SongLyricsContent(
+    modifier: Modifier = Modifier,
+    lyrics: Lyrics?,
+    timingIndex: LyricsTimingIndex?,
+    timelineState: PlayerTimelineState,
+    isPlaying: Boolean,
+    onSeek: (Float) -> Unit,
+    userScrollEnabled: Boolean,
+    active: Boolean,
+    chromeCollapsed: Boolean = false,
+    onChromeInteraction: () -> Unit = {},
+    onViewportMotionChange: (Boolean) -> Unit = {},
+    onScrollStateChanged: (ScrollableState?) -> Unit = {},
+    viewportHeightPx: (() -> Float)? = null,
+    showEmptyMessage: Boolean = true,
+) {
+    AnimatedContent(
+        targetState = PlayerLyricsContentState(lyrics, timingIndex),
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+        transitionSpec = {
+            val sourceAnimation = tween<IntOffset>(
+                LyricsTransitionDurationMs, easing = FastOutSlowInEasing,
+            )
+            val enter = fadeIn(tween(LyricsTransitionDurationMs)) +
+                    slideInVertically(sourceAnimation) { it / 20 }
+            val exit = fadeOut(tween(LyricsTransitionDurationMs / 2)) +
+                    slideOutVertically(sourceAnimation) { -it / 32 }
+            enter togetherWith exit
+        },
+    ) { state ->
+        if (state.lyrics != null) LyricsPanel(
+            timelineState = timelineState,
+            isPlaying = isPlaying,
+            onSeek = onSeek,
+            modifier = modifier.fillMaxSize(),
+            lyrics = state.lyrics,
+            timingIndex = state.timingIndex,
+            userScrollEnabled = userScrollEnabled,
+            chromeCollapsed = chromeCollapsed,
+            onChromeInteraction = onChromeInteraction,
+            onViewportMotionChange = onViewportMotionChange,
+            onScrollStateChanged = onScrollStateChanged,
+            active = active && state.lyrics === lyrics,
+            viewportHeightPx = viewportHeightPx,
+        ) else Box(
+            modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            DesktopChromeVisibility(showEmptyMessage) {
+                Text(
+                    "No Lyrics",
+                    style = typography.headlineSmall,
+                    color = colorScheme.onPrimaryContainer,
+                )
+            }
+        }
+    }
+}
+
+/** Keep lyrics and queue below the shared header while their scenes fill the hero. */
+private fun Modifier.coverPageViewport(
     geometry: PlayerHeroGeometry,
     chromeCollapseProgress: State<Float>,
-    onCompactArtworkChange: (Boolean) -> Unit,
-    onClick: () -> Unit = {},
+): Modifier = layout { measurable, constraints ->
+    val height = geometry.maxCoverHeightPx.coerceIn(0, constraints.maxHeight)
+    val page = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        page.placeRelative(0, geometry.topBarHeightPx)
+    }
+}.graphicsLayer {
+    clip = true
+    shape = PlayerViewportShape(geometry.coverHeightPx(chromeCollapseProgress.value))
+}
+
+@Composable
+private fun CoverArtworkFrame(
+    viewportWidth: Dp,
+    geometry: PlayerHeroGeometry,
+    desktop: Boolean,
+    content: @Composable () -> Unit,
 ) {
-    val playerSheet = LocalPlayerSheet.current
-    val playerPadding = LocalPlayerPadding.current
-    val layoutDirection = LocalLayoutDirection.current
-    val animatedTargetX =
-        animateDpAsState(
-            playerPadding.calculateStartPadding(layoutDirection) +
-                (collapsedHorizontalPadding + 8).dp,
-            tween(),
+    val artworkGeometry = checkNotNull(LocalSongPlayerArtwork.current)
+    Layout(modifier = Modifier.fillMaxSize(), content = content) { measurables, constraints ->
+        val bounds = songCoverBounds(
+            minOf(viewportWidth.roundToPx(), constraints.maxWidth),
+            constraints.maxHeight,
+            geometry.coverHeightPx(0f),
+            desktop = desktop,
         )
-    var coverHeightPx by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
-    val coverInteractive by
-        remember(playerSheet) {
-            derivedStateOf { (playerSheet?.progressState?.value ?: 1f) > 0.9f }
-        }
-    val outlineScale =
-        remember(playerSheet, density, geometry, chromeCollapseProgress) {
-            {
-                val progress = (playerSheet?.progressState?.value ?: 1f).coerceIn(0f, 1f)
-                val baseSize = coverHeightPx.coerceAtLeast(1)
-                val naturalScale =
-                    with(density) {
-                        (geometry.coverHeightPx(chromeCollapseProgress.value) -
-                                (songCoverVerticalPadding * 2).dp.toPx())
-                            .coerceIn(0f, baseSize.toFloat()) / baseSize
-                    }
-                val collapsedScale = with(density) { 48.dp.toPx() / baseSize }
-                naturalScale + (collapsedScale - naturalScale) * (1f - progress)
-            }
-        }
-    Layout(
-        modifier = Modifier.fillMaxSize(),
-        content = {
-            PlayerArtwork(
-                contentDescription = "${album ?: "Album"} cover art",
-                outlineWidth = 0.5.dp,
-                outlineRadius = 8.dp,
-                outlineScale = outlineScale,
-                modifier =
-                    Modifier.fillMaxSize()
-                        .background(colorScheme.primaryFixed)
-                        .clickable(enabled = interactive && coverInteractive, onClick = onClick),
-            )
-        },
-    ) { measurables, constraints ->
-        val horizontalPadding = songCoverHorizontalPadding.dp.roundToPx()
-        val minimumVerticalPadding = songCoverVerticalPadding.dp.roundToPx()
-        val coverSize =
-            minOf(
-                maxSongCoverSize.dp.roundToPx(),
-                (viewportWidth.roundToPx() - horizontalPadding * 2).coerceAtLeast(0),
-                (constraints.maxWidth - horizontalPadding * 2).coerceAtLeast(0),
-                (constraints.maxHeight - minimumVerticalPadding * 2).coerceAtLeast(0),
-            )
-        val expandedCoverSize =
-            minOf(
-                coverSize,
-                (geometry.coverHeightPx(0f) - minimumVerticalPadding * 2).toInt().coerceAtLeast(0),
-            )
-        onCompactArtworkChange(expandedCoverSize < 64.dp.roundToPx())
-        coverHeightPx = coverSize
-        val artwork = measurables.single().measure(Constraints.fixed(coverSize, coverSize))
+        val side = bounds.width.roundToInt()
+        val artwork = measurables.single().measure(Constraints.fixed(side, side))
         layout(constraints.maxWidth, constraints.maxHeight) {
-            artwork.placeRelativeWithLayer(horizontalPadding, 0) {
-                val availableHeight = geometry.coverHeightPx(chromeCollapseProgress.value)
-                val visibleSize =
-                    (availableHeight - minimumVerticalPadding * 2).coerceIn(0f, coverSize.toFloat())
-                val verticalPadding =
-                    ((availableHeight - visibleSize) / 2f).coerceAtLeast(
-                        minimumVerticalPadding.toFloat()
-                    )
-                val progress = (playerSheet?.progressState?.value ?: 0f).coerceIn(0f, 1f)
-                val offset = 1f - progress
-                val naturalScale = if (coverSize > 0) visibleSize / coverSize else 1f
-                val targetScale = if (coverSize > 0) 48.dp.toPx() / coverSize else 1f
-                val coverScale = naturalScale + (targetScale - naturalScale) * offset
-                scaleX = coverScale
-                scaleY = coverScale
-                transformOrigin = TransformOrigin(0f, 0f)
-                val center = (viewportWidth.toPx() - visibleSize) / 2f
-                translationX =
-                    -horizontalPadding + animatedTargetX.value.toPx() * offset + center * progress
-                val collapsedY =
-                    -(playerSheet?.peekHeight?.toPx() ?: 0f) / 2f -
-                        verticalPadding -
-                        topPadding.toPx()
-                translationY = verticalPadding + collapsedY * offset
-                alpha = if (visibleSize < 64.dp.toPx()) 0f else 1f
+            artwork.placeRelativeWithLayer(0, 0) {
+                alpha = if (bounds.width < 64.dp.toPx()) 0f else 1f
+                translationX = bounds.left
+                translationY = bounds.top + artworkGeometry.desktopCoverOffsetY()
                 clip = true
-                shape = RoundedCornerShape(8.dp / coverScale.coerceAtLeast(0.001f))
+                shape = RoundedCornerShape(minOf(8.dp.toPx(), bounds.width / 12f).toDp())
             }
         }
     }
 }
 
 @Composable
-fun TopBar(album: String?, modifier: Modifier = Modifier) {
-    val playerSheet = LocalPlayerSheet.current
+fun TopBar(
+    album: String?,
+    modifier: Modifier = Modifier,
+    queueVisible: Boolean = false,
+    queueCount: Int = 0,
+    queueSummary: String = "",
+    queueActionsEnabled: Boolean = true,
+    onClearQueue: () -> Unit = {},
+) {
     Row(
         modifier.padding(horizontal = 8.dp).padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(Modifier.width(4.dp))
-        IconButton(
-            onClick = { playerSheet?.collapse() },
-            modifier = Modifier.width(32.dp),
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            Icon(
-                painterResource(Res.drawable.ic_keyboard_arrow_down),
-                contentDescription = "Minimize Player",
-            )
-        }
+        PlayerCollapseButton()
         Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
-            Text(
-                "Playing From",
-                color = colorScheme.onPrimaryContainer.copy(0.66f),
-                fontWeight = FontWeight.Normal,
-                style = mergedStyle,
-            )
-            Text(
-                album ?: "Unknown album",
-                fontWeight = FontWeight.Bold,
-                style = mergedStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {}.padding(8.dp, 4.dp),
-            )
-        }
-        IconButton(
-            onClick = {},
-            modifier = Modifier.size(44.dp),
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            BetterImage(
-                model = {
-                    "https://play-lh.googleusercontent.com/7ynvVIRdhJNAngCg_GI7i8TtH8BqkJYmffeUHsG-mJOdzt1XLvGmbsKuc5Q1SInBjDKN"
-                },
-                "Spotify",
-                modifier = Modifier.padding(4.dp).clip(Circle.toShape()),
-            )
-        }
-    }
-}
-
-@Composable
-fun BottomBar(
-    timelineState: PlayerTimelineState,
-    isPlaying: Boolean,
-    miniPlayerContent: @Composable () -> Unit,
-    index: Int = 0,
-    scrollProgress: () -> Float = { 0f },
-    lyricsVisible: Boolean = false,
-    lyricsChromeCollapsed: Boolean = false,
-    selectedLyrics: LyricsSelectionItem? = null,
-    lyricsSelectorActive: Boolean = false,
-    queueButtonHidden: Boolean = false,
-    onLyricsSelectorClick: () -> Unit = {},
-    onLyricsPillBoundsChanged: (LayoutCoordinates) -> Unit = {},
-    onQueueButtonBoundsChanged: (LayoutCoordinates) -> Unit = {},
-    onQueueButtonClick: () -> Unit = {},
-    onLyricsClick: () -> Unit = {},
-) {
-    val backgroundColor = colorScheme.primaryContainer
-    Box(
-        Modifier.fillMaxWidth()
-            .playerTickerAnchor(index)
-            .drawBehind {
-                drawRect(backgroundColor.copy(alpha = scrollProgress().coerceIn(0f, 1f)))
-            }
-            .padding(8.dp)
-    ) {
-        // Each fade spans 60% of the scroll transition, overlapping from 40% to 60%.
-        Box(Modifier.playerScrollFade { 1f - scrollProgress() / 0.6f }) {
-            LyricsBottomBar(
-                timelineState = timelineState,
-                isPlaying = isPlaying,
-                lyricsVisible = lyricsVisible,
-                lyricsChromeCollapsed = lyricsChromeCollapsed,
-                selectedLyrics = selectedLyrics,
-                lyricsSelectorActive = lyricsSelectorActive,
-                queueButtonHidden = queueButtonHidden,
-                onLyricsSelectorClick = onLyricsSelectorClick,
-                onLyricsPillBoundsChanged = onLyricsPillBoundsChanged,
-                onQueueButtonBoundsChanged = onQueueButtonBoundsChanged,
-                onQueueButtonClick = onQueueButtonClick,
-                onLyricsClick = onLyricsClick,
-            )
-        }
-        Box(Modifier.playerScrollFade { (scrollProgress() - 0.4f) / 0.6f }) { miniPlayerContent() }
-    }
-}
-
-@Composable
-private fun LyricsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val interactionSource = remember { MutableInteractionSource() }
-    FilledTonalIconToggleButton(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        shape =
-            animatedPolygonIconShape(
-                shape = MaterialShapes.Clover4Leaf,
-                pressedShape = MaterialShapes.Square,
-                checkedShape = MaterialShapes.Clover4Leaf,
-                checked = checked,
-                interactionSource = interactionSource,
-            ),
-        interactionSource = interactionSource,
-        colors =
-            IconButtonDefaults.filledTonalIconToggleButtonColors(
-                colorScheme.secondary,
-                colorScheme.onSecondary,
-                checkedContainerColor = colorScheme.tertiary,
-                checkedContentColor = colorScheme.onTertiary,
-            ),
-    ) {
-        PolygonIconRipple(interactionSource) {
-            Crossfade(targetState = checked, animationSpec = motionScheme.fastSpatialSpec()) {
-                isChecked ->
-                Icon(
-                    painterResource(Res.drawable.ic_format_quotes),
-                    contentDescription = if (isChecked) "Hide lyrics" else "Show lyrics",
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LyricsBottomBar(
-    timelineState: PlayerTimelineState,
-    isPlaying: Boolean,
-    lyricsVisible: Boolean,
-    lyricsChromeCollapsed: Boolean,
-    selectedLyrics: LyricsSelectionItem?,
-    lyricsSelectorActive: Boolean,
-    queueButtonHidden: Boolean,
-    onLyricsSelectorClick: () -> Unit,
-    onLyricsPillBoundsChanged: (LayoutCoordinates) -> Unit,
-    onQueueButtonBoundsChanged: (LayoutCoordinates) -> Unit,
-    onQueueButtonClick: () -> Unit,
-    onLyricsClick: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().height(playerBottomBarControlSize),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        LyricsToggle(checked = lyricsVisible, onCheckedChange = { onLyricsClick() })
-        Box(
-            Modifier.height(playerBottomBarControlSize)
-                .weight(1f)
-                .onGloballyPositioned { onLyricsPillBoundsChanged(it) }
-                .graphicsLayer { alpha = if (lyricsSelectorActive) 0f else 1f }
-                .clip(RoundedCornerShape(playerBottomBarControlSize / 2f))
-                .background(
-                    color = colorScheme.onPrimaryContainer.copy(0.1f),
-                    shape = RoundedCornerShape(playerBottomBarControlSize / 2f),
-                )
-                .clickable(
-                    enabled = !lyricsSelectorActive,
-                    onClick = if (lyricsVisible) onLyricsSelectorClick else onLyricsClick,
-                )
-        ) {
-            val selectionAlpha =
-                animateFloatAsState(
-                    targetValue = if (lyricsVisible) 1f else 0f,
-                    animationSpec = tween(LyricsTransitionDurationMs),
-                    label = "Lyrics source pill visibility",
-                )
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - selectionAlpha.value }) {
-                if (selectedLyrics != null)
-                    LyricsTicker(
-                        lyrics = selectedLyrics.lyrics,
-                        timelineState = timelineState,
-                        isPlaying = isPlaying,
-                        active = !lyricsVisible,
-                    )
-                else NoLyricsTicker()
-            }
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = selectionAlpha.value }) {
-                Crossfade(
-                    targetState = selectedLyrics,
-                    animationSpec = tween(LyricsTransitionDurationMs),
-                ) { selection ->
-                    LyricsSelectionPillContent(
-                        selectedLyrics = selection,
-                        chromeCollapsed = lyricsChromeCollapsed && lyricsVisible,
-                    )
+        Crossfade(
+            targetState = queueVisible,
+            modifier = Modifier.weight(1f),
+            animationSpec = tween(LyricsModeTransitionDurationMs),
+            label = "Player top bar",
+        ) { showQueueHeader ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (showQueueHeader)
+                        QueueHeaderText("Queue ($queueCount)", queueSummary)
+                    else
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
+                            Text(
+                                "Playing From",
+                                color = playerItemContentColor.copy(0.66f),
+                                fontWeight = FontWeight.Normal,
+                                style = mergedStyle,
+                            )
+                            Text(
+                                album ?: "Unknown album",
+                                fontWeight = FontWeight.Bold,
+                                style = mergedStyle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    .clickable {}.padding(8.dp, 4.dp),
+                            )
+                        }
+                }
+                if (showQueueHeader) {
+                    val actionInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = onClearQueue,
+                        enabled = queueVisible && queueActionsEnabled,
+                        modifier = Modifier.size(44.dp),
+                        shape = animatedButtonShape(actionInteraction),
+                        interactionSource = actionInteraction,
+                    ) {
+                        Icon(painterResource(Res.drawable.ic_playlist_remove), "Clear queue")
+                    }
+                } else {
+                    SpotifyButton(Modifier.size(44.dp))
                 }
             }
         }
+    }
+}
 
-        QueueButton(
-            onClick = onQueueButtonClick,
-            enabled = !queueButtonHidden,
-            modifier =
-                Modifier.onGloballyPositioned(onQueueButtonBoundsChanged).graphicsLayer {
-                    alpha = if (queueButtonHidden) 0f else 1f
-                },
+@Composable
+internal fun PlayerCollapseButton(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
+) {
+    val playerSheet = LocalPlayerSheet.current
+    PlayerCornerButton(
+        icon = Res.drawable.ic_keyboard_arrow_down,
+        description = "Minimize Player",
+        onClick = { playerSheet?.collapse() },
+        modifier = modifier,
+        enabled = enabled,
+        colors = colors,
+    )
+}
+
+@Composable
+internal fun PlayerFullscreenButton(
+    control: WindowFullscreenControl,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val fullscreen = control.isFullscreen.value
+    PlayerCornerButton(
+        icon = if (fullscreen) Res.drawable.ic_close_fullscreen else Res.drawable.ic_open_in_full,
+        description = if (fullscreen) "Exit fullscreen" else "Enter fullscreen",
+        onClick = control.toggle,
+        modifier = modifier,
+        enabled = enabled,
+        colors = IconButtonDefaults.iconButtonColors(contentColor = playerItemContentColor),
+    )
+}
+
+@Composable
+private fun PlayerCornerButton(
+    icon: DrawableResource,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    colors: IconButtonColors,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.width(32.dp),
+        enabled = enabled,
+        colors = colors,
+        shape = animatedButtonShape(interaction),
+        interactionSource = interaction,
+    ) {
+        Icon(painterResource(icon), description)
+    }
+}
+
+@Composable
+internal fun QueueHeaderText(
+    title: String,
+    summary: String,
+    modifier: Modifier = Modifier,
+    horizontalAlignment: Alignment.Horizontal = Alignment.CenterHorizontally,
+) {
+    Column(modifier, horizontalAlignment = horizontalAlignment) {
+        Text(title, style = typography.titleMedium)
+        Text(
+            summary,
+            color = playerItemContentColor.copy(alpha = 0.66f),
+            style = typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+internal fun SpotifyButton(modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    IconButton(
+        onClick = {},
+        modifier = modifier,
+        shape = animatedButtonShape(interaction),
+        interactionSource = interaction,
+    ) {
+        BetterImage(
+            model = {
+                "https://play-lh.googleusercontent.com/7ynvVIRdhJNAngCg_GI7i8TtH8BqkJYmffeUHsG-mJOdzt1XLvGmbsKuc5Q1SInBjDKN"
+            },
+            "Spotify",
+            modifier = Modifier.padding(4.dp).clip(Circle.toShape()),
+        )
+    }
+}
+
+/** One bar switches between lyrics, queue actions, and the scrolled playback controls. */
+internal data class LyricsPillDisplay(val lyricsVisible: Boolean, val chromeCollapsed: Boolean)
+
+@Composable
+internal fun SongPlayerBar(
+    modifier: Modifier = Modifier,
+    session: PlayerSession,
+    index: Int = 0,
+    scrollProgress: (() -> Float)? = null,
+    showBackToCover: Boolean = false,
+    selectedLyrics: LyricsSelectionItem? = null,
+    pillDisplay: LyricsPillDisplay,
+    pillSelectionProgress: State<Float>,
+    lyricsSelectorActive: Boolean = false,
+    queueVisible: Boolean = false,
+    desktop: Boolean = false,
+    opensLyricsSelector: Boolean = pillDisplay.lyricsVisible,
+    onLyricsPillClick: () -> Unit = {},
+    onLyricsPillBoundsChanged: (LayoutCoordinates) -> Unit = {},
+    onQueueButtonClick: () -> Unit = {},
+    onBackToCover: () -> Unit = {},
+    onInfoClick: () -> Unit = {},
+) {
+    val currentScrollProgress by rememberUpdatedState(scrollProgress)
+    val playbackBarVisible by remember {
+        derivedStateOf { (currentScrollProgress?.invoke() ?: 0f) > 0.4f }
+    }
+    val ticker: @Composable () -> Unit = {
+        LyricsPill(
+            timelineState = session.timelineFor(index),
+            isPlaying = session.isPlaying,
+            display = pillDisplay,
+            selectionProgress = pillSelectionProgress,
+            selectedLyrics = selectedLyrics,
+            lyricsSelectorActive = lyricsSelectorActive,
+            shape = RoundedCornerShape(
+                if (desktop) PlayerButtonGroupInnerCornerRadius else playerBottomBarControlSize / 2f,
+            ),
+            opensLyricsSelector = opensLyricsSelector,
+            interactive = !queueVisible,
+            onLyricsPillClick = onLyricsPillClick,
+            onLyricsPillBoundsChanged = onLyricsPillBoundsChanged,
+        )
+    }
+    Box(
+        Modifier.fillMaxWidth()
+            .playerTickerAnchor(index)
+            .then(modifier)
+            .then(if (desktop) Modifier else Modifier.padding(8.dp))
+    ) {
+        if (desktop) {
+            Box(Modifier.fillMaxWidth().height(playerBottomBarControlSize)) { ticker() }
+            return@Box
+        }
+        // Each fade spans 60% of the scroll transition, overlapping from 40% to 60%.
+        Box(
+            if (scrollProgress != null)
+                Modifier.playerScrollFade { 1f - scrollProgress() / 0.6f }
+            else Modifier
+        ) {
+            var queueEditing by remember { mutableStateOf(false) }
+            val editToggled = queueVisible && queueEditing
+            val leftChecked = if (queueVisible) queueEditing else showBackToCover
+            Row(
+                Modifier.fillMaxWidth().height(playerBottomBarControlSize),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PlayerBarSideButton(
+                    checked = leftChecked,
+                    shapeChecked = queueVisible || showBackToCover,
+                    playerShape = Circle,
+                    queueShape = Circle,
+                    alternateCheckedShape = MaterialShapes.Pill,
+                    useAlternateCheckedShape = queueVisible,
+                    icon = when {
+                        queueVisible -> Res.drawable.ic_edit
+                        showBackToCover -> Res.drawable.ic_back
+                        else -> Res.drawable.ic_info
+                    },
+                    description = when {
+                        queueVisible -> "Edit"
+                        showBackToCover -> "Back to cover"
+                        else -> "Show information"
+                    },
+                    pressedContainerColor = if (editToggled) colorScheme.tertiary else colorScheme.secondary,
+                    pressedContentColor = if (editToggled) colorScheme.onTertiary else colorScheme.onSecondary,
+                    onClick = {
+                        when {
+                            queueVisible -> queueEditing = !queueEditing
+                            showBackToCover -> onBackToCover()
+                            else -> onInfoClick()
+                        }
+                    },
+                )
+                Crossfade(
+                    targetState = queueVisible,
+                    modifier = Modifier.weight(1f).height(playerBottomBarControlSize),
+                    animationSpec = tween(LyricsModeTransitionDurationMs),
+                    label = "Player bar center",
+                ) { showQueueActions ->
+                    if (showQueueActions)
+                        QueueActionButtons(
+                            repeatMode = session.repeatMode,
+                            shuffle = session.shuffleEnabled,
+                            onShuffle = { session.setShuffle(!session.shuffleEnabled, index) },
+                            onRepeat = { session.repeatMode = session.repeatMode.next() },
+                            onRadio = { session.updateRadioEnabled(!session.radioEnabled) },
+                            interactive = queueVisible,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    else ticker()
+                }
+                PlayerBarSideButton(
+                    checked = queueVisible,
+                    shapeChecked = queueVisible,
+                    playerShape = Circle,
+                    queueShape = Circle,
+                    icon = if (queueVisible) Res.drawable.ic_back else Res.drawable.ic_playlist_play,
+                    description = if (queueVisible) "Close queue" else "Show queue",
+                    pressedContainerColor = colorScheme.secondary,
+                    pressedContentColor = colorScheme.onSecondary,
+                    onClick = onQueueButtonClick,
+                )
+            }
+        }
+        if (scrollProgress != null) {
+            Box(Modifier.playerScrollFade { (scrollProgress() - 0.4f) / 0.6f }
+                .then(if (playbackBarVisible) Modifier else Modifier.clearAndSetSemantics {})) {
+                PlayerBarPlaybackContent(session, index)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DesktopKineticBackButton(
+    visible: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val effects = motionScheme.fastEffectsSpec<Float>()
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(effects),
+        exit = fadeOut(effects),
+    ) {
+        PlayerBarSideButton(
+            checked = true,
+            shapeChecked = true,
+            playerShape = Circle,
+            queueShape = Circle,
+            icon = Res.drawable.ic_back,
+            description = "Back to cover",
+            pressedContainerColor = colorScheme.secondary,
+            pressedContentColor = colorScheme.onSecondary,
+            enabled = enabled && visible,
+            onClick = onClick,
+        )
+    }
+}
+
+/** Both edge controls keep their shape animation and interaction source across player modes. */
+@Composable
+private fun PlayerBarSideButton(
+    checked: Boolean,
+    shapeChecked: Boolean,
+    playerShape: RoundedPolygon,
+    queueShape: RoundedPolygon,
+    alternateCheckedShape: RoundedPolygon? = null,
+    useAlternateCheckedShape: Boolean = false,
+    icon: DrawableResource,
+    description: String,
+    pressedContainerColor: Color,
+    pressedContentColor: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    TransparentIconButton(
+        checked = checked,
+        onClick = onClick,
+        enabled = enabled,
+        shape = animatedPolygonIconShape(
+            shape = playerShape,
+            pressedShape = MaterialShapes.Square,
+            checkedShape = queueShape,
+            alternateCheckedShape = alternateCheckedShape,
+            useAlternateCheckedShape = useAlternateCheckedShape,
+            checked = shapeChecked,
+            interactionSource = interactionSource,
+        ),
+        interactionSource = interactionSource,
+        contentColor = playerItemContentColor,
+        pressedContainerColor = pressedContainerColor,
+        pressedContentColor = pressedContentColor,
+    ) {
+        SwitchingIcon(icon, description)
+    }
+}
+
+@Composable
+private fun LyricsPill(
+    timelineState: PlayerTimelineState,
+    isPlaying: Boolean,
+    display: LyricsPillDisplay,
+    selectionProgress: State<Float>,
+    selectedLyrics: LyricsSelectionItem?,
+    lyricsSelectorActive: Boolean,
+    shape: Shape,
+    opensLyricsSelector: Boolean,
+    interactive: Boolean,
+    onLyricsPillClick: () -> Unit,
+    onLyricsPillBoundsChanged: (LayoutCoordinates) -> Unit,
+) {
+    Box(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { onLyricsPillBoundsChanged(it) }
+            .graphicsLayer { alpha = if (lyricsSelectorActive) 0f else 1f }
+            .clip(shape)
+            .background(
+                color = playerItemContentColor.copy(0.1f),
+                shape = shape,
+            )
+            .clickable(
+                enabled = interactive,
+                onClickLabel = if (opensLyricsSelector) "Select lyrics source" else "Show lyrics",
+                onClick = onLyricsPillClick,
+            )
+    ) {
+        LyricsPillContent(
+            timelineState, isPlaying, selectedLyrics, display, selectionProgress,
+            tickerActive = interactive && !lyricsSelectorActive,
+        )
+    }
+}
+
+/** The bar and its moving overlay render the same ticker/source presentation. */
+@Composable
+internal fun LyricsPillContent(
+    timelineState: PlayerTimelineState,
+    isPlaying: Boolean,
+    selectedLyrics: LyricsSelectionItem?,
+    display: LyricsPillDisplay,
+    selectionProgress: State<Float>,
+    tickerActive: Boolean,
+) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - selectionProgress.value }) {
+            if (selectedLyrics != null)
+                LyricsTicker(
+                    lyrics = selectedLyrics.lyrics,
+                    timingIndex = selectedLyrics.timingIndex,
+                    timelineState = timelineState,
+                    isPlaying = isPlaying,
+                    active = tickerActive && !display.lyricsVisible,
+                )
+            else NoLyricsTicker()
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = selectionProgress.value }) {
+            Crossfade(
+                targetState = selectedLyrics,
+                animationSpec = tween(LyricsTransitionDurationMs),
+            ) { selection ->
+                LyricsSelectionPillContent(
+                    selectedLyrics = selection,
+                    chromeCollapsed = display.chromeCollapsed,
+                )
+            }
+        }
     }
 }

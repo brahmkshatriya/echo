@@ -2,12 +2,14 @@
 
 package dev.brahmkshatriya.echo.app.platform
 
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 
@@ -33,9 +35,8 @@ actual val hasTouchInput: State<Boolean>
 
 private fun browserHasTouchInput(): Boolean = js("navigator.maxTouchPoints > 0")
 
-@Suppress("unused")
-private fun observeTouchInputChanges(onChange: () -> Unit): () -> Unit = js(
-    """(() => {
+@JsFun(
+    """(onChange) => {
         const pointerQuery = window.matchMedia('(any-pointer: coarse)');
         const refresh = () => onChange();
         pointerQuery.addEventListener('change', refresh);
@@ -46,11 +47,9 @@ private fun observeTouchInputChanges(onChange: () -> Unit): () -> Unit = js(
             window.removeEventListener('focus', refresh);
             window.removeEventListener('pointerdown', refresh);
         };
-    })()"""
+    }"""
 )
-
-@Composable
-actual fun imeAnimationInsetsOrNull(): Pair<WindowInsets, WindowInsets>? = null
+private external fun observeTouchInputChanges(onChange: () -> Unit): () -> Unit
 
 @Composable
 actual fun KeepScreenAwake(enabled: Boolean) {
@@ -60,12 +59,18 @@ actual fun KeepScreenAwake(enabled: Boolean) {
     }
 }
 
+@Composable
+internal actual fun Modifier.hidePlayerCursor(hidden: Boolean): Modifier =
+    pointerHoverIcon(
+        icon = if (hidden) PointerIcon("none") else PointerIcon.Default,
+        overrideDescendants = hidden,
+    )
+
 /** The Screen Wake Lock API is optional and works only in secure contexts.
  * Re-acquire after the tab becomes visible because browsers release the lock
  * when the document is hidden. Release on disposal, including pending requests. */
-@Suppress("unused")
-private fun acquireScreenWakeLock(): () -> Unit = js(
-    """(() => {
+@JsFun(
+    """() => {
         let active = true;
         let sentinel = null;
         const request = async () => {
@@ -86,8 +91,9 @@ private fun acquireScreenWakeLock(): () -> Unit = js(
             document.removeEventListener('visibilitychange', onVisibility);
             if (sentinel) sentinel.release();
         };
-    })()"""
+    }"""
 )
+private external fun acquireScreenWakeLock(): () -> Unit
 
 actual suspend fun Clipboard.setPlainText(text: String) {
     setClipEntry(ClipEntry.withPlainText(text))

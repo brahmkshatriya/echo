@@ -36,19 +36,13 @@ val tweenIn =
 val tweenOut = tween<Float>(TIME_MS) { if (it < TWEEN_RATIO) it / TWEEN_RATIO else 1f }
 
 val springCubicBezierEasing = CubicBezierEasing(0.6f, 0f, 0.6f, 1.8f)
+val navigationEnterScaleSpec =
+    tween<Float>(TIME_MS) { springCubicBezierEasing.transform(tweenIn.easing.transform(it)) }
+val navigationExitScaleSpec =
+    tween<Float>(TIME_MS) { springCubicBezierEasing.transform(tweenOut.easing.transform(it)) }
 val transitionSpec = run {
-    val enter =
-        fadeIn(tweenIn) +
-            scaleIn(
-                tween(TIME_MS) { springCubicBezierEasing.transform(tweenIn.easing.transform(it)) },
-                SCALE,
-            )
-    val exit =
-        fadeOut(tweenOut) +
-            scaleOut(
-                tween(TIME_MS) { springCubicBezierEasing.transform(tweenOut.easing.transform(it)) },
-                SCALE,
-            )
+    val enter = fadeIn(tweenIn) + scaleIn(navigationEnterScaleSpec, SCALE)
+    val exit = fadeOut(tweenOut) + scaleOut(navigationExitScaleSpec, SCALE)
     enter togetherWith exit
 }
 

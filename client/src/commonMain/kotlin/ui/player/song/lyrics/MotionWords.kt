@@ -70,7 +70,13 @@ fun groupMotionWords(lines: List<WordsLyric>): List<MotionWord> =
         .sortedBy(MotionWord::startMs)
 
 /** Binary lookup so seeking and frame-by-frame animation remain inexpensive. */
-class MotionWordIndex(val words: List<MotionWord>) {
+class MotionWordIndex(words: List<MotionWord>) {
+    val words = words.mapIndexed { index, word ->
+        val nextStartMs = words.getOrNull(index + 1)?.startMs
+        if (nextStartMs != null && nextStartMs < word.endMs) word.copy(endMs = nextStartMs)
+        else word
+    }
+
     fun at(positionMs: Long): MotionWord? {
         var low = 0
         var high = words.size

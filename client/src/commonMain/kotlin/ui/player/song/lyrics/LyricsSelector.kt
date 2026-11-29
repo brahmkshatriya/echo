@@ -1,8 +1,8 @@
 package dev.brahmkshatriya.echo.app.ui.player.song.lyrics
 
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,10 +36,8 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.motionScheme
@@ -52,7 +50,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -78,9 +75,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
-import dev.brahmkshatriya.echo.app.platform.imeAnimationInsetsOrNull
+import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.ui.components.BetterImage
-import dev.brahmkshatriya.echo.app.ui.components.PolygonIconRipple
+import dev.brahmkshatriya.echo.app.ui.components.TransparentIconButton
+import dev.brahmkshatriya.echo.app.ui.components.animatedButtonShape
 import dev.brahmkshatriya.echo.app.ui.components.ScaledTopAppBar
 import dev.brahmkshatriya.echo.app.ui.components.animatedPolygonIconShape
 import dev.brahmkshatriya.echo.app.ui.components.materialGroup
@@ -92,10 +90,6 @@ import echo.client.generated.resources.ic_chevron_backward
 import echo.client.generated.resources.ic_close_small
 import echo.client.generated.resources.ic_playlist_remove
 import echo.client.generated.resources.ic_search_outline
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.painterResource
 
 object LyricsSelectorPlayerInfo : NavigationEventInfo()
@@ -131,7 +125,7 @@ fun LyricsSelectionPillContent(
                     text = label,
                     modifier = Modifier.fillMaxWidth(),
                     style = typography.labelSmall,
-                    color = colorScheme.onPrimaryContainer.copy(0.66f),
+                    color = playerItemContentColor.copy(0.66f),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -151,6 +145,8 @@ fun LyricsSelectionPillContent(
 fun LyricsSelectionPage(
     selectedLyrics: LyricsSelectionItem?,
     items: List<LyricsSelectionItem>,
+    timelineState: PlayerTimelineState,
+    isPlaying: Boolean,
     topPadding: Dp,
     interactive: Boolean = true,
     onSelect: (LyricsSelectionItem) -> Unit,
@@ -166,8 +162,8 @@ fun LyricsSelectionPage(
             else
                 items.filter { item ->
                     item.title.contains(needle, ignoreCase = true) ||
-                        item.subtitle.contains(needle, ignoreCase = true) ||
-                        item.extension.contains(needle, ignoreCase = true)
+                            item.subtitle.contains(needle, ignoreCase = true) ||
+                            item.extension.contains(needle, ignoreCase = true)
                 }
         }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -180,29 +176,45 @@ fun LyricsSelectionPage(
             contentColor = colorScheme.onSurface,
             contentWindowInsets = WindowInsets(0.dp),
             topBar = {
-                ScaledTopAppBar(
-                    modifier = Modifier.padding(top = topPadding),
-                    title = selectedLyrics?.title ?: "No lyrics selected",
-                    subtitle = selectedLyrics?.subtitle ?: "Choose a lyrics source",
-                    actions = {
-                        IconButton(
-                            onClick = onClearSelection,
-                            enabled = interactive && selectedLyrics != null,
-                        ) {
-                            Icon(
-                                painter = painterResource(Res.drawable.ic_playlist_remove),
-                                contentDescription = "Deselect lyrics",
-                            )
-                        }
-                    },
-                    windowInsets = WindowInsets(0.dp),
-                    colors =
-                        TopAppBarDefaults.topAppBarColors(
+                Column {
+                    ScaledTopAppBar(
+                        modifier = Modifier.padding(top = topPadding),
+                        title = selectedLyrics?.title ?: "No lyrics selected",
+                        subtitle = selectedLyrics?.subtitle ?: "Choose a lyrics source",
+                        actions = {
+                            IconButton(
+                                onClick = onClearSelection,
+                                enabled = interactive && selectedLyrics != null,
+                            ) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.ic_playlist_remove),
+                                    contentDescription = "Deselect lyrics",
+                                )
+                            }
+                        },
+                        windowInsets = WindowInsets(0.dp),
+                        colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = Color.Transparent,
                             scrolledContainerColor = Color.Transparent,
                         ),
-                    scrollBehavior = scrollBehavior,
-                )
+                        scrollBehavior = scrollBehavior,
+                    )
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(playerBottomBarControlSize)
+                            .clip(RoundedCornerShape(playerBottomBarControlSize / 2f))
+                            .background(playerItemContentColor.copy(0.1f))
+                    ) {
+                        if (selectedLyrics != null) LyricsTicker(
+                            lyrics = selectedLyrics.lyrics,
+                            timingIndex = selectedLyrics.timingIndex,
+                            timelineState = timelineState,
+                            isPlaying = isPlaying,
+                            active = interactive,
+                        ) else NoLyricsTicker()
+                    }
+                }
             },
             bottomBar = {
                 LyricsSelectionSearchBar(
@@ -308,71 +320,40 @@ private fun LyricsSelectionSearchBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
-    val platformImeAnimationInsets = imeAnimationInsetsOrNull()
-    val imeAnimationSource = platformImeAnimationInsets?.first ?: imeInsets
-    val imeAnimationTarget = platformImeAnimationInsets?.second ?: imeInsets
-    val focusCloseMutex = remember { Mutex() }
-    val scope = rememberCoroutineScope()
-    var isFocused by remember { mutableStateOf(false) }
-    var fieldEnabled by remember { mutableStateOf(interactive) }
+    var fieldFocused by remember { mutableStateOf(false) }
+    var searchExpanded by remember { mutableStateOf(false) }
     val extensionName = "Spotify"
     val widthMotion = motionScheme.fastSpatialSpec<IntSize>()
     val fadeMotion = motionScheme.fastEffectsSpec<Float>()
-    val searchButtonColors =
-        if (isFocused) IconButtonDefaults.filledIconButtonColors()
-        else IconButtonDefaults.iconButtonColors()
-    val searchButtonContainerColor by
-        animateColorAsState(
-            targetValue = searchButtonColors.containerColor,
-            animationSpec = motionScheme.fastEffectsSpec(),
-            label = "LyricsSearchButtonContainer",
-        )
-    val searchButtonContentColor by
-        animateColorAsState(
-            targetValue = searchButtonColors.contentColor,
-            animationSpec = motionScheme.fastEffectsSpec(),
-            label = "LyricsSearchButtonIconColor",
-        )
 
-    suspend fun clearSearchFocusAfterImeCloses() {
-        focusCloseMutex.withLock {
-            if (imeInsets.getBottom(density) == 0) {
-                focusManager.clearFocus(force = true)
-                return@withLock
-            }
-
-            keyboardController?.hide()
-            snapshotFlow {
-                    imeInsets.getBottom(density) == 0 &&
-                        imeAnimationSource.getBottom(density) == 0 &&
-                        imeAnimationTarget.getBottom(density) == 0
-                }
-                .first { it }
+    fun closeSearch() {
+        val keyboardVisible = imeInsets.getBottom(density) > 0
+        keyboardController?.hide()
+        // Hiding the software keyboard preserves its editor session. With a
+        // hardware keyboard, leaving search releases focus instead.
+        if (!keyboardVisible) {
             focusManager.clearFocus(force = true)
+            searchExpanded = false
         }
     }
 
     LaunchedEffect(interactive) {
         if (!interactive) {
-            clearSearchFocusAfterImeCloses()
-            fieldEnabled = false
-        } else fieldEnabled = true
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+            searchExpanded = false
+        }
     }
 
-    LaunchedEffect(isFocused, interactive) {
-        if (isFocused && interactive) {
+    LaunchedEffect(fieldFocused, interactive) {
+        if (fieldFocused && interactive) {
             var imeWasVisible = false
-            snapshotFlow {
-                    Triple(
-                        imeInsets.getBottom(density),
-                        imeAnimationSource.getBottom(density),
-                        imeAnimationTarget.getBottom(density),
-                    )
-                }
-                .collect { (height, _, target) ->
-                    if (height > 0) imeWasVisible = true
-                    if (imeWasVisible && height == 0 && target == 0)
-                        focusManager.clearFocus(force = true)
+            snapshotFlow { imeInsets.getBottom(density) > 0 }
+                .collect { visible ->
+                    if (visible) {
+                        imeWasVisible = true
+                        searchExpanded = true
+                    } else if (imeWasVisible) searchExpanded = false
                 }
         }
     }
@@ -382,32 +363,44 @@ private fun LyricsSelectionSearchBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnimatedVisibility(
-            visible = !isFocused,
+            visible = !searchExpanded,
             enter =
                 fadeIn(animationSpec = fadeMotion) +
-                    expandHorizontally(animationSpec = widthMotion, expandFrom = Alignment.Start),
+                        expandHorizontally(
+                            animationSpec = widthMotion,
+                            expandFrom = Alignment.Start
+                        ),
             exit =
                 fadeOut(animationSpec = fadeMotion) +
-                    shrinkHorizontally(animationSpec = widthMotion, shrinkTowards = Alignment.Start),
+                        shrinkHorizontally(
+                            animationSpec = widthMotion,
+                            shrinkTowards = Alignment.Start
+                        ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = {},
+                val backInteractionSource = remember { MutableInteractionSource() }
+                TransparentIconButton(
+                    onClick = onBack,
                     enabled = interactive,
-                    shapes = IconButtonDefaults.shapes(),
+                    shape =
+                        animatedPolygonIconShape(
+                            shape = MaterialShapes.Circle,
+                            pressedShape = MaterialShapes.Square,
+                            interactionSource = backInteractionSource,
+                        ),
+                    interactionSource = backInteractionSource,
+                    contentColor = playerItemContentColor,
+                    pressedContainerColor = colorScheme.secondary,
+                    pressedContentColor = colorScheme.onSecondary,
                 ) {
-                    BetterImage(
-                        model = {
-                            "https://play-lh.googleusercontent.com/7ynvVIRdhJNAngCg_GI7i8TtH8BqkJYmffeUHsG-mJOdzt1XLvGmbsKuc5Q1SInBjDKN"
-                        },
-                        contentDescription = extensionName,
-                        modifier = Modifier.padding(4.dp).clip(CircleShape),
+                    Icon(
+                        painterResource(Res.drawable.ic_back),
+                        contentDescription = "Close lyrics selector",
                     )
                 }
                 Spacer(Modifier.size(4.dp))
             }
         }
-
         Row(
             modifier =
                 Modifier.height(playerBottomBarControlSize)
@@ -418,22 +411,22 @@ private fun LyricsSelectionSearchBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AnimatedVisibility(
-                visible = isFocused,
+                visible = searchExpanded,
                 enter =
                     fadeIn(animationSpec = fadeMotion) +
-                        expandHorizontally(
-                            animationSpec = widthMotion,
-                            expandFrom = Alignment.Start,
-                        ),
+                            expandHorizontally(
+                                animationSpec = widthMotion,
+                                expandFrom = Alignment.Start,
+                            ),
                 exit =
                     fadeOut(animationSpec = fadeMotion) +
-                        shrinkHorizontally(
-                            animationSpec = widthMotion,
-                            shrinkTowards = Alignment.Start,
-                        ),
+                            shrinkHorizontally(
+                                animationSpec = widthMotion,
+                                shrinkTowards = Alignment.Start,
+                            ),
             ) {
                 IconButton(
-                    onClick = { scope.launch { clearSearchFocusAfterImeCloses() } },
+                    onClick = ::closeSearch,
                     enabled = interactive,
                     modifier = Modifier.size(40.dp),
                 ) {
@@ -450,7 +443,7 @@ private fun LyricsSelectionSearchBar(
             ) {
                 if (queryState.text.isEmpty())
                     Crossfade(
-                        targetState = isFocused,
+                        targetState = searchExpanded,
                         animationSpec = fadeMotion,
                         label = "LyricsSearchPlaceholder",
                     ) { focused ->
@@ -468,16 +461,19 @@ private fun LyricsSelectionSearchBar(
 
                 BasicTextField(
                     state = queryState,
-                    enabled = fieldEnabled,
+                    enabled = interactive,
                     modifier =
                         Modifier.fillMaxWidth()
-                            .onFocusChanged { isFocused = it.isFocused }
+                            .onFocusChanged {
+                                fieldFocused = it.isFocused
+                                searchExpanded = it.isFocused
+                            }
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown)
                                     return@onPreviewKeyEvent false
                                 when (event.key) {
                                     Key.Escape -> {
-                                        scope.launch { clearSearchFocusAfterImeCloses() }
+                                        closeSearch()
                                         true
                                     }
 
@@ -493,7 +489,10 @@ private fun LyricsSelectionSearchBar(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     onKeyboardAction = { onSearch() },
                     textStyle = typography.bodyLarge.copy(color = colorScheme.onSurface),
-                    cursorBrush = SolidColor(colorScheme.onSurface),
+                    cursorBrush =
+                        SolidColor(
+                            if (searchExpanded) colorScheme.onSurface else Color.Transparent
+                        ),
                 )
             }
 
@@ -509,15 +508,13 @@ private fun LyricsSelectionSearchBar(
                     )
                 }
 
-            IconButton(
+            TransparentIconButton(
                 onClick = onSearch,
                 enabled = interactive,
                 modifier = Modifier.size(40.dp),
-                colors =
-                    IconButtonDefaults.iconButtonColors(
-                        containerColor = searchButtonContainerColor,
-                        contentColor = searchButtonContentColor,
-                    ),
+                contentColor = colorScheme.onSurface,
+                pressedContainerColor = colorScheme.primary,
+                pressedContentColor = colorScheme.onPrimary,
             ) {
                 Icon(
                     painter = painterResource(Res.drawable.ic_search_outline),
@@ -527,39 +524,28 @@ private fun LyricsSelectionSearchBar(
         }
 
         AnimatedVisibility(
-            visible = !isFocused,
-            enter =
-                fadeIn(animationSpec = fadeMotion) +
+            visible = !searchExpanded,
+            enter = fadeIn(animationSpec = fadeMotion) +
                     expandHorizontally(animationSpec = widthMotion, expandFrom = Alignment.End),
-            exit =
-                fadeOut(animationSpec = fadeMotion) +
+            exit = fadeOut(animationSpec = fadeMotion) +
                     shrinkHorizontally(animationSpec = widthMotion, shrinkTowards = Alignment.End),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.size(4.dp))
-                val backInteractionSource = remember { MutableInteractionSource() }
-                FilledTonalIconButton(
-                    onClick = onBack,
+                val extensionInteraction = remember { MutableInteractionSource() }
+                IconButton(
+                    onClick = {},
                     enabled = interactive,
-                    shape =
-                        animatedPolygonIconShape(
-                            shape = MaterialShapes.Circle,
-                            pressedShape = MaterialShapes.Square,
-                            interactionSource = backInteractionSource,
-                        ),
-                    interactionSource = backInteractionSource,
-                    colors =
-                        IconButtonDefaults.iconButtonColors(
-                            colorScheme.secondary,
-                            colorScheme.onSecondary,
-                        ),
+                    shape = animatedButtonShape(extensionInteraction),
+                    interactionSource = extensionInteraction,
                 ) {
-                    PolygonIconRipple(backInteractionSource) {
-                        Icon(
-                            painterResource(Res.drawable.ic_back),
-                            contentDescription = "Close queue",
-                        )
-                    }
+                    BetterImage(
+                        model = {
+                            "https://play-lh.googleusercontent.com/7ynvVIRdhJNAngCg_GI7i8TtH8BqkJYmffeUHsG-mJOdzt1XLvGmbsKuc5Q1SInBjDKN"
+                        },
+                        contentDescription = extensionName,
+                        modifier = Modifier.padding(4.dp).clip(CircleShape),
+                    )
                 }
             }
         }

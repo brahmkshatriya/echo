@@ -23,12 +23,13 @@ class PlayerSession(
     dispatcher: CoroutineDispatcher,
     createSystemMediaSession: (PlayerSession) -> SystemMediaSession,
     createAudioOutputs: (CoroutineScope) -> AudioOutputs,
+    playerCreationDispatcher: CoroutineDispatcher = dispatcher,
 ) : AutoCloseable {
     val scope =
         CoroutineScope(
             SupervisorJob() +
-                dispatcher +
-                CoroutineExceptionHandler { _, error -> reportError("Playback failed", error) }
+                    dispatcher +
+                    CoroutineExceptionHandler { _, error -> reportError("Playback failed", error) }
         )
     val audioOutputs = createAudioOutputs(scope)
     private var nextEntryId = 0
@@ -92,7 +93,7 @@ class PlayerSession(
     val pendingErrors: List<PlaybackError>
         field = mutableStateListOf<PlaybackError>()
 
-    val engine = PlaybackEngine(this, scope)
+    val engine = PlaybackEngine(this, scope, playerCreationDispatcher)
     val systemMedia = createSystemMediaSession(this)
     val nativePlayer
         get() = engine.player
@@ -106,9 +107,6 @@ class PlayerSession(
     val lastAudibleVolume: androidx.compose.runtime.FloatState
         get() = engine.lastAudibleVolume
 
-    val bassLevel: androidx.compose.runtime.FloatState
-        get() = engine.bassLevel
-
     val activeTimeline: Pair<Int, PlayerTimelineState>?
         get() = currentMedia?.let { currentEntryId to timelineFor(currentEntryId) }
 
@@ -119,24 +117,24 @@ class PlayerSession(
         }
         scope.launch {
             snapshotFlow {
-                    val timeline = activeTimeline?.second
-                    SystemMediaState(
-                        currentMedia,
-                        isPlaying,
-                        engine.loading.value,
-                        timeline?.reportedPositionMs?.toLong() ?: 0L,
-                        timeline?.durationMs?.toLong() ?: 0L,
-                        nextEntryId() != null,
-                        currentMedia != null,
-                        timeline?.playbackSpeed ?: 1.0,
-                        volume.floatValue,
-                        shuffleEnabled,
-                        repeatMode,
-                        currentEntryId.takeIf { currentMedia != null },
-                        entries,
-                        favourite = isFavourite(currentEntryId),
-                    )
-                }
+                val timeline = activeTimeline?.second
+                SystemMediaState(
+                    currentMedia,
+                    isPlaying,
+                    engine.loading.value,
+                    timeline?.reportedPositionMs?.toLong() ?: 0L,
+                    timeline?.durationMs?.toLong() ?: 0L,
+                    nextEntryId() != null,
+                    currentMedia != null,
+                    timeline?.playbackSpeed ?: 1.0,
+                    volume.floatValue,
+                    shuffleEnabled,
+                    repeatMode,
+                    currentEntryId.takeIf { currentMedia != null },
+                    entries,
+                    favourite = isFavourite(currentEntryId),
+                )
+            }
                 .collect(systemMedia::update)
         }
     }
@@ -144,10 +142,12 @@ class PlayerSession(
     fun timelineFor(id: Int): PlayerTimelineState {
         val media = requireNotNull(mediaFor(id)) { "Queue entry $id no longer exists" }
         return timelines.getOrPut(id) {
-            PlayerTimelineState(media.durationMs?.toFloat() ?: 0f).apply {
-                // A duplicate entry must not inherit a sibling's in-progress playback.
-                resetPosition(queueResumePositions[media.id] ?: 0f)
-            }
+            // Initialize directly: observers can request this inside a read-only snapshot.
+            // A duplicate entry must not inherit a sibling's in-progress playback.
+            PlayerTimelineState(
+                durationMs = media.durationMs?.toFloat() ?: 0f,
+                initialPositionMs = queueResumePositions[media.id] ?: 0f,
+            )
         }
     }
 
@@ -215,6 +215,27 @@ class PlayerSession(
         selection = PlayerSelection(-1, SelectionReason.Manual, ++revision)
     }
 
+    fun removeQueueGroup(queueId: String) {
+        val group = queues.firstOrNull { it.id == queueId } ?: return
+        if (queues.size == 1) {
+            clearQueue()
+            return
+        }
+        val removedIds = group.entryIds.toSet()
+        val replacement =
+            if (currentEntryId in removedIds)
+                playbackOrder.dropWhile { it != currentEntryId }
+                    .firstOrNull { it !in removedIds }
+                    ?: playbackOrder.firstOrNull { it !in removedIds }
+            else null
+
+        engine.savePositions()
+        queues = queues.filterNot { it.id == queueId }
+        removedIds.forEach(timelines::remove)
+        if (replacement != null) selectEntry(replacement)
+        engine.queueChanged()
+    }
+
     fun selectEntry(id: Int, automatic: Boolean = false) {
         if (entry(id) == null || closed) return
         if (currentEntryId == id && !engine.failed) return
@@ -267,9 +288,9 @@ class PlayerSession(
     fun previousTarget(id: Int = currentEntryId, allowRestart: Boolean = true): Int? =
         if (
             allowRestart &&
-                id == currentEntryId &&
-                (activeTimeline?.second?.positionMs ?: 0f) > 3_000f &&
-                !engine.isCrossfading
+            id == currentEntryId &&
+            (activeTimeline?.second?.positionMs ?: 0f) > 3_000f &&
+            !engine.isCrossfading
         )
             id
         else previousEntryId(id)
@@ -305,7 +326,7 @@ class PlayerSession(
         val media = mediaFor(entryId) ?: return
         if (
             media.availableQualities.none { it.id == qualityId } ||
-                qualityFor(entryId)?.id == qualityId
+            qualityFor(entryId)?.id == qualityId
         )
             return
         // Capture the old source's position before changing which source the engine should load.
@@ -348,8 +369,8 @@ class PlayerSession(
                         val remaining = queue.entryIds.filterNot { it == currentEntryId }
                         val shuffled = remaining.shuffled()
                         listOf(currentEntryId) +
-                            if (remaining.size > 1 && shuffled == remaining) shuffled.reversed()
-                            else shuffled
+                                if (remaining.size > 1 && shuffled == remaining) shuffled.reversed()
+                                else shuffled
                     } else queue.unshuffledOrder
                 queue.copy(entries = order.mapNotNull(byId::get), shuffleEnabled = enabled)
             }

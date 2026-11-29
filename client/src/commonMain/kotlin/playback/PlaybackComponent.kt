@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.app.playback
 
-import com.skydoves.landscapist.core.Landscapist
+import dev.brahmkshatriya.echo.app.ui.player.artwork.PlayerArtworkStore
+import dev.brahmkshatriya.echo.app.ui.player.artwork.loadPlayerArtwork
 import dev.brahmkshatriya.kaudiooutput.AudioOutputs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -8,14 +9,20 @@ import kotlinx.coroutines.CoroutineScope
 /** One instance per application. Views and platform services share its session. */
 class PlaybackComponent(
     dispatcher: CoroutineDispatcher,
-    val imageLoader: Landscapist,
+    val images: PlaybackImages,
     createSystemMediaSession: (PlayerSession) -> SystemMediaSession,
     seedQueues: () -> List<QueueSeed> = ::demoQueueSeeds,
+    playerCreationDispatcher: CoroutineDispatcher = dispatcher,
     createAudioOutputs: (CoroutineScope) -> AudioOutputs,
 ) : AutoCloseable {
+    val artwork = PlayerArtworkStore(dispatcher) { model, size, priority ->
+        images.await().loadPlayerArtwork(model, size, priority)
+    }
     private var closed = false
     private val sessionDelegate = lazy {
-        PlayerSession(seedQueues, dispatcher, createSystemMediaSession, createAudioOutputs)
+        PlayerSession(
+            seedQueues, dispatcher, createSystemMediaSession, createAudioOutputs, playerCreationDispatcher,
+        )
     }
 
     val session: PlayerSession
@@ -32,8 +39,8 @@ class PlaybackComponent(
         closed = true
         closeAll(
             { if (sessionDelegate.isInitialized()) sessionDelegate.value.close() },
-            { imageLoader.cancelAll() },
-            { imageLoader.clearMemoryCache() },
+            artwork::close,
+            images::close,
         )
     }
 }

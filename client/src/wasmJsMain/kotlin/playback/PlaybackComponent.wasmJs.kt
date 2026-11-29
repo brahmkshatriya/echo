@@ -13,9 +13,13 @@ fun createPlaybackComponent(
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ): PlaybackComponent {
     val imageLoader = Landscapist.builder().build()
-    return PlaybackComponent(dispatcher, imageLoader, { session ->
-        MediaNotificationAdapter(session, MediaPlatform.browser(), imageLoader)
+    val images = PlaybackImages(imageLoader)
+    return PlaybackComponent(dispatcher, images, { session ->
+        MediaNotificationAdapter(session, MediaPlatform.browser(), images)
     }, createAudioOutputs = { AudioOutputs.unsupported(it) })
 }
 
-actual fun bindAudioOutput(outputs: AudioOutputs, player: KMPlayer): AutoCloseable = AutoCloseable {}
+actual fun bindAudioOutput(outputs: AudioOutputs, player: KMPlayer): AutoCloseable =
+    AutoCloseable {}
+
+internal actual val platformTimedBeatSource: TimedBeatSource? = null

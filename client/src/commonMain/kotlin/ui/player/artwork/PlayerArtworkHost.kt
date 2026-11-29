@@ -1,26 +1,29 @@
 package dev.brahmkshatriya.echo.app.ui.player.artwork
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -34,57 +37,63 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.kmpalette.generatePalette
-import com.kmpalette.palette.graphics.Palette
-import com.materialkolor.ktx.animateColorScheme
-import com.skydoves.landscapist.core.ImageRequest
-import com.skydoves.landscapist.core.model.ImageResult
 import com.skydoves.landscapist.core.scheduler.DecodePriority
-import com.skydoves.landscapist.image.LandscapistImage
-import com.skydoves.landscapist.image.convertToImageBitmap
-import com.skydoves.landscapist.image.getLandscapist
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
+import dev.brahmkshatriya.echo.app.playback.MediaKind
+import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import kotlinx.coroutines.CancellationException
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
 import dev.brahmkshatriya.echo.app.ui.player.PlayerItemHost
-import kotlinx.coroutines.Dispatchers
+import dev.brahmkshatriya.echo.app.ui.theme.LocalAppColorScheme
+import dev.brahmkshatriya.echo.app.ui.theme.LocalAppTargetColorScheme
+import dev.brahmkshatriya.echo.app.ui.theme.LocalSongItemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerItemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerSurfaceContainerProgress
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemBackgroundColor
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
+import dev.brahmkshatriya.echo.app.ui.theme.animateThemeChanges
+import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerColorSource
+import dev.brahmkshatriya.echo.app.ui.theme.LocalAmoledEnabled
+import dev.brahmkshatriya.echo.app.ui.theme.PlayerColorSource
+import dev.brahmkshatriya.echo.app.ui.theme.withAmoledSurfaces
+import dev.brahmkshatriya.echo.app.ui.theme.ShaderBG
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
+const val MaxPlayerArtworkSize = 424
+
+/** Adjacent pages and visible pages use the same deduplicated preparation job. */
 @Composable
 fun PreloadAdjacentArtwork(pagerState: PagerState, controls: PlayerSession) {
-    val landscapist = getLandscapist()
-    val requestSize =
-        with(LocalDensity.current) { MaxPlayerArtworkSize.dp.roundToPx().coerceAtLeast(1) }
-
-    LaunchedEffect(pagerState, controls, landscapist, requestSize) {
-        snapshotFlow { pagerState.currentPage to controls.playbackOrder }
-            .collectLatest { (currentPage, order) ->
-                val adjacentPages =
-                    listOf(currentPage - 1, currentPage + 1).mapNotNull { order.getOrNull(it) }
-
+    val store = LocalPlaybackComponent.current.artwork
+    val dark = isSystemInDarkTheme()
+    val mode = LocalSongItemTheme.current.value
+    val generateTheme = LocalPlayerColorSource.current.value == PlayerColorSource.CoverArt
+    val surfaceScheme = LocalAppTargetColorScheme.current
+        .takeIf { mode == SongItemTheme.Surface && generateTheme }
+    val size = with(LocalDensity.current) { MaxPlayerArtworkSize.dp.roundToPx().coerceAtLeast(1) }
+    LaunchedEffect(pagerState, controls, store, size, dark, surfaceScheme, generateTheme, mode) {
+        snapshotFlow { pagerState.settledPage to controls.playbackOrder }
+            .collectLatest { (page, order) ->
                 coroutineScope {
-                    adjacentPages.forEach { page ->
+                    listOf(page - 1, page + 1).mapNotNull(order::getOrNull).forEach { entry ->
                         launch {
-                            val artworkModel = controls.mediaFor(page)?.artworkUri ?: return@launch
-                            landscapist
-                                .load(
-                                    ImageRequest.builder()
-                                        .model(artworkModel)
-                                        .size(requestSize, requestSize)
-                                        .priority(DecodePriority.LOW)
-                                        .build()
+                            val media = controls.mediaFor(entry) ?: return@launch
+                            val model = media.artworkUri ?: return@launch
+                            try {
+                                store.prepare(
+                                    model, size, dark, DecodePriority.LOW,
+                                    surfaceScheme.takeIf { media.kind == MediaKind.Audio },
+                                    generateTheme = generateTheme,
+                                    prepareFluidBackground = mode == SongItemTheme.Shader && media.kind == MediaKind.Audio,
                                 )
-                                .collect { result ->
-                                    if (result is ImageResult.Success && result.isFinal) {
-                                        val artwork =
-                                            convertToImageBitmap(result.data) ?: return@collect
-                                        cachePlayerArtwork(artworkModel, artwork)
-                                        if (cachedPlayerArtworkPalette(artworkModel) == null)
-                                            prefetchPlayerArtworkPalette(artworkModel, artwork)
-                                    }
-                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                println("PLAYER ARTWORK PREFETCH FAILED: $error")
+                            }
                         }
                     }
                 }
@@ -92,69 +101,46 @@ fun PreloadAdjacentArtwork(pagerState: PagerState, controls: PlayerSession) {
     }
 }
 
-const val MaxPlayerArtworkSize = 360
-
-private data class PlayerArtworkCacheEntry(
-    val artwork: ImageBitmap? = null,
-    val palette: Palette? = null,
-)
-
-private object PlayerArtworkMemoryCache {
-    private const val MAX_ENTRIES = 12
-    private const val MAX_PALETTE_ENTRIES = 48
-    private val entries = LinkedHashMap<String, PlayerArtworkCacheEntry>()
-
-    // Invalidate adjacent pager pages as soon as their palettes are prefetched.
-    private val palettes = mutableStateMapOf<String, Palette>()
-
-    fun getPalette(model: String): Palette? = palettes[model] ?: entries[model]?.palette
-
-    fun get(model: String): PlayerArtworkCacheEntry? {
-        val entry = entries.remove(model) ?: return null
-        entries[model] = entry
-        return entry
+/** Subscribe to one prepared asset; expensive preparation belongs to the store, not composition. */
+@Composable
+fun rememberPlayerArtwork(
+    model: String?,
+    maxSize: Dp = MaxPlayerArtworkSize.dp,
+    surfaceScheme: ColorScheme? = null,
+    generateTheme: Boolean = true,
+    prepareFluidBackground: Boolean = false,
+): PreparedPlayerArtwork? {
+    val store = LocalPlaybackComponent.current.artwork
+    val dark = isSystemInDarkTheme()
+    val preview = LocalInspectionMode.current
+    val size = with(LocalDensity.current) { maxSize.roundToPx().coerceAtLeast(1) }
+    DisposableEffect(store, model) {
+        if (model != null) store.retain(model)
+        onDispose { if (model != null) store.release(model) }
     }
-
-    fun putArtwork(model: String, artwork: ImageBitmap) {
-        put(model, (entries[model] ?: PlayerArtworkCacheEntry()).copy(artwork = artwork))
-    }
-
-    fun putPalette(model: String, palette: Palette) {
-        palettes[model] = palette
-        while (palettes.size > MAX_PALETTE_ENTRIES) palettes.remove(palettes.keys.first())
-        put(model, (entries[model] ?: PlayerArtworkCacheEntry()).copy(palette = palette))
-    }
-
-    private fun put(model: String, entry: PlayerArtworkCacheEntry) {
-        entries.remove(model)
-        entries[model] = entry
-        while (entries.size > MAX_ENTRIES) {
-            val oldestKey = entries.keys.firstOrNull() ?: break
-            entries.remove(oldestKey)
+    LaunchedEffect(
+        store,
+        model,
+        size,
+        dark,
+        preview,
+        surfaceScheme,
+        generateTheme,
+        prepareFluidBackground
+    ) {
+        if (model == null || preview) return@LaunchedEffect
+        try {
+            store.prepare(
+                model, size, dark, surfaceScheme = surfaceScheme, generateTheme = generateTheme,
+                prepareFluidBackground = prepareFluidBackground,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            println("PLAYER ARTWORK FAILED: $error")
         }
     }
-}
-
-/**
- * Precompute the same 64-swatch palette that a player page would create. Separate palette storage
- * keeps it available after bitmap LRU eviction.
- */
-suspend fun prefetchPlayerArtworkPalette(model: String, artwork: ImageBitmap) {
-    if (PlayerArtworkMemoryCache.getPalette(model) != null) return
-    val palette =
-        withContext(Dispatchers.Default) {
-            artwork.generatePalette {
-                maximumColorCount(64)
-                clearFilters()
-            }
-        }
-    PlayerArtworkMemoryCache.putPalette(model, palette)
-}
-
-fun cachedPlayerArtworkPalette(model: String): Palette? = PlayerArtworkMemoryCache.getPalette(model)
-
-fun cachePlayerArtwork(model: String, artwork: ImageBitmap) {
-    PlayerArtworkMemoryCache.putArtwork(model, artwork)
+    return model?.let { store[it] }
 }
 
 @Composable
@@ -162,72 +148,119 @@ fun PlayerArtworkHost(
     artworkModel: String?,
     artworkMaxSize: Dp,
     coloredBackground: Boolean = true,
+    themeMode: SongItemTheme = SongItemTheme.Colorful,
+    useSurfaceContainer: Boolean = false,
+    listScrollProgress: () -> Float = { 0f },
+    queueOriginProgress: Float = 0f,
+    backgroundActive: Boolean = true,
+    backgroundTransitionActive: () -> Boolean = { false },
     content: @Composable () -> Unit,
 ) {
-    val cachedArtwork = remember(artworkModel) { artworkModel?.let(PlayerArtworkMemoryCache::get) }
-    var artwork by remember(artworkModel) { mutableStateOf(cachedArtwork?.artwork) }
-    var locallyLoadedPalette by remember(artworkModel) { mutableStateOf(cachedArtwork?.palette) }
-    // Prefetch may finish after an offscreen pager page was first composed.
-    // Observe cache updates so that page uses the prefetched scheme immediately.
-    val prefetchedPalette = artworkModel?.let(PlayerArtworkMemoryCache::getPalette)
-    val palette = prefetchedPalette ?: locallyLoadedPalette
-    LaunchedEffect(artworkModel, artwork, palette == null) {
-        if (artworkModel != null && palette == null) {
-            artwork?.let { bitmap ->
-                // More swatches retain small, subdued cover details (for
-                // example, greens amid Led Zeppelin IV's pale yellows).
-                prefetchPlayerArtworkPalette(artworkModel, bitmap)
-                locallyLoadedPalette = PlayerArtworkMemoryCache.getPalette(artworkModel)
+    val appScheme = LocalAppColorScheme.current ?: colorScheme
+    val appTargetScheme = LocalAppTargetColorScheme.current ?: appScheme
+    val useArtworkColors = LocalPlayerColorSource.current.value == PlayerColorSource.CoverArt
+    val amoled = LocalAmoledEnabled.current.value
+    val dark = isSystemInDarkTheme()
+    val surfaceScheme = appTargetScheme
+        .takeIf { themeMode == SongItemTheme.Surface && useArtworkColors }
+    val prepared = rememberPlayerArtwork(
+        artworkModel, artworkMaxSize, surfaceScheme, useArtworkColors,
+        prepareFluidBackground = themeMode == SongItemTheme.Shader,
+    )
+    val artwork = prepared?.bitmap
+    val fluidArtwork = if (dark) prepared?.fluidBitmap else prepared?.lightFluidBitmap
+    val theme = prepared?.takeIf { useArtworkColors && it.bitmap != null }?.themes
+        ?.get(ArtworkThemeKey(dark, surfaceScheme))
+    val normalizeAppContainer = !useArtworkColors || themeMode == SongItemTheme.Shader
+    val scheme =
+        remember(theme?.scheme, appTargetScheme, normalizeAppContainer, amoled, dark, themeMode) {
+            val artworkScheme = theme?.scheme
+            when {
+                artworkScheme == null && normalizeAppContainer -> appTargetScheme.withPlayerPrimaryContainer(
+                    dark
+                )
+
+                artworkScheme == null -> appTargetScheme
+                amoled && themeMode != SongItemTheme.Surface -> artworkScheme.withAmoledSurfaces(
+                    dark
+                )
+
+                else -> artworkScheme
             }
         }
-    }
-    val artworkRequestSize =
-        with(LocalDensity.current) { artworkMaxSize.roundToPx().coerceAtLeast(1) }
-
-    if (
-        artworkModel != null && (artwork == null || palette == null) && !LocalInspectionMode.current
-    )
-        LandscapistImage(
-            imageModel = { artworkModel },
-            modifier = Modifier.size(0.dp),
-            requestBuilder = { size(artworkRequestSize, artworkRequestSize) },
-            success = { state, _ ->
-                val loadedArtwork =
-                    remember(state.data) { state.data?.let { convertToImageBitmap(it) } }
-                LaunchedEffect(artworkModel, loadedArtwork) {
-                    if (loadedArtwork != null) {
-                        artwork = loadedArtwork
-                        PlayerArtworkMemoryCache.putArtwork(artworkModel, loadedArtwork)
-                    }
-                }
-            },
-            failure = { state ->
-                println("PLAYER ARTWORK FAILED: ${state.reason?.stackTraceToString()}")
-            },
-        )
-
-    val isDark = isSystemInDarkTheme()
-    val scheme =
-        remember(palette, isDark, artworkModel) {
-            palette.artworkColorScheme(isDark, artworkModel.hashCode())
-        }
-    val favouriteAccent =
-        remember(palette, artworkModel) { palette.favouriteArtworkAccent(artworkModel.hashCode()) }
+    val favouriteAccent = theme?.favouriteAccent ?: appScheme.tertiary
     val sheet = LocalPlayerSheet.current
-    val animateArtworkColors by
-        remember(sheet) { derivedStateOf { sheet == null || sheet.progressState.value > 0f } }
+    // Choose motion when the palette changes, not when the sheet moves. Recreating the
+    // displayed ColorScheme on every open/close invalidates all themed player controls.
+    val animateArtworkColors = remember(scheme, sheet) {
+        Snapshot.withoutReadObservation { sheet == null || sheet.progressState.value > 0f }
+    }
     // A cold artwork load should not recompose all retained, hidden controls
     // for every intermediate palette color while the compact player is shown.
-    val displayedScheme = if (animateArtworkColors) animateColorScheme(scheme) else scheme
+    // Keep the theme's animation state mounted across sheet transitions. Switching
+    // between animated/raw schemes recreates every color animation as the sheet opens.
+    val animatedScheme =
+        animateThemeChanges(scheme, animate = theme != null && animateArtworkColors)
+    // Follow the app theme directly while artwork is missing, including live theme changes.
+    val baseDisplayedScheme = when {
+        theme == null && normalizeAppContainer -> remember(appScheme, dark) {
+            appScheme.withPlayerPrimaryContainer(dark)
+        }
+
+        theme == null -> appScheme
+        themeMode == SongItemTheme.Surface -> appScheme.withArtworkAccents(animatedScheme)
+        else -> animatedScheme
+    }
+    val displayedScheme = remember(baseDisplayedScheme, themeMode) {
+        if (themeMode == SongItemTheme.Shader)
+            baseDisplayedScheme.copy(surface = baseDisplayedScheme.surface.copy(alpha = 0.40f))
+        else baseDisplayedScheme
+    }
+    val queueSurfaceProgress = if (themeMode == SongItemTheme.Surface) animateFloatAsState(
+        if (useSurfaceContainer) 1f else 0f,
+        animationSpec = motionScheme.defaultEffectsSpec(),
+        label = "Player surface background",
+    ) else null
+    val currentListScroll by rememberUpdatedState(listScrollProgress)
+    val surfaceContainerProgress =
+        remember(queueSurfaceProgress, useSurfaceContainer, queueOriginProgress, sheet) {
+            derivedStateOf {
+                val queueProgress = queueSurfaceProgress?.value ?: 0f
+                val queueAmount = if (useSurfaceContainer)
+                    queueOriginProgress + (1f - queueOriginProgress) * queueProgress else queueProgress
+                val pageAmount = maxOf(currentListScroll(), queueAmount).coerceIn(0f, 1f)
+                val expansion = (sheet?.progressState?.value ?: 1f).coerceIn(0f, 1f)
+                pageAmount * expansion
+            }
+        }
     CompositionLocalProvider(
+        LocalPlayerItemTheme provides themeMode,
+        LocalPlayerSurfaceContainerProgress provides surfaceContainerProgress,
         LocalPlayerArtwork provides artwork,
         LocalPlayerFavouriteAccent provides favouriteAccent,
     ) {
         MaterialExpressiveTheme(displayedScheme) {
             PlayerItemHost(
-                backgroundColor = if (coloredBackground) colorScheme.primaryContainer else null,
+                backgroundColor = if (coloredBackground) playerItemBackgroundColor else null,
                 outlineColor =
-                    if (coloredBackground) colorScheme.primary.copy(alpha = 0.1f) else null,
+                    if (coloredBackground && themeMode != SongItemTheme.Surface)
+                        colorScheme.primary.copy(alpha = 0.1f) else null,
+                backgroundContent = if (coloredBackground && themeMode == SongItemTheme.Shader && backgroundActive) {
+                    {
+                        ShaderBG(
+                            colorScheme,
+                            favouriteAccent,
+                            fluidArtwork,
+                            useArtworkColors = useArtworkColors
+                        ) {
+                            val progress = sheet?.progressState?.value ?: 1f
+                            sheet?.isAnimationRunning == true || (progress > 0f && progress < 1f) ||
+                                    (progress < 0f && progress > -1f) ||
+                                    (sheet?.backProgressState?.floatValue
+                                        ?: 0f) > 0f || backgroundTransitionActive()
+                        }
+                    }
+                } else null,
             ) {
                 content()
             }
@@ -246,6 +279,7 @@ fun Modifier.grayCoverOutline(
     outlineWidth: Dp = 0.5.dp,
     outlineRadius: Dp = 8.dp,
     outlineScale: () -> Float = { 1f },
+    outlineRadiusPx: (() -> Float)? = null,
 ): Modifier = drawWithCache {
     val baseStrokeWidth = outlineWidth.toPx().coerceAtLeast(0f)
     val baseRadius = outlineRadius.toPx()
@@ -261,7 +295,9 @@ fun Modifier.grayCoverOutline(
                 color = color,
                 topLeft = Offset(inset, inset),
                 size = Size(size.width - strokeWidth, size.height - strokeWidth),
-                cornerRadius = CornerRadius((baseRadius / scale - inset).coerceAtLeast(0f)),
+                cornerRadius = CornerRadius(
+                    ((outlineRadiusPx?.invoke() ?: baseRadius) / scale - inset).coerceAtLeast(0f)
+                ),
                 style = Stroke(width = strokeWidth),
             )
         }
@@ -276,8 +312,17 @@ fun PlayerArtwork(
     outlineWidth: Dp = 0.5.dp,
     outlineRadius: Dp = 4.dp,
     outlineScale: () -> Float = { 1f },
+    outlineRadiusPx: (() -> Float)? = null,
 ) {
-    Box(modifier.grayCoverOutline(Color.Gray, outlineWidth, outlineRadius, outlineScale)) {
+    Box(
+        modifier.grayCoverOutline(
+            Color.Gray,
+            outlineWidth,
+            outlineRadius,
+            outlineScale,
+            outlineRadiusPx
+        )
+    ) {
         Crossfade(
             targetState = LocalPlayerArtwork.current,
             modifier = Modifier.matchParentSize(),
@@ -290,7 +335,7 @@ fun PlayerArtwork(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = contentScale,
                 )
-            else Box(Modifier.fillMaxSize())
+            else Box(Modifier.fillMaxSize().background(playerItemContentColor.copy(alpha = 0.25f)))
         }
     }
 }

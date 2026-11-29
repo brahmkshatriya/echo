@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -20,9 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
-import echo.client.generated.resources.GoogleSansFlex
-import echo.client.generated.resources.Res
-import org.jetbrains.compose.resources.Font
+import dev.brahmkshatriya.echo.app.ui.theme.googleSansFont
 import kotlin.math.roundToInt
 
 /** A line is shaped as a complete run: UTF-16 units are never drawn as individual glyphs. */
@@ -56,12 +55,19 @@ fun ShapedVariableText(
         else (LyricsMinWeight.toInt()..LyricsMaxWeight.toInt() step LyricsWeightStep).toList() + LyricsMaxWeight.toInt()
     }
     val fontFamily = FontFamily(weights.map { weight ->
-        Font(Res.font.GoogleSansFlex, weight = FontWeight(weight),
-            variationSettings = FontVariation.Settings(FontVariation.weight(weight), FontVariation.Setting("ROND", LyricsMaxRoundness)))
+        googleSansFont(
+            weight = FontWeight(weight),
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(weight),
+                FontVariation.Setting("ROND", LyricsMaxRoundness)
+            )
+        )
     })
     val measurer = rememberTextMeasurer(cacheSize = 64)
-    val baseStyle = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Normal,
-        fontSize = fontSize, lineHeight = lineHeight)
+    val baseStyle = TextStyle(
+        fontFamily = fontFamily, fontWeight = FontWeight.Normal,
+        fontSize = fontSize, lineHeight = lineHeight
+    )
     val lines = remember(text, glyphXPositions, glyphBaselines) {
         buildList {
             var start = 0
@@ -69,7 +75,9 @@ fun ShapedVariableText(
                 val baseline = glyphBaselines.getOrElse(start) { 0f }
                 var end = start + 1
                 while (end < text.length && glyphBaselines.getOrElse(end) { baseline } == baseline) end++
-                add(ShapedLine(start, end, baseline,
+                add(
+                    ShapedLine(
+                    start, end, baseline,
                     (start until end).minOfOrNull { glyphXPositions.getOrElse(it) { 0f } } ?: 0f))
                 start = end
             }
@@ -78,19 +86,28 @@ fun ShapedVariableText(
     Canvas(modifier) {
         val resolvedScale = fontScale().coerceAtLeast(0f)
         if (uniformWeight != null || uniformWidth != null) {
-            val weight = (((uniformWeight?.invoke() ?: 400f) / 8f).roundToInt() * 8).coerceIn(1, 1000)
+            val weight =
+                (((uniformWeight?.invoke() ?: 400f) / 8f).roundToInt() * 8).coerceIn(1, 1000)
             val width = (uniformWidth?.invoke() ?: 100f).coerceIn(25f, 200f) / 100f
             val renderedLines = uniformLines?.invoke() ?: listOf(text)
             val baseline = glyphBaselines.firstOrNull() ?: 0f
-            val origin = Offset(offsetX + (glyphXPositions.firstOrNull() ?: 0f),
+            val origin = Offset(
+                offsetX + (glyphXPositions.firstOrNull() ?: 0f),
                 if (scaleFromBottom) size.height - (size.height - offsetY - baseline) * resolvedScale
-                else offsetY + baseline * resolvedScale)
+                else offsetY + baseline * resolvedScale
+            )
             var y = 0f
             for (line in renderedLines) {
-                val layout = measurer.measure(line, baseStyle.copy(fontWeight = FontWeight(weight)), softWrap = false,
-                    constraints = Constraints(maxWidth = Constraints.Infinity))
+                val layout = measurer.measure(
+                    line, baseStyle.copy(fontWeight = FontWeight(weight)), softWrap = false,
+                    constraints = Constraints(maxWidth = Constraints.Infinity)
+                )
                 scale(width * resolvedScale, resolvedScale, pivot = origin) {
-                    drawText(layout, color, topLeft = Offset(origin.x, origin.y - layout.firstBaseline + y))
+                    drawText(
+                        layout,
+                        color,
+                        topLeft = Offset(origin.x, origin.y - layout.firstBaseline + y)
+                    )
                 }
                 y += if (lineHeight.isSp) lineHeight.toPx() else layout.size.height.toFloat()
             }
@@ -101,8 +118,10 @@ fun ShapedVariableText(
         val halo = bloom?.invoke()
         for ((start, end1, baseline, x) in lines) {
             val value = text.substring(start, end1)
-            val base = measurer.measure(value, baseStyle, softWrap = false,
-                constraints = Constraints(maxWidth = Constraints.Infinity))
+            val base = measurer.measure(
+                value, baseStyle, softWrap = false,
+                constraints = Constraints(maxWidth = Constraints.Infinity)
+            )
             // Shape one variable-weight run. The dim text, reveal and bloom all
             // reuse these glyphs instead of overlaying a second, static font.
             val layout = if (peak == null) base else {
@@ -110,20 +129,33 @@ fun ShapedVariableText(
                     append(value)
                     var cursor = 0
                     while (cursor < value.length) {
-                        val end = base.getWordBoundary(cursor).end.coerceIn(cursor + 1, value.length)
+                        val end =
+                            base.getWordBoundary(cursor).end.coerceIn(cursor + 1, value.length)
                         val center = start + (cursor + end - 1) / 2
                         val position = glyphPeakPositions?.getOrNull(center) ?: center.toFloat()
-                        val weight = quantizeLyricsWeight(lyricsWeightAt(position, peak, text.lastIndex.toFloat()))
+                        val weight = quantizeLyricsWeight(
+                            lyricsWeightAt(
+                                position,
+                                peak,
+                                text.lastIndex.toFloat()
+                            )
+                        )
                         addStyle(SpanStyle(fontWeight = FontWeight(weight)), cursor, end)
                         cursor = end
                     }
                 }
-                measurer.measure(styled, baseStyle, softWrap = false,
-                    constraints = Constraints(maxWidth = Constraints.Infinity))
+                measurer.measure(
+                    styled, baseStyle, softWrap = false,
+                    constraints = Constraints(maxWidth = Constraints.Infinity)
+                )
             }
             val origin = Offset(offsetX + x, offsetY + baseline - layout.firstBaseline)
             val alpha = if (reveal != null) unrevealedAlpha().coerceIn(0f, 1f) else 1f
-            scale(base.size.width.toFloat().coerceAtLeast(1f) / layout.size.width.coerceAtLeast(1), 1f, pivot = origin) {
+            scale(
+                base.size.width.toFloat().coerceAtLeast(1f) / layout.size.width.coerceAtLeast(1),
+                1f,
+                pivot = origin
+            ) {
                 drawText(layout, color, topLeft = origin, alpha = alpha)
                 if (reveal != null) {
                     val visible = (reveal - start).coerceIn(0f, value.length.toFloat())
@@ -135,7 +167,8 @@ fun ShapedVariableText(
                     if (end < value.length && visible > end) {
                         val box = layout.getBoundingBox(end)
                         val fraction = visible - end
-                        val rtl = layout.getBidiRunDirection(end) == androidx.compose.ui.text.style.ResolvedTextDirection.Rtl
+                        val rtl =
+                            layout.getBidiRunDirection(end) == androidx.compose.ui.text.style.ResolvedTextDirection.Rtl
                         val left = if (rtl) box.right - box.width * fraction else box.left
                         val right = if (rtl) box.right else box.left + box.width * fraction
                         clipRect(
@@ -145,15 +178,20 @@ fun ShapedVariableText(
                     }
                 }
                 if (halo != null && halo.strength > 0f) {
+                    val haloColor = halo.color.takeOrElse { color }
                     val from = (halo.startPosition - start).coerceIn(0, value.length)
                     val to = (halo.endPositionExclusive - start).coerceIn(from, value.length)
                     if (to > from) {
                         val bounds = layout.getPathForRange(from, to).getBounds()
                         val radius = baseStyle.fontSize.toPx() * 0.18f * halo.strength
-                        clipRect(origin.x + bounds.left - radius, origin.y + bounds.top - radius,
-                            origin.x + bounds.right + radius, origin.y + bounds.bottom + radius) {
-                            drawText(layout, color, topLeft = origin, alpha = halo.strength * 0.4f,
-                                shadow = Shadow(color, blurRadius = radius))
+                        clipRect(
+                            origin.x + bounds.left - radius, origin.y + bounds.top - radius,
+                            origin.x + bounds.right + radius, origin.y + bounds.bottom + radius
+                        ) {
+                            drawText(
+                                layout, haloColor, topLeft = origin, alpha = halo.strength * 0.4f,
+                                shadow = Shadow(haloColor, blurRadius = radius)
+                            )
                         }
                     }
                 }

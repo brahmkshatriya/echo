@@ -2,16 +2,14 @@ package dev.brahmkshatriya.echo.app.ui.player.song.lyrics
 
 import dev.brahmkshatriya.echo.app.platform.LyricsBloom
 import dev.brahmkshatriya.echo.app.ui.player.song.LyricsWaitingDotsPostRollMs
-import dev.brahmkshatriya.echo.app.ui.player.song.LyricsWaitingDotsPreRollMs
 import dev.brahmkshatriya.echo.app.ui.player.song.LyricsWaitingGapMs
 
 data class LyricsWaitingGap(val afterLineIndex: Int, val startMs: Long, val endMs: Long) {
     fun contains(positionMs: Long): Boolean = positionMs in (startMs + 1)..<endMs
 
     fun isVisibleInFullLyrics(positionMs: Long): Boolean {
-        val visibleStartMs = (startMs - LyricsWaitingDotsPreRollMs).coerceAtLeast(0L)
         val visibleEndMs = endMs + LyricsWaitingDotsPostRollMs
-        return positionMs in visibleStartMs..visibleEndMs
+        return positionMs in startMs..visibleEndMs
     }
 }
 
@@ -33,6 +31,26 @@ private fun lowerBound(values: LongArray, value: Long): Int {
         if (values[mid] < value) low = mid + 1 else high = mid
     }
     return low
+}
+
+internal fun timedLyricsBloomStrength(
+    positionMs: Long,
+    startMs: Long,
+    endMs: Long,
+    attackMs: Float? = null,
+    releaseMs: Float? = null,
+): Float {
+    val duration = (endMs - startMs).toFloat()
+    if (duration <= 0f || positionMs !in startMs..endMs) return 0f
+
+    fun ramp(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    val attack = attackMs ?: minOf(650f, duration * 0.4f)
+    val release = releaseMs ?: minOf(220f, duration * 0.25f)
+    return ramp((positionMs - startMs) / attack) * ramp((endMs - positionMs) / release)
 }
 
 sealed interface FullLyricsLineTiming {
@@ -64,7 +82,7 @@ class WordLineTiming(override val line: WordsLyric) : FullLyricsLineTiming {
 
     fun tokenIndexAt(positionMs: Long): Int = upperBound(tokenStarts, positionMs) - 1
 
-    fun bloomAt(positionMs: Long): LyricsBloom? {
+    fun bloomAt(positionMs: Long, fullLyrics: Boolean = false): LyricsBloom? {
         if (line.tokens.isEmpty()) return null
         val tokenIndex = tokenIndexAt(positionMs)
         val token = line.tokens.getOrNull(tokenIndex) ?: return null
@@ -74,16 +92,12 @@ class WordLineTiming(override val line: WordsLyric) : FullLyricsLineTiming {
         val endPositionExclusive = (startPosition + token.text.length).coerceAtMost(text.length)
         if (endPositionExclusive <= startPosition) return null
 
-        fun smoothRamp(value: Float): Float {
-            val t = value.coerceIn(0f, 1f)
-            return t * t * (3f - 2f * t)
+        val strength = if (fullLyrics) {
+            timedLyricsBloomStrength(positionMs, token.startMs, token.endMs, attackMs = 300f)
+        } else {
+            timedLyricsBloomStrength(positionMs, token.startMs, token.endMs, attackMs = 650f, releaseMs = 220f)
         }
-
-        val elapsedMs = (positionMs - token.startMs).coerceAtLeast(0L).toFloat()
-        val remainingMs = (token.endMs - positionMs).coerceAtLeast(0L).toFloat()
-        val attack = smoothRamp(elapsedMs / 650f)
-        val release = smoothRamp(remainingMs / 220f)
-        return LyricsBloom(startPosition, endPositionExclusive, attack * release)
+        return LyricsBloom(startPosition, endPositionExclusive, strength)
     }
 
     fun revealPositionAt(positionMs: Long): Float {
@@ -158,7 +172,7 @@ private constructor(
                 if (token.startMs > cursorMs) {
                     val gapEndPosition =
                         cursorPosition +
-                            (token.startMs - cursorMs).toFloat() / averageCharacterDurationMs
+                                (token.startMs - cursorMs).toFloat() / averageCharacterDurationMs
                     segments +=
                         PeakTimelineSegment(
                             startMs = cursorMs,

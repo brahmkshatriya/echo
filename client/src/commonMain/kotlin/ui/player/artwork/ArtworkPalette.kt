@@ -65,11 +65,11 @@ private data class Lab(val l: Double, val a: Double, val b: Double) {
         // out-of-gamut channel values so they can be checked before clipping.
         fun extendedRgb(chromaScale: Double): Color =
             Color(
-                    l.toFloat(),
-                    (a * chromaScale).toFloat(),
-                    (b * chromaScale).toFloat(),
-                    colorSpace = ColorSpaces.Oklab,
-                )
+                l.toFloat(),
+                (a * chromaScale).toFloat(),
+                (b * chromaScale).toFloat(),
+                colorSpace = ColorSpaces.Oklab,
+            )
                 .convert(ColorSpaces.ExtendedSrgb)
 
         fun inGamut(rgb: Color) = rgb.red in 0f..1f && rgb.green in 0f..1f && rgb.blue in 0f..1f
@@ -119,7 +119,7 @@ private fun List<Sample>.averageColor(): Lab? {
  * individually more saturated. Group hues independently of lightness, with a gentle cap on chroma
  * weight so a small vivid subject cannot overwhelm a large muted background.
  */
-private fun List<Sample>.dominantColorFamily(): Lab? {
+private fun List<Sample>.dominantColorFamily(neutralDominates: Boolean): Lab? {
     val samples = this
     val total = samples.sumOf { it.population }.toDouble().coerceAtLeast(1.0)
     fun weight(sample: Sample): Double {
@@ -134,33 +134,35 @@ private fun List<Sample>.dominantColorFamily(): Lab? {
     val weighted = samples.map { it to weight(it) }.filter { it.second > 0.0 }
     if (weighted.isEmpty()) return null
 
+    // A coherent patch can set the hue of a mostly neutral cover. Require more support in
+    // that case so small accents and compression casts on grayscale art leave it neutral.
+    val minimumCoverage = if (neutralDominates) 0.10 else 0.0
+    val minimumStrength = if (neutralDominates) 0.035 else 0.018
     val hueRadius = 26.0
-    val winningHue =
-        weighted
-            .maxByOrNull { (candidate, _) ->
-                weighted.sumOf { (sample, weight) ->
-                    val distance = candidate.color.hueSeparationDegrees(sample.color)
-                    weight * (1.0 - distance / hueRadius).coerceAtLeast(0.0)
-                }
-            }
-            ?.first
-            ?.color ?: return null
-
-    var l = 0.0
-    var a = 0.0
-    var b = 0.0
-    var strength = 0.0
-    for ((sample, weight) in weighted) {
-        val distance = winningHue.hueSeparationDegrees(sample.color)
-        val contribution = weight * (1.0 - distance / hueRadius).coerceAtLeast(0.0)
-        l += sample.color.l * contribution
-        a += sample.color.a * contribution
-        b += sample.color.b * contribution
-        strength += contribution
+    var bestColor: Lab? = null
+    var bestStrength = 0.0
+    for ((candidate, _) in weighted) {
+        var coverage = 0.0
+        var strength = 0.0
+        var l = 0.0
+        var a = 0.0
+        var b = 0.0
+        for ((sample, weight) in weighted) {
+            val distance = candidate.color.hueSeparationDegrees(sample.color)
+            if (distance >= hueRadius) continue
+            val contribution = weight * (1.0 - distance / hueRadius)
+            coverage += sample.population / total
+            strength += contribution
+            l += sample.color.l * contribution
+            a += sample.color.a * contribution
+            b += sample.color.b * contribution
+        }
+        if (coverage >= minimumCoverage && strength >= minimumStrength && strength > bestStrength) {
+            bestColor = Lab(l / strength, a / strength, b / strength)
+            bestStrength = strength
+        }
     }
-    // If the cover is essentially grayscale, don't turn incidental color
-    // noise into the primary background hue.
-    return if (strength >= 0.018) Lab(l / strength, a / strength, b / strength) else null
+    return bestColor
 }
 
 private fun Lab.hueSeparationDegrees(other: Lab): Double =
@@ -213,9 +215,9 @@ private fun List<Sample>.vibrantArtworkAccents(dominant: Lab, grayscale: Boolean
         samples.filter { sample ->
             val color = sample.color
             color.chroma >= minimumChroma &&
-                color.l in 0.18..0.94 &&
-                (color.l >= 0.30 || color.chroma >= 0.10) &&
-                (grayscale || color.hueSeparationDegrees(dominant) >= 32.0)
+                    color.l in 0.18..0.94 &&
+                    (color.l >= 0.30 || color.chroma >= 0.10) &&
+                    (grayscale || color.hueSeparationDegrees(dominant) >= 32.0)
         }
     if (eligible.isEmpty()) return emptyList()
 
@@ -336,9 +338,9 @@ private fun primaryDistinctFromContainer(
             val chroma = displayedCandidate.chroma
             val score =
                 (TARGET_PRIMARY_CONTAINER_CONTRAST - contrast).coerceAtLeast(0.0) * 10.0 +
-                    (0.17 - distance).coerceAtLeast(0.0) * 12.0 +
-                    abs(tone - 0.78) * 1.8 +
-                    abs(rotation) * 0.0025 - chroma * 1.1
+                        (0.17 - distance).coerceAtLeast(0.0) * 12.0 +
+                        abs(tone - 0.78) * 1.8 +
+                        abs(rotation) * 0.0025 - chroma * 1.1
             if (score < bestScore) {
                 bestScore = score
                 best = candidate
@@ -371,10 +373,11 @@ private fun tintedForeground(
     preferDark: Boolean? = null,
     minimumContrast: Double = 4.5,
     preferredTone: Double? = null,
+    chromaScale: Double = 1.0,
 ): Color {
     val darkText =
         preferDark ?: (Color.Black.contrastWith(background) >= Color.White.contrastWith(background))
-    val tint = source.foregroundTint(darkText)
+    val tint = source.foregroundTint(darkText).muted(chromaScale)
     val startTone = preferredTone ?: if (darkText) 0.28 else 0.89
     val step = if (darkText) -0.01 else 0.005
     val count = if (darkText) 24 else 20
@@ -397,12 +400,51 @@ private data class Role(
 // Tuning points for the three artwork-derived color roles. Contrast targets
 // guide candidate selection; the tertiary foreground minimum is mandatory.
 private const val TARGET_PRIMARY_CONTAINER_CONTRAST = 1.9
+private const val PRIMARY_CONTAINER_FOREGROUND_CHROMA_SCALE = 0.5
 private const val TARGET_SECONDARY_PRIMARY_CONTRAST = 1.4
 private const val TARGET_TERTIARY_PRIMARY_CONTRAST = 1.8
 private const val MINIMUM_TERTIARY_FOREGROUND_CONTRAST = 3.0
 private const val TERTIARY_MINIMUM_TONE = 0.82
 private const val TERTIARY_CHROMA_SCALE = 0.90
 private const val TERTIARY_MAX_CHROMA = 0.13
+
+private fun primaryContainerTone(dark: Boolean, seedTone: Double = 0.50): Double =
+    ((if (dark) 0.27 else 0.81) + (seedTone - 0.50) * 0.06).coerceIn(
+        if (dark) 0.24 else 0.78,
+        if (dark) 0.31 else 0.85,
+    )
+
+private fun primaryContainerForeground(container: Color, hue: Lab, dark: Boolean): Color =
+    tintedForeground(
+        container,
+        hue,
+        preferDark = !dark,
+        minimumContrast = 5.0,
+        chromaScale = PRIMARY_CONTAINER_FOREGROUND_CHROMA_SCALE,
+    )
+
+internal fun ColorScheme.withPlayerPrimaryContainer(dark: Boolean): ColorScheme {
+    val hue = primaryContainer.toLab()
+    val container = hue.tone(primaryContainerTone(dark)).toColor()
+    val foreground = if (
+        (onPrimaryContainer.luminance() > container.luminance()) == dark &&
+        onPrimaryContainer.contrastWith(container) >= 5.0
+    ) onPrimaryContainer else primaryContainerForeground(container, hue, dark)
+    return copy(primaryContainer = container, onPrimaryContainer = foreground)
+}
+
+internal fun Color.fluidPrimaryColor(dark: Boolean): Color {
+    if (dark) return this
+    // Leave room for the shader's subtractive grain and dark artwork in light mode.
+    val lab = toLab()
+    return lab.tone(max(lab.l, 0.90)).toColor()
+}
+
+internal fun Color.lightFluidAccent(tone: Double): Color {
+    val lab = toLab()
+    val accent = if (lab.chroma < 0.02) lab else lab.withChroma(0.14, 0.21)
+    return accent.tone(tone).toColor()
+}
 
 /**
  * Primary keeps the dominant hue while staying legible against its container. In light mode it also
@@ -444,7 +486,7 @@ private fun primaryRole(
         chosen,
         tintedForeground(chosen, source, preferDark = if (dark) null else true),
         container,
-        tintedForeground(container, hue, preferDark = !dark, minimumContrast = 5.0),
+        primaryContainerForeground(container, hue, dark),
     )
 }
 
@@ -461,17 +503,17 @@ private fun tertiaryRole(source: Lab, color: Color, dark: Boolean): Pair<Lab, Ro
     val container = softened.tone(if (dark) 0.30 else 0.79, 1.14).toColor()
     val adjusted = color.brightenForDarkForeground(softened, MINIMUM_TERTIARY_FOREGROUND_CONTRAST)
     return softened to
-        Role(
-            adjusted,
-            tintedForeground(
+            Role(
                 adjusted,
-                softened,
-                preferDark = true,
-                minimumContrast = MINIMUM_TERTIARY_FOREGROUND_CONTRAST,
-            ),
-            container,
-            tintedForeground(container, softened, preferDark = !dark, minimumContrast = 5.0),
-        )
+                tintedForeground(
+                    adjusted,
+                    softened,
+                    preferDark = true,
+                    minimumContrast = MINIMUM_TERTIARY_FOREGROUND_CONTRAST,
+                ),
+                container,
+                tintedForeground(container, softened, preferDark = !dark, minimumContrast = 5.0),
+            )
 }
 
 /**
@@ -547,13 +589,13 @@ private fun contrastingTertiary(
                 // the best artwork hue, by brightening the tertiary itself.
                 val score =
                     (TARGET_TERTIARY_PRIMARY_CONTRAST - contrast).coerceAtLeast(0.0) * 25.0 +
-                        (0.20 - distance).coerceAtLeast(0.0) * 16.0 +
-                        (MINIMUM_TERTIARY_FOREGROUND_CONTRAST - color.contrastWith(Color.Black))
-                            .coerceAtLeast(0.0) * 3.0 +
-                        (if (hints.isEmpty()) (80.0 - hueGap).coerceAtLeast(0.0) * 0.04 else 0.0) +
-                        index * 1.1 +
-                        abs(rotation) * 0.035 +
-                        abs(tone - hint.l.coerceIn(0.48, 0.75)) * 2.2
+                            (0.20 - distance).coerceAtLeast(0.0) * 16.0 +
+                            (MINIMUM_TERTIARY_FOREGROUND_CONTRAST - color.contrastWith(Color.Black))
+                                .coerceAtLeast(0.0) * 3.0 +
+                            (if (hints.isEmpty()) (80.0 - hueGap).coerceAtLeast(0.0) * 0.04 else 0.0) +
+                            index * 1.1 +
+                            abs(rotation) * 0.035 +
+                            abs(tone - hint.l.coerceIn(0.48, 0.75)) * 2.2
                 if (score < bestScore) {
                     bestScore = score
                     best = tint to color
@@ -585,7 +627,7 @@ private fun mutedDominantSecondary(dominant: Lab, primary: Color, dark: Boolean)
         val separation = candidate.contrastWith(primary)
         val score =
             (TARGET_SECONDARY_PRIMARY_CONTRAST - separation).coerceAtLeast(0.0) * 18.0 +
-                abs(tone - (if (dark) 0.88 else 0.90)) * 1.8
+                    abs(tone - (if (dark) 0.88 else 0.90)) * 1.8
         if (score < bestScore) {
             chosen = candidate
             bestScore = score
@@ -617,8 +659,8 @@ fun Palette?.favouriteArtworkAccent(artworkSeed: Int): Color {
         samples.filter { sample ->
             val hue = (sample.color.hue * 180.0 / PI + 360.0) % 360.0
             sample.color.chroma >= 0.045 &&
-                sample.color.l in 0.26..0.93 &&
-                (hue >= 318.0 || hue <= 55.0)
+                    sample.color.l in 0.26..0.93 &&
+                    (hue >= 318.0 || hue <= 55.0)
         }
     val ranked =
         warm
@@ -628,8 +670,8 @@ fun Palette?.favouriteArtworkAccent(artworkSeed: Int): Color {
                         val hueDistance = candidate.color.hueSeparationDegrees(sample.color)
                         val similarity = (1.0 - hueDistance / 25.0).coerceAtLeast(0.0)
                         (sample.population / total) *
-                            similarity *
-                            (sample.color.chroma / 0.10).coerceIn(0.5, 2.0)
+                                similarity *
+                                (sample.color.chroma / 0.10).coerceIn(0.5, 2.0)
                     }
                 candidate.color to support
             }
@@ -692,7 +734,7 @@ fun Color.favouriteButtonPalette(dark: Boolean, artworkAccent: Color): Pair<Colo
 
 /**
  * Artwork palette rules:
- * 1. Primary and its container follow the dominant hue family (gray stays gray).
+ * 1. Primary and its container follow the strongest supported hue, even on mostly neutral art.
  * 2. Secondary is a brighter, muted version of that same family.
  * 3. Tertiary uses a small vivid artwork accent, or a stable per-cover seed; it contrasts with
  *    primary and always uses dark, artwork-tinted text. Surfaces are neutral shades of the
@@ -701,30 +743,22 @@ fun Color.favouriteButtonPalette(dark: Boolean, artworkAccent: Color): Pair<Colo
 fun Palette?.artworkColorScheme(dark: Boolean, artworkSeed: Int = 0): ColorScheme {
     val samples = samples()
     val nearBlack = samples.dominantNearBlack()
-    val grayscale = nearBlack != null || (samples.isNotEmpty() && samples.isMostlyGrayscale())
+    val neutralDominates = nearBlack != null || (samples.isNotEmpty() && samples.isMostlyGrayscale())
+    val dominantHue = samples.dominantColorFamily(neutralDominates)
+    val grayscale = neutralDominates && dominantHue == null
     val restraint = if (samples.isEmpty()) 0.0 else samples.monochromeRestraint()
     val overall = samples.averageColor() ?: Primary.toLab()
-    // Use the whole dark-neutral family when it dominates the cover, even if
-    // compression gives those nearly black pixels a slight blue hue. For
-    // other covers, preserve the most populous visible colored hue family.
-    val mainSeed = nearBlack ?: samples.dominantColorFamily() ?: overall
+    val mainSeed = dominantHue ?: nearBlack ?: overall
     val hueReference =
         if (mainSeed.chroma >= 0.02) mainSeed
         else if (overall.chroma >= 0.02) overall else Primary.toLab()
-    // Mostly black-and-white artwork must remain grayscale. Only tertiary
-    // is allowed to introduce a new color; even a vivid foreground element
-    // should not tint the entire player's primary container.
     val mainColor =
         if (grayscale) Lab(mainSeed.l, 0.0, 0.0)
         else
             mainSeed
                 .tinted(0.105, 0.21, hueReference)
                 .blend(mainSeed.tinted(0.025, 0.085, hueReference), restraint)
-    val mainTone =
-        ((if (dark) 0.27 else 0.81) + (mainSeed.l - 0.50) * 0.06).coerceIn(
-            if (dark) 0.24 else 0.78,
-            if (dark) 0.31 else 0.85,
-        )
+    val mainTone = primaryContainerTone(dark, mainSeed.l)
     val mainContainer = mainColor.tone(mainTone, if (dark) 1.05 else 1.5).toColor()
 
     val primaryLab =
@@ -827,5 +861,152 @@ fun Palette?.artworkColorScheme(dark: Boolean, artworkSeed: Int = 0): ColorSchem
             tintedForeground(tertiaryFixed, tertiaryLab, preferDark = true, preferredTone = 0.33),
         onError = tintedForeground(defaults.error, defaults.error.toLab()),
         onErrorContainer = tintedForeground(defaults.errorContainer, defaults.error.toLab()),
+    )
+}
+
+/** Artwork accents for app surfaces; never synthesize a second set of surface colors. */
+internal fun Palette.surfaceArtworkTheme(
+    dark: Boolean,
+    appScheme: ColorScheme,
+    artworkSeed: Int,
+): ArtworkTheme {
+    val samples = samples()
+    val nearBlack = samples.dominantNearBlack()
+    val neutralDominates = nearBlack != null || samples.isMostlyGrayscale()
+    val dominantHue = samples.dominantColorFamily(neutralDominates)
+    val grayscale = neutralDominates && dominantHue == null
+    val dominant = dominantHue ?: nearBlack ?: samples.averageColor() ?: appScheme.surface.toLab()
+    val surface = appScheme.surface.toLab()
+    // Near-neutral surfaces have an unreliable hue. Their low chroma still restrains
+    // saturation, but must not rotate an artwork toward an incidental RGB cast.
+    val surfaceStrength = ((surface.chroma - 0.004) / 0.036).coerceIn(0.0, 1.0)
+
+    fun harmonize(source: Lab, maxRotation: Double = 32.0): Lab {
+        if (source.chroma < 0.012) return surface.muted(0.75).tone(source.l)
+        val delta = atan2(sin(surface.hue - source.hue), cos(surface.hue - source.hue))
+        val rotation = (delta * 180.0 / PI * 0.45 * surfaceStrength)
+            .coerceIn(-maxRotation, maxRotation)
+        val surfaceWeight = 0.22 + 0.18 * surfaceStrength
+        val chroma = (source.chroma * (1.0 - surfaceWeight) +
+                (surface.chroma * 2.2).coerceAtMost(0.16) * surfaceWeight).coerceAtMost(0.19)
+        // Rotate in polar OKLab: mixing complementary RGB/Cartesian colors would
+        // destroy the cover's hue and produce a muddy intermediate.
+        return source.withHueOffset(rotation, chroma)
+    }
+
+    val surfaces = listOf(
+        appScheme.surface, appScheme.surfaceContainer, appScheme.surfaceContainerHigh,
+        appScheme.surfaceContainerHighest,
+    )
+    val main = harmonize(
+        if (grayscale) Lab(dominant.l, 0.0, 0.0)
+        // Primary is an accent on a neutral surface, so it can carry more of
+        // the artwork's color than a full-page colorful background can.
+        else dominant.withHueOffset(0.0, (dominant.chroma * 1.5).coerceIn(0.13, 0.26)),
+    )
+    val primary = surfaceArtworkRole(
+        main,
+        surfaces,
+        dark,
+        containerForegroundChromaScale = PRIMARY_CONTAINER_FOREGROUND_CHROMA_SCALE,
+    )
+    val secondaryLab = harmonize(dominant.muted(if (grayscale) 0.0 else 0.48))
+    val secondary = surfaceArtworkRole(secondaryLab, surfaces, dark, primary.color)
+    // Reuse coherent accent-family selection and the stable per-cover fallback.
+    val (accent, _) = contrastingTertiary(
+        primary, main, samples.vibrantArtworkAccents(dominant, grayscale), dark, artworkSeed,
+    )
+    val tertiaryLab = harmonize(accent, maxRotation = 22.0)
+    val tertiary = surfaceArtworkRole(tertiaryLab, surfaces, dark, primary.color)
+    val primaryFixed = main.tone(0.87, 0.78).toColor()
+    val secondaryFixed = secondaryLab.tone(0.87, 0.78).toColor()
+    val tertiaryFixed = tertiaryLab.tone(0.87, 0.78).toColor()
+    return ArtworkTheme(
+        appScheme.copy(
+            primary = primary.color,
+            onPrimary = primary.onColor,
+            primaryContainer = primary.container,
+            onPrimaryContainer = primary.onContainer,
+            inversePrimary = main.tone(if (dark) 0.43 else 0.78).toColor(),
+            secondary = secondary.color,
+            onSecondary = secondary.onColor,
+            secondaryContainer = secondary.container,
+            onSecondaryContainer = secondary.onContainer,
+            tertiary = tertiary.color,
+            onTertiary = tertiary.onColor,
+            tertiaryContainer = tertiary.container,
+            onTertiaryContainer = tertiary.onContainer,
+            primaryFixed = primaryFixed,
+            primaryFixedDim = main.tone(0.78, 0.88).toColor(),
+            onPrimaryFixed = tintedForeground(primaryFixed, main, preferDark = true),
+            onPrimaryFixedVariant = tintedForeground(
+                primaryFixed,
+                main,
+                preferDark = true,
+                preferredTone = 0.33
+            ),
+            secondaryFixed = secondaryFixed,
+            secondaryFixedDim = secondaryLab.tone(0.78, 0.88).toColor(),
+            onSecondaryFixed = tintedForeground(secondaryFixed, secondaryLab, preferDark = true),
+            onSecondaryFixedVariant = tintedForeground(
+                secondaryFixed,
+                secondaryLab,
+                preferDark = true,
+                preferredTone = 0.33
+            ),
+            tertiaryFixed = tertiaryFixed,
+            tertiaryFixedDim = tertiaryLab.tone(0.78, 0.88).toColor(),
+            onTertiaryFixed = tintedForeground(tertiaryFixed, tertiaryLab, preferDark = true),
+            onTertiaryFixedVariant = tintedForeground(
+                tertiaryFixed,
+                tertiaryLab,
+                preferDark = true,
+                preferredTone = 0.33
+            ),
+        ),
+        // Keep the favourite recognizable as a warm accent while tempering its
+        // saturation for the same surface as the rest of the controls.
+        harmonize(favouriteArtworkAccent(artworkSeed).toLab(), maxRotation = 12.0).toColor(),
+    )
+}
+
+/** Select tones against the real surfaces, not an artwork-generated container. */
+private fun surfaceArtworkRole(
+    source: Lab,
+    surfaces: List<Color>,
+    dark: Boolean,
+    adjacent: Color? = null,
+    containerForegroundChromaScale: Double = 1.0,
+): Role {
+    var chosen = source.tone(if (dark) 0.84 else 0.43).toColor()
+    var bestScore = Double.MAX_VALUE
+    for (step in 0..88) {
+        val tone = 0.08 + step * 0.01
+        val candidate = source.tone(tone).toColor()
+        val contrast = surfaces.minOf { candidate.contrastWith(it) }
+        val displayed = candidate.toLab()
+        val distance = adjacent?.let { displayed.distance(it.toLab()) } ?: 1.0
+        val score = (4.5 - contrast).coerceAtLeast(0.0) * 100.0 +
+                (0.065 - distance).coerceAtLeast(0.0) * 6.0 +
+                (source.chroma - displayed.chroma).coerceAtLeast(0.0) * 3.0 +
+                abs(tone - if (dark) 0.84 else 0.43)
+        if (score < bestScore) {
+            chosen = candidate
+            bestScore = score
+        }
+    }
+    val surfaceTone = surfaces.first().toLab().l
+    val containerTone = if (dark) (surfaceTone + 0.13).coerceIn(0.24, 0.38)
+    else (surfaceTone - 0.12).coerceIn(0.82, 0.91)
+    val container = source.tone(containerTone, 0.55).toColor()
+    return Role(
+        chosen, tintedForeground(chosen, source),
+        container,
+        tintedForeground(
+            container,
+            source,
+            minimumContrast = 5.0,
+            chromaScale = containerForegroundChromaScale,
+        ),
     )
 }

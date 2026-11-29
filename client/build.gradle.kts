@@ -27,12 +27,12 @@ kotlin {
     jvmToolchain(21)
     desktopNative()
     iosArm64()
-    
+
     @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
     wasmJs {
         browser()
     }
-    
+
     android {
         namespace = group.toString()
         compileSdk {

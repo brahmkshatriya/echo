@@ -10,8 +10,10 @@ import androidx.compose.runtime.setValue
 class PlayerTimelineState(
     durationMs: Float,
     private val timeSource: kotlin.time.TimeSource = kotlin.time.TimeSource.Monotonic,
+    initialPositionMs: Float = 0f,
 ) {
-    var durationMs by mutableFloatStateOf(durationMs.coerceAtLeast(0f))
+    private val knownDurationMs = durationMs.coerceAtLeast(0f)
+    var durationMs by mutableFloatStateOf(knownDurationMs)
         private set
     var reportedPositionMs by mutableFloatStateOf(0f)
         private set
@@ -19,17 +21,23 @@ class PlayerTimelineState(
         private set
     var backendPlaying by mutableStateOf(false)
         private set
+    private var isLive by mutableStateOf(false)
+    val showLiveIndicator: Boolean
+        // Fragmented audio can report the length indexed so far as its duration.
+        get() = isLive || knownDurationMs - durationMs > 1_000f
     private val displayClock = PlayerPositionClock()
     private var firstSample = true
-    var positionMs by mutableFloatStateOf(0f)
+    var positionMs by mutableFloatStateOf(clamp(initialPositionMs))
         private set
     var bufferedMs by mutableStateOf<Float?>(null)
         private set
     var isSeeking by mutableStateOf(false)
         private set
+
     /** Freeze the displayed thumb at a newly requested seek until it is acknowledged. */
     private var pendingSeek: Pair<Float, kotlin.time.TimeMark>? = null
     private var acceptNextPlayerPosition = true
+
     /** A seek made before the current media is ready to accept it. */
     var deferredSeekMs by mutableStateOf<Float?>(null)
         private set
@@ -42,7 +50,9 @@ class PlayerTimelineState(
         positionMs = clamp(position)
     }
 
-    fun finishScrub() { isSeeking = false }
+    fun finishScrub() {
+        isSeeking = false
+    }
 
     fun cancelScrub() {
         if (!isSeeking) return
@@ -90,12 +100,14 @@ class PlayerTimelineState(
         var resetPosition = discontinuity || acceptNextPlayerPosition
         pendingSeek?.let { (target, started) ->
             val elapsed = started.elapsedNow()
-            val reached = kotlin.math.abs(target - reportedMs) <= 250f
+            val advanceMs = if (backendPlaying) elapsed.inWholeMilliseconds * playbackSpeed else 0.0
+            val reached = reportedMs >= target - 250f && reportedMs <= target + advanceMs + 250f
             // The backend may first echo the requested position, then briefly
             // report an old one while its decoder finishes seeking. Suppress
             // both for the first few playback frames.
             if (elapsed < kotlin.time.Duration.parse("350ms") ||
-                (!reached && elapsed < kotlin.time.Duration.parse("3s"))) return
+                (!reached && elapsed < kotlin.time.Duration.parse("3s"))
+            ) return
             pendingSeek = null
             // A rejected/timed-out seek must be able to restore the real position.
             resetPosition = !reached
@@ -107,8 +119,10 @@ class PlayerTimelineState(
         positionMs = if (resetPosition) nextPositionMs else maxOf(positionMs, nextPositionMs)
     }
 
-    private fun clamp(value: Float): Float = value.coerceIn(0f,
-        if (durationMs > 0f) durationMs else Float.MAX_VALUE)
+    private fun clamp(value: Float): Float = value.coerceIn(
+        0f,
+        if (durationMs > 0f) durationMs else Float.MAX_VALUE
+    )
 
     fun beginSelection() {
         firstSample = true
@@ -120,6 +134,7 @@ class PlayerTimelineState(
         bufferedMs = state.bufferedPosition?.inWholeMilliseconds?.toFloat()
         playbackSpeed = state.speed
         backendPlaying = state.isPlaying
+        isLive = state.isLive
         reportedPositionMs = state.position.inWholeMilliseconds.coerceAtLeast(0L).toFloat()
         applyPlayerPosition(reportedPositionMs, discontinuity = firstSample)
         firstSample = false
@@ -128,8 +143,10 @@ class PlayerTimelineState(
     /** Only interpolates display values. Native samples and seeks are owned by the session. */
     fun renderFrame(frameTimeNanos: Long) {
         if (isAwaitingSeek) return
-        applyPlayerPosition(displayClock.positionAt(
-            reportedPositionMs.toLong(), frameTimeNanos, backendPlaying, playbackSpeed,
-        ).toFloat())
+        applyPlayerPosition(
+            displayClock.positionAt(
+                reportedPositionMs.toLong(), frameTimeNanos, backendPlaying, playbackSpeed,
+            ).toFloat()
+        )
     }
 }

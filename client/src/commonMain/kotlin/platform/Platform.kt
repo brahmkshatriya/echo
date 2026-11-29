@@ -1,8 +1,8 @@
 package dev.brahmkshatriya.echo.app.platform
 
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.Clipboard
 
@@ -11,15 +11,16 @@ interface Platform {
 }
 
 expect fun getPlatform(): Platform
+
 @get:Composable
 expect val hasTouchInput: State<Boolean>
 
-/** Android exposes IME animation endpoints; other targets only expose IME insets. */
-@Composable
-expect fun imeAnimationInsetsOrNull(): Pair<WindowInsets, WindowInsets>?
 /** Prevent screen timeout while the expanded player displays immersive content. */
 @Composable
 expect fun KeepScreenAwake(enabled: Boolean)
+
+@Composable
+internal expect fun Modifier.hidePlayerCursor(hidden: Boolean): Modifier
 
 expect suspend fun Clipboard.setPlainText(text: String)
 

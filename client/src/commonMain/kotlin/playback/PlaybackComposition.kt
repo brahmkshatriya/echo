@@ -7,10 +7,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Attaches presentation to an existing service session; disposal only stops display interpolation.
@@ -27,27 +28,33 @@ fun ProvidePlaybackSession(
             .collectLatest { selection ->
                 val page = session.indexOfEntry(selection.entryId)
                 if (page < 0) return@collectLatest
-                if (!initial && selection.reason == SelectionReason.Automatic)
-                    pagerState.animateScrollToPage(
-                        page,
-                        animationSpec = tween(450, easing = FastOutSlowInEasing),
-                    )
-                else if (pagerState.settledPage != page) pagerState.scrollToPage(page)
+                val animate = !initial && selection.reason == SelectionReason.Automatic
                 initial = false
-            }
-    }
-    LaunchedEffect(session, pagerState) {
-        pagerState.interactionSource.interactions
-            .filterIsInstance<androidx.compose.foundation.interaction.DragInteraction.Start>()
-            .collectLatest {
-                val revision = session.selection.revision
-                snapshotFlow { pagerState.isScrollInProgress }.first { it }
-                snapshotFlow { pagerState.isScrollInProgress }.first { !it }
-                if (session.selection.revision == revision)
-                    session
-                        .entryIdAt(pagerState.settledPage)
-                        .takeIf { it >= 0 }
-                        ?.let { session.selectEntry(it) }
+                if (animate || pagerState.settledPage != page) {
+                    coroutineScope {
+                        // A gesture can cancel this motion while the selection observer stays active.
+                        launch {
+                            if (animate) pagerState.animateScrollToPage(
+                                page,
+                                animationSpec = tween(450, easing = FastOutSlowInEasing),
+                            ) else pagerState.scrollToPage(page)
+                        }.join()
+                    }
+                }
+
+                // Touch drags, trackpads and horizontal wheels all settle the pager.
+                val entryId = snapshotFlow {
+                    if (pagerState.isScrollInProgress) return@snapshotFlow null
+                    val settledPage = pagerState.settledPage
+                    val measuredEntryId = pagerState.layoutInfo.visiblePagesInfo
+                        .firstOrNull { it.index == settledPage }?.key as? Int
+                    measuredEntryId?.takeIf {
+                        it != selection.entryId && it == session.entryIdAt(settledPage)
+                    }
+                }.first { it != null }
+                if (entryId != null && session.selection.revision == selection.revision) {
+                    session.selectEntry(entryId)
+                }
             }
     }
     LaunchedEffect(session, session.currentEntryId, session.isPlaying) {

@@ -55,9 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isFinite
 import androidx.compose.ui.unit.isSpecified
 import dev.brahmkshatriya.echo.app.platform.VariableText
-import echo.client.generated.resources.GoogleSansFlex
-import echo.client.generated.resources.Res
-import org.jetbrains.compose.resources.Font
+import dev.brahmkshatriya.echo.app.ui.theme.googleSansFont
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -94,8 +92,8 @@ private fun ellipsizedTitlePrefix(text: String, visibleEnd: Int): String {
     var safeEnd = visibleEnd.coerceIn(0, text.length)
     if (
         safeEnd in 1 until text.length &&
-            text[safeEnd].isLowSurrogate() &&
-            text[safeEnd - 1].isHighSurrogate()
+        text[safeEnd].isLowSurrogate() &&
+        text[safeEnd - 1].isHighSurrogate()
     )
         safeEnd--
     return text.substring(0, safeEnd).trimEnd().trimEnd('…') + "…"
@@ -191,14 +189,12 @@ fun ScaledTopAppBar(
             )
         }
     val expandedMeasurementFont =
-        Font(
-            Res.font.GoogleSansFlex,
+        googleSansFont(
             weight = FontWeight.ExtraBold,
             variationSettings = expandedVariationSettings,
         )
     val collapsedMeasurementFont =
-        Font(
-            Res.font.GoogleSansFlex,
+        googleSansFont(
             weight = collapsedTitleFontWeight,
             variationSettings = collapsedVariationSettings,
         )
@@ -285,7 +281,7 @@ fun ScaledTopAppBar(
         val expandedLastBaseline =
             if (expandedSubtitleMeasure != null)
                 expandedRenderedTitleHeight +
-                    expandedSubtitleMeasure.getLineBaseline(0).roundToInt()
+                        expandedSubtitleMeasure.getLineBaseline(0).roundToInt()
             else
                 ((titleBaseline.firstOrNull() ?: 0f) +
                         (expandedTitleMeasure.lineCount - 1) * titleLineHeightPx)
@@ -371,7 +367,7 @@ fun ScaledTopAppBar(
                     },
                     uniformWidth = {
                         ExpandedTitleWidthAxis +
-                            (CollapsedTitleWidthAxis - ExpandedTitleWidthAxis) * collapseFraction()
+                                (CollapsedTitleWidthAxis - ExpandedTitleWidthAxis) * collapseFraction()
                     },
                     fontScale = { 1f + (collapsedTitleScale - 1f) * collapseFraction() },
                     uniformLines = { titleLines.value },
@@ -474,7 +470,7 @@ fun ScaledTopAppBar(
             val currentTitleScale = 1f + (collapsedTitleScale - 1f) * measureProgress
             val currentTitleWidthAxis =
                 ExpandedTitleWidthAxis +
-                    (CollapsedTitleWidthAxis - ExpandedTitleWidthAxis) * measureProgress
+                        (CollapsedTitleWidthAxis - ExpandedTitleWidthAxis) * measureProgress
             val measurementToRenderedWidthScale =
                 (currentTitleScale * currentTitleWidthAxis / ExpandedTitleWidthAxis).coerceAtLeast(
                     0.001f
@@ -526,8 +522,8 @@ fun ScaledTopAppBar(
 
             val expandedTitleY =
                 topInsetPx + bottomInsetPx + effectiveExpandedHeightPx -
-                    expandedGroupHeight -
-                    expandedBottomPadding
+                        expandedGroupHeight -
+                        expandedBottomPadding
 
             val heightOffsetPx = scrollBehavior?.state?.heightOffset ?: 0f
             val currentContentHeight =
@@ -604,8 +600,8 @@ private suspend fun settleScaledTopAppBar(
 
     if (
         snapAnimationSpec != null &&
-            state.heightOffset < 0f &&
-            state.heightOffset > state.heightOffsetLimit
+        state.heightOffset < 0f &&
+        state.heightOffset > state.heightOffsetLimit
     )
         AnimationState(initialValue = state.heightOffset).animateTo(
             targetValue = if (state.collapsedFraction < 0.5f) 0f else state.heightOffsetLimit,

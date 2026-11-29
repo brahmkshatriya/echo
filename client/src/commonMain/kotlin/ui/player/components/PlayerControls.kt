@@ -1,40 +1,39 @@
 package dev.brahmkshatriya.echo.app.ui.player.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconButtonShapes
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Text
-import androidx.compose.material3.onPointerScrollY
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,12 +44,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.platform.hasTouchInput
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
@@ -58,19 +66,24 @@ import dev.brahmkshatriya.echo.app.playback.RepeatMode
 import dev.brahmkshatriya.echo.app.ui.components.MorphingProgressIconButton
 import dev.brahmkshatriya.echo.app.ui.components.SquigglySlider
 import dev.brahmkshatriya.echo.app.ui.components.SwitchingIcon
+import dev.brahmkshatriya.echo.app.ui.components.TransparentIconButton
+import dev.brahmkshatriya.echo.app.ui.components.animatedPolygonIconShape
+import dev.brahmkshatriya.echo.app.ui.components.playbackTrackClover6Sided
 import dev.brahmkshatriya.echo.app.ui.player.artwork.LocalPlayerFavouriteAccent
 import dev.brahmkshatriya.echo.app.ui.player.artwork.favouriteButtonPalette
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemBackgroundColor
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_favorite
 import echo.client.generated.resources.ic_favorite_filled
 import echo.client.generated.resources.ic_more_vert
 import echo.client.generated.resources.ic_pause
-import echo.client.generated.resources.ic_pause_32
 import echo.client.generated.resources.ic_play_arrow
-import echo.client.generated.resources.ic_play_arrow_32
 import echo.client.generated.resources.ic_repeat
 import echo.client.generated.resources.ic_repeat_on
 import echo.client.generated.resources.ic_repeat_one_on
+import echo.client.generated.resources.ic_shuffle
+import echo.client.generated.resources.ic_shuffle_on
 import echo.client.generated.resources.ic_skip_next
 import echo.client.generated.resources.ic_skip_next_32
 import echo.client.generated.resources.ic_skip_previous
@@ -78,39 +91,25 @@ import echo.client.generated.resources.ic_skip_previous_32
 import echo.client.generated.resources.ic_volume_off
 import echo.client.generated.resources.ic_volume_up
 import org.jetbrains.compose.resources.painterResource
+import kotlin.math.roundToInt
 
 @Composable
 fun defaultIconButtonColors() =
     IconButtonDefaults.iconButtonColors(
-        contentColor = colorScheme.onPrimaryContainer,
-        containerColor = colorScheme.onPrimaryContainer.copy(0.1f),
-        disabledContainerColor = colorScheme.onPrimaryContainer.copy(0.05f),
-        disabledContentColor = colorScheme.onPrimaryContainer.copy(0.5f),
+        contentColor = playerItemContentColor,
+        containerColor = playerItemContentColor.copy(0.1f),
+        disabledContainerColor = playerItemContentColor.copy(0.05f),
+        disabledContentColor = playerItemContentColor.copy(0.5f),
     )
 
 @Composable
-fun favouriteButtonColors() =
-    colorScheme.primaryContainer
-        .favouriteButtonPalette(
-            dark = colorScheme.background.luminance() < 0.20f,
-            artworkAccent = LocalPlayerFavouriteAccent.current,
-        )
-        .let { (checked, onChecked) ->
-            IconButtonDefaults.filledTonalIconToggleButtonColors(
-                colorScheme.onPrimaryContainer.copy(0.1f),
-                colorScheme.onPrimaryContainer,
-                checkedContainerColor = checked,
-                checkedContentColor = onChecked,
-            )
-        }
-
-@Composable
 fun RepeatButton(mode: RepeatMode, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    IconButton(
+    TransparentIconButton(
         onClick = onClick,
         modifier = modifier,
-        shapes = IconButtonDefaults.shapes(),
-        colors = defaultIconButtonColors(),
+        contentColor = playerItemContentColor,
+        pressedContainerColor = colorScheme.secondary,
+        pressedContentColor = colorScheme.onSecondary,
     ) {
         SwitchingIcon(
             icon =
@@ -137,28 +136,32 @@ fun PreviousButton(
     large: Boolean = false,
     interactionSource: MutableInteractionSource? = null,
     shapes: IconButtonShapes? = null,
+    iconSize: Dp = if (large) 32.dp else 24.dp,
 ) {
-    IconButton(
+    TransparentIconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
-        colors =
-            IconButtonDefaults.iconButtonColors(
-                contentColor = colorScheme.onTertiary,
-                containerColor = colorScheme.tertiary,
-                disabledContainerColor = colorScheme.tertiary.copy(0.33f),
-                disabledContentColor = colorScheme.onTertiary.copy(0.5f),
-            ),
-        shapes = shapes ?: IconButtonDefaults.shapes(),
+        shapes = shapes,
         interactionSource = interactionSource,
+        contentColor = playerItemContentColor,
+        pressedContainerColor = colorScheme.tertiary,
+        pressedContentColor = colorScheme.onTertiary,
     ) {
         SwitchingIcon(
             icon = if (large) Res.drawable.ic_skip_previous_32 else Res.drawable.ic_skip_previous,
             contentDescription = "Previous item",
+            iconSize = iconSize,
         )
     }
 }
 
+internal val PlayPauseStrokeWidth = 3.5.dp
+internal val PlayPauseGapWidth = 4.25.dp
+internal val PlayPauseReferenceSize = 52.dp
+internal val PlayPauseLargeIconSize = 30.dp
+
+/** Progress uses the button's ring when its seekbar is hidden. */
 @Composable
 fun PlayPauseButton(
     isPlaying: Boolean,
@@ -166,66 +169,34 @@ fun PlayPauseButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     large: Boolean = false,
-    interactionSource: MutableInteractionSource? = null,
-    shapes: IconButtonShapes? = null,
+    timelineState: PlayerTimelineState? = null,
+    timelineVisible: Boolean = true,
 ) {
-    FilledIconButton(
-        onClick = onClick,
-        modifier = modifier,
-        shapes = shapes ?: IconButtonDefaults.shapes(),
-        interactionSource = interactionSource,
-        colors =
-            IconButtonDefaults.filledIconButtonColors(colorScheme.primary, colorScheme.onPrimary),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (isLoading)
-                CircularProgressIndicator(
-                    modifier = Modifier.size(if (large) 48.dp else 34.dp),
-                    color = colorScheme.onPrimary,
-                    strokeWidth = 2.dp,
-                )
-            SwitchingIcon(
-                icon =
-                    when {
-                        isPlaying && large -> Res.drawable.ic_pause_32
-                        isPlaying -> Res.drawable.ic_pause
-                        large -> Res.drawable.ic_play_arrow_32
-                        else -> Res.drawable.ic_play_arrow
-                    },
-                contentDescription =
-                    when {
-                        isLoading -> "Song loading"
-                        isPlaying -> "Pause"
-                        else -> "Play"
-                    },
-            )
-        }
-    }
-}
-
-@Composable
-fun CompactPlayPauseButton(
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    timelineState: PlayerTimelineState?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+    val ringTimeline = timelineState?.takeIf { !timelineVisible && it.durationMs > 0f }
     MorphingProgressIconButton(
-        progress = {
-            if (timelineState == null || timelineState.durationMs <= 0f) 0f
-            else (timelineState.positionMs / timelineState.durationMs).coerceIn(0f, 1f)
+        progress = ringTimeline?.let { timeline ->
+            {
+                val duration = timeline.durationMs
+                if (duration > 0f) timeline.positionMs / duration else 0f
+            }
         },
+        isPlaying = isPlaying,
         indeterminate = isLoading,
+        strokeWidth = PlayPauseStrokeWidth,
+        gapWidth = PlayPauseGapWidth,
+        referenceSize = PlayPauseReferenceSize,
+        trackPolygon = playbackTrackClover6Sided(),
         onClick = onClick,
-        enabled = true,
-        backgroundColor = colorScheme.onPrimaryContainer.copy(alpha = 0.1f),
+        backgroundColor = colorScheme.primary.copy(alpha = 0.33f),
         progressColor = colorScheme.primary,
         buttonColor = colorScheme.primary,
         modifier = modifier,
     ) {
         SwitchingIcon(
-            icon = if (isPlaying) Res.drawable.ic_pause else Res.drawable.ic_play_arrow,
+            icon = when {
+                isPlaying -> Res.drawable.ic_pause
+                else -> Res.drawable.ic_play_arrow
+            },
             contentDescription =
                 when {
                     isLoading -> "Song loading"
@@ -233,6 +204,7 @@ fun CompactPlayPauseButton(
                     else -> "Play"
                 },
             tint = colorScheme.onPrimary,
+            iconSize = if (large) PlayPauseLargeIconSize else null,
         )
     }
 }
@@ -245,135 +217,140 @@ fun NextButton(
     large: Boolean = false,
     interactionSource: MutableInteractionSource? = null,
     shapes: IconButtonShapes? = null,
+    iconSize: Dp = if (large) 32.dp else 24.dp,
 ) {
-    FilledTonalIconButton(
+    TransparentIconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
-        shapes = shapes ?: IconButtonDefaults.shapes(),
+        shapes = shapes,
         interactionSource = interactionSource,
-        colors =
-            IconButtonDefaults.iconButtonColors(
-                contentColor = colorScheme.onTertiary,
-                containerColor = colorScheme.tertiary,
-                disabledContainerColor = colorScheme.tertiary.copy(0.33f),
-                disabledContentColor = colorScheme.onTertiary.copy(0.5f),
-            ),
+        contentColor = playerItemContentColor,
+        pressedContainerColor = colorScheme.tertiary,
+        pressedContentColor = colorScheme.onTertiary,
     ) {
         SwitchingIcon(
             icon = if (large) Res.drawable.ic_skip_next_32 else Res.drawable.ic_skip_next,
             contentDescription = "Next item",
+            iconSize = iconSize,
         )
     }
 }
+
+internal fun controllerEdgeIconHalfWidths(
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+): Pair<Dp, Dp> =
+    (if (shuffleEnabled) 11.dp else 8.dp) to
+            (if (repeatMode == RepeatMode.Off) 8.5.dp else 11.dp)
 
 @Composable
 fun Controller(
     isPlaying: Boolean,
     isLoading: Boolean,
-    previousEnabled: Boolean,
     nextEnabled: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+    onShuffle: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
+    onRepeat: () -> Unit,
+    topPadding: Dp = 28.dp,
+    horizontalPadding: Dp = 12.dp,
+    coverEdgeInset: Dp? = null,
 ) =
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
+            .padding(top = topPadding, bottom = 20.dp)
+    ) {
         val expandedShapes =
             IconButtonDefaults.shapes(
                 shape = RoundedCornerShape(50),
                 pressedShape = RoundedCornerShape(16.dp),
             )
-        val previousSource = remember { MutableInteractionSource() }
-        val playSource = remember { MutableInteractionSource() }
-        val nextSource = remember { MutableInteractionSource() }
-        val previousPressed by previousSource.collectIsPressedAsState()
-        val playPressed by playSource.collectIsPressedAsState()
-        val nextPressed by nextSource.collectIsPressedAsState()
-        val pressedButton =
-            when {
-                previousPressed -> 0
-                playPressed -> 1
-                nextPressed -> 2
-                else -> -1
-            }
-        val playWidth = (maxWidth - 32.dp - 56.dp * 2 - 8.dp * 2).coerceIn(64.dp, 256.dp)
-        val previousWidth by
-            animateDpAsState(
-                targetValue =
-                    when (pressedButton) {
-                        0 -> 64.dp
-                        1 -> 48.dp
-                        else -> 56.dp
-                    },
-                animationSpec = motionScheme.fastSpatialSpec(),
-                label = "Previous button width",
-            )
-        val centerWidth by
-            animateDpAsState(
-                targetValue =
-                    when (pressedButton) {
-                        0,
-                        2 -> playWidth - 8.dp
-                        1 -> playWidth + 16.dp
-                        else -> playWidth
-                    },
-                animationSpec = motionScheme.fastSpatialSpec(),
-                label = "Play button width",
-            )
-        val nextWidth by
-            animateDpAsState(
-                targetValue =
-                    when (pressedButton) {
-                        2 -> 64.dp
-                        1 -> 48.dp
-                        else -> 56.dp
-                    },
-                animationSpec = motionScheme.fastSpatialSpec(),
-                label = "Next button width",
-            )
+        val sideHeight = (maxWidth / 5).coerceAtMost(48.dp)
+        val sideWidth = sideHeight.coerceAtMost(44.dp)
+        // The outer buttons show a glyph inside their wider hit area. Give Play/Pause
+        // the same inset so SpaceBetween aligns the gaps between the visible controls.
+        val sideGlyphWidth = 22.dp
+        val playMargin = maxOf(4.dp, (sideWidth - sideGlyphWidth) / 2)
+        val transportWidth = (maxWidth - (sideWidth + playMargin) * 2).coerceAtLeast(0.dp)
+        val skipSize = (transportWidth / 3).coerceAtMost(56.dp)
+        val playSize = (transportWidth - skipSize * 2).coerceAtMost(52.dp)
+        // The filled and unfilled vectors have different visible widths in their 24 dp assets.
+        val (shuffleHalfWidth, repeatHalfWidth) = controllerEdgeIconHalfWidths(
+            shuffleEnabled,
+            repeatMode
+        )
+        val shuffleOffset = coverEdgeInset?.let { inset ->
+            inset - sideWidth / 2 + shuffleHalfWidth
+        } ?: 0.dp
+        val repeatOffset = coverEdgeInset?.let { inset ->
+            sideWidth / 2 - repeatHalfWidth - inset
+        } ?: 0.dp
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            modifier =
-                Modifier.align(Alignment.Center)
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 16.dp, bottom = 8.dp),
         ) {
+            TransparentIconButton(
+                onClick = onShuffle,
+                checked = shuffleEnabled,
+                modifier = Modifier.offset(x = shuffleOffset).size(sideWidth, sideHeight),
+                contentColor = playerItemContentColor,
+                pressedContainerColor = colorScheme.secondary,
+                pressedContentColor = colorScheme.onSecondary,
+            ) {
+                SwitchingIcon(
+                    icon = if (shuffleEnabled) Res.drawable.ic_shuffle_on else Res.drawable.ic_shuffle,
+                    contentDescription = "Shuffle",
+                )
+            }
             PreviousButton(
-                enabled = previousEnabled,
+                enabled = true,
                 onClick = onPrevious,
-                modifier = Modifier.width(previousWidth).height(64.dp),
+                modifier = Modifier.size(skipSize),
                 large = true,
-                interactionSource = previousSource,
                 shapes = expandedShapes,
             )
             PlayPauseButton(
                 isPlaying = isPlaying,
                 isLoading = isLoading,
                 onClick = onPlayPause,
-                modifier = Modifier.width(centerWidth).height(64.dp),
+                modifier = Modifier.padding(horizontal = playMargin).size(playSize),
                 large = true,
-                interactionSource = playSource,
-                shapes = expandedShapes,
             )
             NextButton(
                 enabled = nextEnabled,
                 onClick = onNext,
-                modifier = Modifier.width(nextWidth).height(64.dp),
+                modifier = Modifier.size(skipSize),
                 large = true,
-                interactionSource = nextSource,
                 shapes = expandedShapes,
+            )
+            RepeatButton(
+                repeatMode,
+                onRepeat,
+                Modifier.offset(x = repeatOffset).size(sideWidth, sideHeight),
             )
         }
     }
 
 @Composable
-fun MoreButton() {
-    IconButton(
+fun MoreButton(modifier: Modifier = Modifier, alignToEnd: Boolean = false) {
+    val alignment = if (alignToEnd) Modifier.layout { measurable, constraints ->
+        val button = measurable.measure(constraints)
+        // The 24 dp vector draws its dots 2 dp on either side of the center.
+        val visualEnd = (button.width / 2f + 2.dp.toPx()).roundToInt()
+        layout(constraints.constrainWidth(visualEnd), button.height) {
+            button.placeRelative(0, 0)
+        }
+    } else Modifier
+    TransparentIconButton(
         onClick = {},
-        modifier = Modifier.height(44.dp).width(32.dp),
-        shapes = IconButtonDefaults.shapes(),
-        colors = defaultIconButtonColors(),
+        modifier = modifier.then(alignment).height(44.dp).width(36.dp),
+        contentColor = playerItemContentColor,
     ) {
         Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = "Close Player")
     }
@@ -382,13 +359,25 @@ fun MoreButton() {
 @Composable
 fun LikeToggle(favourite: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
-    FilledTonalIconToggleButton(
+    val (accent, onAccent) = playerItemBackgroundColor.favouriteButtonPalette(
+        dark = colorScheme.background.luminance() < 0.20f,
+        artworkAccent = LocalPlayerFavouriteAccent.current,
+    )
+    TransparentIconButton(
         checked = favourite,
-        onCheckedChange = onCheckedChange,
+        onClick = { onCheckedChange(!favourite) },
         modifier = Modifier.size(44.dp),
-        shapes = IconButtonDefaults.toggleableShapes(checkedShape = RoundedCornerShape(100)),
+        shape = animatedPolygonIconShape(
+            shape = MaterialShapes.Clover4Leaf,
+            pressedShape = MaterialShapes.Square,
+            checkedShape = MaterialShapes.Clover4Leaf,
+            checked = favourite,
+            interactionSource = interactionSource,
+        ),
         interactionSource = interactionSource,
-        colors = favouriteButtonColors(),
+        contentColor = playerItemContentColor,
+        pressedContainerColor = accent,
+        pressedContentColor = onAccent,
     ) {
         SwitchingIcon(
             icon = if (favourite) Res.drawable.ic_favorite_filled else Res.drawable.ic_favorite,
@@ -465,18 +454,12 @@ fun Timeline(
             onSeekCancel = onSeekCancel,
         )
 
-        val endInteraction = remember { MutableInteractionSource() }
-        Text(
+        PlayerEndTimestamp(
             text = endLabel,
             style = mergedStyle,
-            modifier =
-                Modifier.widthIn(min = 40.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(interactionSource = endInteraction) {
-                        showRemainingTime = !showRemainingTime
-                    }
-                    .padding(8.dp, 4.dp),
-            textAlign = TextAlign.Center,
+            showLiveIndicator = timelineState.showLiveIndicator,
+            onClick = { showRemainingTime = !showRemainingTime },
+            modifier = Modifier.widthIn(min = 40.dp),
         )
     }
 }
@@ -491,15 +474,10 @@ fun PlayerSlider(
     onSeekCancel: () -> Unit,
 ) {
     val rangeMS = remember(timelineState.durationMs) { 0f..timelineState.durationMs }
-    val segmentGaps =
-        remember(timelineState.durationMs) {
-            listOf(0.22f, 0.48f, 0.72f, 0.88f).map { fraction ->
-                timelineState.durationMs * fraction
-            }
-        }
     val interactionSource = remember(timelineState) { MutableInteractionSource() }
     val isDragged by interactionSource.collectIsDraggedAsState()
     val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
+    val trackColor = playerItemContentColor
     LaunchedEffect(timelineState, isDragged) { if (!isDragged) currentOnSeekCancel() }
     androidx.compose.runtime.DisposableEffect(timelineState) { onDispose { onSeekCancel() } }
 
@@ -512,8 +490,6 @@ fun PlayerSlider(
         onValueChangeFinished = onSeekCommit,
         modifier = modifier.pointerHoverIcon(PointerIcon.Hand),
         interactionSource = interactionSource,
-        segmentGaps = segmentGaps,
-        segmentGapWidth = 3.dp,
         squiggleAmplitude = if (isPlaying) 0.66f else 0f,
         squiggleWavelength = 40.dp,
         waveSpeed = 40.dp,
@@ -525,8 +501,8 @@ fun PlayerSlider(
         stopIndicatorSize = 3.dp,
         thumbSize = DpSize(4.dp, 24.dp),
         activeColor = colorScheme.primary,
-        inactiveColor = colorScheme.onPrimaryContainer.copy(alpha = 0.05f),
-        bufferedColor = colorScheme.primary.copy(alpha = 0.35f),
+        inactiveColor = trackColor.copy(alpha = 0.10f),
+        bufferedColor = trackColor.copy(alpha = 0.35f),
     )
 }
 
@@ -535,45 +511,106 @@ fun VolumeAdjuster(
     position: FloatState,
     lastAudiblePosition: FloatState,
     onVolumeChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 38.dp,
+    sliderAfterIcon: Boolean = false,
 ) {
+    val pillPadding = if (sliderAfterIcon) 0.dp else 4.dp
+    val sliderEdge = if (sliderAfterIcon) Alignment.Start else Alignment.End
+    val sliderWidthMotion = motionScheme.fastSpatialSpec<IntSize>()
+    val sliderFadeMotion = motionScheme.fastEffectsSpec<Float>()
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered = interactionSource.collectIsHoveredAsState()
+    val pillColor = defaultIconButtonColors().containerColor
+    val pillAlpha = if (sliderAfterIcon) {
+        animateFloatAsState(
+            targetValue = if (isHovered.value) 1f else 0f,
+            animationSpec = sliderFadeMotion,
+            label = "Volume hover background",
+        )
+    } else null
     val hasTouch = hasTouchInput.value
     var isSliderPinned by remember { mutableStateOf(false) }
     val sliderInteraction = remember { MutableInteractionSource() }
     val isSliderDragged = sliderInteraction.collectIsDraggedAsState()
+    val currentVolume by rememberUpdatedState(position)
+    val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
 
-    fun setVolume(value: Float) = onVolumeChange(value)
     fun toggleMute() =
         onVolumeChange(
             if (position.floatValue > 0f) 0f
             else lastAudiblePosition.floatValue.coerceAtLeast(0.01f)
         )
 
+    val volumeButton: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides buttonSize) {
+            IconButton(
+                onClick = { if (hasTouch) isSliderPinned = !isSliderPinned else toggleMute() },
+                modifier = Modifier.size(buttonSize),
+            ) {
+                val muted = position.floatValue == 0f
+                SwitchingIcon(
+                    icon = if (muted) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up,
+                    contentDescription = if (hasTouch) {
+                        if (isSliderPinned) "Unpin volume slider" else "Pin volume slider"
+                    } else {
+                        if (muted) "Unmute" else "Mute"
+                    },
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+    }
+
     Row(
         modifier =
-            Modifier.height(40.dp)
+            modifier.height(buttonSize + pillPadding * 2)
                 .clip(RoundedCornerShape(100))
                 .hoverable(interactionSource)
-                .onPointerScrollY { delta ->
-                    val newVolume = position.floatValue - delta * 0.0015f
-                    setVolume(newVolume)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (event.type != PointerEventType.Scroll ||
+                                event.changes.any { it.isConsumed }
+                            ) continue
+                            var delta = 0f
+                            event.changes.forEach { delta += it.scrollDelta.y }
+                            if (delta == 0f) continue
+                            // Own the gesture even when volume is already at its limit.
+                            event.changes.forEach { it.consume() }
+                            currentOnVolumeChange(
+                                (currentVolume.floatValue - delta * 0.0015f).coerceIn(0f, 1f)
+                            )
+                        }
+                    }
                 }
-                .background(colorScheme.primary.copy(0.25f)),
+                .drawBehind {
+                    drawRect(pillColor, alpha = pillAlpha?.value ?: 1f)
+                }
+                .padding(pillPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (sliderAfterIcon) volumeButton()
         AnimatedVisibility(
-            isHovered.value || isSliderDragged.value || (hasTouch && isSliderPinned)
+            visible = isHovered.value || isSliderDragged.value || (hasTouch && isSliderPinned),
+            enter = fadeIn(sliderFadeMotion) +
+                    expandHorizontally(sliderWidthMotion, expandFrom = sliderEdge),
+            exit = fadeOut(sliderFadeMotion) +
+                    shrinkHorizontally(sliderWidthMotion, shrinkTowards = sliderEdge),
         ) {
+            val sliderModifier = if (sliderAfterIcon) {
+                Modifier.width(96.dp).height(buttonSize).padding(start = 4.dp, end = 12.dp)
+            } else {
+                Modifier.padding(end = 4.dp).width(96.dp).height(buttonSize)
+                    .padding(start = 12.dp, end = 4.dp)
+            }
             SquigglySlider(
                 value = { position.floatValue },
-                modifier =
-                    Modifier.width(96.dp)
-                        .height(40.dp)
-                        .padding(start = 12.dp, end = 4.dp)
-                        .pointerHoverIcon(PointerIcon.Hand),
+                modifier = sliderModifier.semantics { contentDescription = "Volume" }
+                    .pointerHoverIcon(PointerIcon.Hand),
                 interactionSource = sliderInteraction,
-                onValueChange = ::setVolume,
+                onValueChange = onVolumeChange,
                 squiggleAmplitude = 0f,
                 trackStrokeWidth = 4.dp,
                 draggedTrackStrokeWidth = 8.dp,
@@ -582,22 +619,6 @@ fun VolumeAdjuster(
                 inactiveColor = colorScheme.primary.copy(0.25f),
             )
         }
-        IconButton(
-            onClick = { if (hasTouch) isSliderPinned = !isSliderPinned else toggleMute() },
-            modifier = Modifier.size(40.dp),
-        ) {
-            SwitchingIcon(
-                icon =
-                    if (position.floatValue == 0f) Res.drawable.ic_volume_off
-                    else Res.drawable.ic_volume_up,
-                contentDescription =
-                    if (hasTouch) {
-                        if (isSliderPinned) "Unpin volume slider" else "Pin volume slider"
-                    } else {
-                        if (position.floatValue == 0f) "Unmute" else "Mute"
-                    },
-                modifier = Modifier.size(24.dp),
-            )
-        }
+        if (!sliderAfterIcon) volumeButton()
     }
 }

@@ -1,11 +1,11 @@
 [versions]
 kotlin = "2.4.21"
-agp = "9.5.0"
-compose = "1.13.0-beta01"
-composeNative = "1.13.0-beta01"
+agp = "9.5.3"
+compose = "1.13.0-rc01"
+composeNative = "1.13.0-rc01"
 androidxLifecycle = "2.11.0"
-landscapist = "2.13.2-alpha02"
-kmplayer = "0.2.1"
+landscapist = "2.13.5"
+kmplayer = "0.2.4"
 
 #noinspection UnusedVersionCatalogEntry
 compileSdk = "37.2"
@@ -35,10 +35,10 @@ landscapist-image = { module = "dev.brahmkshatriya.landscapist:landscapist-image
 landscapist-placeholder = { module = "dev.brahmkshatriya.landscapist:landscapist-placeholder", version.ref = "landscapist" }
 landscapist-palette = { module = "dev.brahmkshatriya.landscapist:landscapist-palette", version.ref = "landscapist" }
 
-materialKolor = { module = "dev.brahmkshatriya.material-kolor:material-kolor", version = "5.0.2" }
-hypnoticcanvas = { module = "dev.brahmkshatriya.hypnoticcanvas:lib", version = "1.0.7" }
-kmpalette = { module = "dev.brahmkshatriya.palette:core", version = "4.0.0-beta05" }
-kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.12.0" }
+materialKolor = { module = "dev.brahmkshatriya.material-kolor:material-kolor-material3", version = "6.1.1" }
+hypnoticcanvas = { module = "dev.brahmkshatriya.hypnoticcanvas:lib", version = "1.0.8" }
+kmpalette = { module = "dev.brahmkshatriya.palette:core", version = "4.0.2" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.13.0" }
 
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version = "1.13.0" }
 compose-native-desktop = { module = "dev.brahmkshatriya.compose.desktop:desktop-native", version.ref = "composeNative" }
@@ -55,7 +55,7 @@ lifecycle = ["androidx-lifecycle-viewmodelCompose", "androidx-lifecycle-runtimeC
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlinxSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 
-composeHotReload = { id = "org.jetbrains.compose.hot-reload", version = "1.2.0" }
+composeHotReload = { id = "org.jetbrains.compose.hot-reload", version = "1.3.0" }
 composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "compose" }
 composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 

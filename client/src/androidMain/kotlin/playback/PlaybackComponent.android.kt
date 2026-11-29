@@ -26,8 +26,8 @@ fun createPlaybackComponent(
     configureMedia: AndroidMediaConfig.() -> Unit = {},
 ): PlaybackComponent {
     val applicationContext = context.applicationContext
-    val imageLoader = Landscapist.builder(applicationContext).build()
-    return PlaybackComponent(dispatcher, imageLoader, { session ->
+    val images = PlaybackImages { Landscapist.builder(applicationContext).build() }
+    return PlaybackComponent(dispatcher, images, { session ->
         MediaNotificationAdapter(session, MediaPlatform.android(applicationContext) {
             configureMedia()
             serviceClass = EchoPlaybackService::class.java
@@ -37,10 +37,12 @@ fun createPlaybackComponent(
             }
             sessionActivity = applicationContext.packageManager
                 .getLaunchIntentForPackage(applicationContext.packageName)?.let {
-                    PendingIntent.getActivity(applicationContext, 0,
+                    PendingIntent.getActivity(
+                        applicationContext, 0,
                         it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
                 }
-        }, imageLoader)
+        }, images)
     }, createAudioOutputs = { AudioOutputs.android(applicationContext, it) })
 }

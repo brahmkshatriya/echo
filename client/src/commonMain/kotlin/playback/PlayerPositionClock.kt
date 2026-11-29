@@ -4,7 +4,7 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /** A display-frame clock gently reconciled with the backend's coarse position samples. */
-class PlayerPositionClock {
+class PlayerPositionClock(private val maxSampleAgeNanos: Long = 750_000_000L) {
     private var initialized = false
     private var samplePositionMs = 0L
     private var sampleTimeNanos = 0L
@@ -46,7 +46,7 @@ class PlayerPositionClock {
 
         // Cover Android's 250 ms reports and scheduling jitter, but stop if the
         // backend stops advancing without publishing a buffering/paused state.
-        val deadlineNanos = sampleTimeNanos + 750_000_000L
+        val deadlineNanos = sampleTimeNanos + maxSampleAgeNanos
         val advancingNanos =
             (min(frameTimeNanos, deadlineNanos) - min(previousFrameNanos, deadlineNanos))
                 .coerceAtLeast(0L)
@@ -64,7 +64,7 @@ class PlayerPositionClock {
         else if (!playing) positionMs = maxOf(positionMs, reportedMs.toDouble())
         else if (advanceMs > 0.0) {
             val sampleAgeMs =
-                (frameTimeNanos - sampleTimeNanos).coerceIn(0L, 750_000_000L) / 1_000_000.0
+                (frameTimeNanos - sampleTimeNanos).coerceIn(0L, maxSampleAgeNanos) / 1_000_000.0
             val targetMs = reportedMs + sampleAgeMs * playbackSpeed
             val frameMs = advancingNanos / 1_000_000.0
             val correction =

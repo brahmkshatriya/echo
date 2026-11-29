@@ -10,12 +10,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
 
 val WindowInsets.Companion.forDisplayPadding: PaddingValues
     @Composable get() = systemBars.union(displayCutout).asPaddingValues()
@@ -24,11 +30,65 @@ val WindowInsets.Companion.forDisplayPadding: PaddingValues
 fun Modifier.paddingMask(
     padding: PaddingValues = WindowInsets.forDisplayPadding,
     backgroundColor: Color = Color.Unspecified,
+    gradient: Boolean = true,
     progress: () -> Float = { 1f },
 ): Modifier {
+    val layoutDirection = LocalLayoutDirection.current
+    if (
+        padding.calculateTopPadding() <= 0.dp &&
+        padding.calculateBottomPadding() <= 0.dp &&
+        padding.calculateLeftPadding(layoutDirection) <= 0.dp &&
+        padding.calculateRightPadding(layoutDirection) <= 0.dp
+    ) return this
+
     // An opaque, uniform backdrop can reproduce the fade with SrcOver.
     // Only transparent/unknown backdrops require a full offscreen mask.
-    val masked = backgroundColor == Color.Unspecified
+    val masked = backgroundColor == Color.Unspecified || backgroundColor.alpha < 1f
+    if (masked && !gradient) return drawWithCache {
+        // Keep the visible page on its real backdrop. A full-page mask would make
+        // descendant blend modes operate against transparency instead of the shader.
+        val top = padding.calculateTopPadding().toPx().coerceIn(0f, size.height)
+        val bottomStart =
+            (size.height - padding.calculateBottomPadding().toPx()).coerceIn(top, size.height)
+        val left = padding.calculateLeftPadding(layoutDirection).toPx().coerceIn(0f, size.width)
+        val rightStart =
+            (size.width - padding.calculateRightPadding(layoutDirection).toPx()).coerceIn(
+                left,
+                size.width
+            )
+        val interior = Rect(left, top, rightStart, bottomStart)
+        // Disjoint strips preserve the original union mask's opacity at corners.
+        val insets = listOf(
+            Rect(0f, 0f, size.width, top),
+            Rect(0f, bottomStart, size.width, size.height),
+            Rect(0f, top, left, bottomStart),
+            Rect(rightStart, top, size.width, bottomStart),
+        ).filter { it.width > 0f && it.height > 0f }
+        val paint = Paint()
+        onDrawWithContent {
+            val maskProgress = progress().coerceIn(0f, 1f)
+            if (maskProgress <= 0f) {
+                drawContent()
+            } else {
+                if (interior.width > 0f && interior.height > 0f) {
+                    clipRect(interior.left, interior.top, interior.right, interior.bottom) {
+                        this@onDrawWithContent.drawContent()
+                    }
+                }
+                paint.alpha = 1f - maskProgress * 0.66f
+                for (bounds in insets) {
+                    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+                        drawContext.canvas.saveLayer(bounds, paint)
+                        try {
+                            this@onDrawWithContent.drawContent()
+                        } finally {
+                            drawContext.canvas.restore()
+                        }
+                    }
+                }
+            }
+        }
+    }
     val layer =
         if (masked) graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else this
     return layer.drawWithCache {
@@ -50,8 +110,15 @@ fun Modifier.paddingMask(
         val edgeColor = if (masked) Color.Black else backgroundColor
         val transparentEdge = edgeColor.copy(alpha = 0f)
         val blendMode = if (masked) BlendMode.DstOut else BlendMode.SrcOver
+        // Draw the union once so corners retain the same 50% opacity as the edges.
+        val solidMask = if (!gradient) Path().apply {
+            if (top > 0f) addRect(Rect(0f, 0f, size.width, top))
+            if (bottom > 0f) addRect(Rect(0f, size.height - bottom, size.width, size.height))
+            if (left > 0f) addRect(Rect(0f, 0f, left, size.height))
+            if (right > 0f) addRect(Rect(size.width - right, 0f, size.width, size.height))
+        } else null
         val topMask =
-            if (top > 0f)
+            if (gradient && top > 0f)
                 Brush.verticalGradient(
                     0f to edgeColor,
                     fadeStartFraction to edgeColor,
@@ -61,7 +128,7 @@ fun Modifier.paddingMask(
                 )
             else null
         val bottomMask =
-            if (bottom > 0f)
+            if (gradient && bottom > 0f)
                 Brush.verticalGradient(
                     0f to transparentEdge,
                     (1f - fadeStartFraction) to edgeColor,
@@ -71,7 +138,7 @@ fun Modifier.paddingMask(
                 )
             else null
         val leftMask =
-            if (left > 0f)
+            if (gradient && left > 0f)
                 Brush.horizontalGradient(
                     0f to edgeColor,
                     fadeStartFraction to edgeColor,
@@ -81,7 +148,7 @@ fun Modifier.paddingMask(
                 )
             else null
         val rightMask =
-            if (right > 0f)
+            if (gradient && right > 0f)
                 Brush.horizontalGradient(
                     0f to transparentEdge,
                     (1f - fadeStartFraction) to edgeColor,
@@ -96,6 +163,11 @@ fun Modifier.paddingMask(
 
             val maskProgress = progress().coerceIn(0f, 1f)
             if (maskProgress <= 0f) return@onDrawWithContent
+
+            if (solidMask != null) {
+                drawPath(solidMask, edgeColor, alpha = maskProgress * 0.66f, blendMode = blendMode)
+                return@onDrawWithContent
+            }
 
             if (topMask != null)
                 drawRect(

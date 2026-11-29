@@ -8,25 +8,65 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import dev.brahmkshatriya.echo.app.playback.*
 import dev.brahmkshatriya.echo.app.ui.errors.playerTickerAnchor
 import dev.brahmkshatriya.echo.app.ui.player.artwork.*
 import dev.brahmkshatriya.echo.app.ui.player.components.*
+import dev.brahmkshatriya.echo.app.ui.player.song.SongPlayerArtworkGeometry
 import dev.brahmkshatriya.echo.app.ui.player.song.SongPlayerItem
+import dev.brahmkshatriya.echo.app.ui.player.song.maxDesktopSongCoverSize
+import dev.brahmkshatriya.echo.app.ui.player.song.rememberSongPlayerPagerState
+import dev.brahmkshatriya.echo.app.ui.theme.LocalSongItemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
 import dev.brahmkshatriya.kmplayer.compose.KMVideoSurface
+
+internal fun Density.isDesktopPlayerLayout(viewport: IntSize): Boolean =
+    viewport.width > viewport.height &&
+        viewport.width.toDp() >= 840.dp && viewport.height.toDp() >= 600.dp
 
 @Composable
 fun MediaPlayerPage(
     session: PlayerSession,
     i: Int,
+    viewport: IntSize,
     onScrolledToTopChanged: (Boolean) -> Unit,
-    onInteractionLockChanged: (Boolean) -> Unit,
 ) {
     val media = session.mediaFor(i) ?: return
-    PlayerArtworkHost(media.artworkUri, MaxPlayerArtworkSize.dp) {
+    val landscape = viewport.width > viewport.height
+    val desktop = media.kind == MediaKind.Audio && LocalDensity.current.isDesktopPlayerLayout(viewport)
+    val presentation = LocalPlayerPresentation.current
+    val themeMode = if (media.kind == MediaKind.Audio) LocalSongItemTheme.current.value
+    else SongItemTheme.Colorful
+    val useSurfaceContainer = if (desktop) {
+        themeMode == SongItemTheme.Surface && presentation.mode != PlayerPresentationMode.Kinetic &&
+            (presentation.desktopTab == DesktopPlayerTab.Info || presentation.desktopTab == DesktopPlayerTab.Queue)
+    } else presentation.mode == PlayerPresentationMode.Queue
+    val verticalPager = rememberSongPlayerPagerState()
+    val artworkGeometry = remember(i) { SongPlayerArtworkGeometry() }
+    val songPager = LocalPlayerPagerState.current
+    val pageVisible by remember(songPager, i) {
+        derivedStateOf {
+            songPager == null || session.entryIdAt(songPager.currentPage) == i ||
+                    songPager.layoutInfo.visiblePagesInfo.any { it.key == i }
+        }
+    }
+    PlayerArtworkHost(
+        media.artworkUri,
+        (if (desktop) maxDesktopSongCoverSize else MaxPlayerArtworkSize).dp,
+        themeMode = themeMode,
+        useSurfaceContainer = useSurfaceContainer,
+        listScrollProgress = { if (landscape) 0f else verticalPager.visualProgress },
+        queueOriginProgress = if (desktop) 0f else verticalPager.queueOriginProgress,
+        backgroundActive = pageVisible,
+        backgroundTransitionActive = artworkGeometry::artworkInMotion,
+    ) {
         PrecomposedPlayerContent(
+            viewport = viewport,
             compactContent = { CollapsedPlayer(session, i, showCover = true) },
             expandedContent = {
                 when (media.kind) {
@@ -34,10 +74,15 @@ fun MediaPlayerPage(
                         SongPlayerItem(
                             session,
                             i,
-                            onScrolledToTopChanged,
-                            onLyricsSelectorOpenChanged = onInteractionLockChanged,
+                            viewport,
+                            landscape = landscape && !desktop,
+                            desktop = desktop,
+                            verticalPagerState = verticalPager,
+                            artworkGeometry = artworkGeometry,
+                            onScrolledToTopChanged = onScrolledToTopChanged,
                         )
-                    MediaKind.Video -> VideoPlayerItem(session, i, onInteractionLockChanged)
+
+                    MediaKind.Video -> VideoPlayerItem(session, i)
                 }
             },
         )
@@ -48,7 +93,6 @@ fun MediaPlayerPage(
 private fun VideoPlayerItem(
     session: PlayerSession,
     entryId: Int,
-    onInteractionLockChanged: (Boolean) -> Unit,
 ) {
     val navigator = LocalPlayerSkipNavigator.current
     val timelineState = session.timelineFor(entryId)
@@ -58,8 +102,13 @@ private fun VideoPlayerItem(
     var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var queueButton by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val active = session.currentEntryId == entryId
-    LaunchedEffect(active, transition.open, transition.mounted) {
-        if (active) onInteractionLockChanged(transition.open || transition.mounted)
+    val presentation = LocalPlayerPresentation.current
+    val overlayMounted = transition.open || transition.mounted
+    DisposableEffect(presentation, active, overlayMounted) {
+        if (active) presentation.overlayMounted = overlayMounted
+        onDispose {
+            if (active) presentation.overlayMounted = false
+        }
     }
     SideEffect {
         if (active) {
@@ -109,19 +158,21 @@ private fun VideoPlayerItem(
             Controller(
                 isPlaying = session.isPlaying,
                 isLoading = session.isLoading,
-                previousEnabled = true,
                 nextEnabled = navigator?.canGoNext == true,
+                shuffleEnabled = session.shuffleEnabled,
+                repeatMode = session.repeatMode,
+                onShuffle = { session.setShuffle(!session.shuffleEnabled) },
                 onPrevious = {
                     if (navigator != null) navigator.previous() else session.previous()
                 },
                 onPlayPause = session::togglePlayPause,
                 onNext = { navigator?.next() },
+                onRepeat = { session.repeatMode = session.repeatMode.next() },
             )
             Row(
                 Modifier.fillMaxWidth().playerTickerAnchor(entryId).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RepeatButton(session.repeatMode, { session.repeatMode = session.repeatMode.next() })
                 Spacer(Modifier.weight(1f))
                 MoreButton()
                 QueueButton(
@@ -130,9 +181,9 @@ private fun VideoPlayerItem(
                         val button = queueButton
                         if (
                             parent != null &&
-                                button != null &&
-                                parent.isAttached &&
-                                button.isAttached
+                            button != null &&
+                            parent.isAttached &&
+                            button.isAttached
                         )
                             transition.openFrom(
                                 parent.localBoundingBoxOf(button, clipBounds = false)

@@ -28,7 +28,12 @@ fun requiresShapedVariableText(text: String): Boolean =
         }
     }
 
-data class LyricsBloom(val startPosition: Int, val endPositionExclusive: Int, val strength: Float)
+data class LyricsBloom(
+    val startPosition: Int,
+    val endPositionExclusive: Int,
+    val strength: Float,
+    val color: Color = Color.Unspecified,
+)
 
 fun lyricsWeightAt(position: Float, peakPosition: Float, lastPosition: Float): Float {
     if (lastPosition <= 0f) return LyricsMaxWeight
@@ -62,6 +67,7 @@ fun lyricsRoundnessAt(position: Float, peakPosition: Float, quantizedWeight: Int
     return LyricsMaxRoundness * lyricsWeightProgress(quantizedWeight)
 }
 
+@Suppress("unused", "RedundantSuppression")
 @Composable
 expect fun VariableText(
     modifier: Modifier = Modifier,

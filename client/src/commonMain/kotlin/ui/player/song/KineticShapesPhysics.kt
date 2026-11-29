@@ -2,9 +2,9 @@ package dev.brahmkshatriya.echo.app.ui.player.song
 
 import androidx.compose.material3.MaterialShapes
 import androidx.graphics.shapes.RoundedPolygon
+import dev.brahmkshatriya.echo.app.ui.components.playbackClover6Sided
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -35,8 +35,8 @@ class KineticShapeContour(polygon: RoundedPolygon) {
                 val n = samples.size
                 if (
                     n >= 2 &&
-                        (px - samples[n - 2]) * (px - samples[n - 2]) +
-                            (py - samples[n - 1]) * (py - samples[n - 1]) < 0.00001f
+                    (px - samples[n - 2]) * (px - samples[n - 2]) +
+                    (py - samples[n - 1]) * (py - samples[n - 1]) < 0.00001f
                 )
                     return
                 samples.add(px)
@@ -90,19 +90,42 @@ class KineticShapeContour(polygon: RoundedPolygon) {
 
 fun kineticShapePolygons(): List<RoundedPolygon> =
     listOf(
-        // Broad, smooth silhouettes rather than dozens of detailed, angular icons.
-        // The flatter, organic outlines are closer to the wallpaper reference.
         MaterialShapes.Circle,
+        MaterialShapes.Square,
+        MaterialShapes.Slanted,
+        MaterialShapes.Arch,
+        MaterialShapes.Fan,
+        MaterialShapes.Arrow,
+        MaterialShapes.SemiCircle,
         MaterialShapes.Oval,
         MaterialShapes.Pill,
-        MaterialShapes.Puffy,
-        MaterialShapes.PuffyDiamond,
-        MaterialShapes.Bun,
+        MaterialShapes.Triangle,
+        MaterialShapes.Diamond,
         MaterialShapes.ClamShell,
+        MaterialShapes.Pentagon,
+        MaterialShapes.Gem,
+        MaterialShapes.Sunny,
+        MaterialShapes.VerySunny,
+        MaterialShapes.Cookie4Sided,
+        MaterialShapes.Cookie6Sided,
+        MaterialShapes.Cookie7Sided,
+        MaterialShapes.Cookie9Sided,
+        MaterialShapes.Cookie12Sided,
         MaterialShapes.Ghostish,
         MaterialShapes.Clover4Leaf,
-        MaterialShapes.Cookie4Sided,
+        playbackClover6Sided(),
+        MaterialShapes.Clover8Leaf,
+        MaterialShapes.Burst,
         MaterialShapes.SoftBurst,
+        MaterialShapes.Boom,
+        MaterialShapes.SoftBoom,
+        MaterialShapes.Flower,
+        MaterialShapes.Puffy,
+        MaterialShapes.PuffyDiamond,
+        MaterialShapes.PixelCircle,
+        MaterialShapes.PixelTriangle,
+        MaterialShapes.Bun,
+        MaterialShapes.Heart,
     )
 
 enum class KineticShapeLayer {
@@ -156,12 +179,8 @@ class KineticShapeBody(
     var bottomContactX = 0f
     var bottomContactY = 0f
 
-    fun reactToBass(bass: Float, dt: Float) {
-        // Smooth size changes: quick expansion, slower return to the original size.
-        val target = 1f + bass * 0.45f * bassSensitivity
-        val rate = if (target > sizeScale) 14f else 5f
-        val fraction = (1f - exp(-rate * dt)).coerceIn(0f, 1f)
-        sizeScale += (target - sizeScale) * fraction
+    fun scaleWithBass(level: Float) {
+        sizeScale = 1f + level * (0.15f / 0.41f) * bassSensitivity
     }
 
     fun rebuild() {
@@ -337,7 +356,7 @@ private fun resolve(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact,
     val restitution = if (normalSpeed < -0.8f * dp) 0.65f else 0f
     val impulse =
         -(1f + restitution) * normalSpeed /
-            (sumMass + crossA * crossA * a.inverseInertia + crossB * crossB * b.inverseInertia)
+                (sumMass + crossA * crossA * a.inverseInertia + crossB * crossB * b.inverseInertia)
     a.vx -= hit.nx * impulse * a.inverseMass
     a.vy -= hit.ny * impulse * a.inverseMass
     a.spin -= crossA * impulse * a.inverseInertia
@@ -351,12 +370,12 @@ private fun resolve(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact,
     val tangentB = bx * ty - by * tx
     val tangentSpeed =
         ((b.vx - b.spin * by) - (a.vx - a.spin * ay)) * tx +
-            ((b.vy + b.spin * bx) - (a.vy + a.spin * ax)) * ty
+                ((b.vy + b.spin * bx) - (a.vy + a.spin * ax)) * ty
     val friction =
         (-tangentSpeed /
                 (sumMass +
-                    tangentA * tangentA * a.inverseInertia +
-                    tangentB * tangentB * b.inverseInertia))
+                        tangentA * tangentA * a.inverseInertia +
+                        tangentB * tangentB * b.inverseInertia))
             .coerceIn(-impulse * 0.16f, impulse * 0.16f)
     a.vx -= tx * friction * a.inverseMass
     a.vy -= ty * friction * a.inverseMass
@@ -370,13 +389,11 @@ private fun resolve(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact,
 private const val ShapeSizeMultiplier = 2f
 private const val PrimaryScrollSpeedDp = 19f
 private const val TertiaryScrollSpeedMultiplier = 1.6f
-private const val MaxVisibleFieldBodies = 12
-private const val InitialPrimaryBodies = 4
-private const val InitialTertiaryBodies = 3
-private const val PrimarySpawnIntervalSeconds = 3.8f
-
-// The faster tertiary layer still spawns 25% less frequently than the first.
-private const val TertiarySpawnIntervalSeconds = PrimarySpawnIntervalSeconds / 0.75f
+private const val MaxVisibleFieldBodies = 9
+private const val InitialPrimaryBodies = 3
+private const val InitialTertiaryBodies = 1
+private const val PrimarySpawnIntervalSeconds = 5.2f
+private const val TertiarySpawnIntervalSeconds = 9f
 
 class KineticShapesSimulation(
     var width: Float,
@@ -385,6 +402,7 @@ class KineticShapesSimulation(
     seed: Int,
     private val contours: List<KineticShapeContour>,
     private val zoom: Float,
+    private val rareShapeIndex: Int? = null,
 ) {
     private val random = Random(seed)
     val bodies = ArrayList<KineticShapeBody>(MaxVisibleFieldBodies)
@@ -399,7 +417,12 @@ class KineticShapesSimulation(
     private var primarySpawnTimer = 0f
     private var tertiarySpawnTimer = 0f
     private var nextShape = 0
-    private var shapes = contours.indices.shuffled(random)
+    private var shapes = shuffledShapes()
+
+    // Every regular shape appears once per round. The play button joins half the rounds.
+    private fun shuffledShapes() = contours.indices.filter { index ->
+        index != rareShapeIndex || contours.size == 1 || random.nextBoolean()
+    }.shuffled(random)
 
     // The camera's visible rectangle is not a physical boundary.
     private val visibleLeft
@@ -420,13 +443,12 @@ class KineticShapesSimulation(
     private fun visibleBottom(layer: KineticShapeLayer) = visibleTop(layer) + height / zoom
 
     init {
-        // Fewer large shapes and generous negative space, like the reference.
-        // Preserve the tertiary layer's 25% lower starting population.
+        // Start with a sparse field and one tertiary shape.
         repeat(InitialPrimaryBodies + InitialTertiaryBodies) { attemptIndex ->
             val layer =
                 if (attemptIndex < InitialPrimaryBodies) KineticShapeLayer.PrimarySecondary
                 else KineticShapeLayer.Tertiary
-            val shapeIndex = shapes[nextShape % shapes.size]
+            val shapeIndex = shapes[nextShape]
             val radius = nextRadius(shapeIndex, layer)
             val bound = radius * contours[shapeIndex].boundRadius
             val worldWidth = visibleRight - visibleLeft
@@ -475,13 +497,13 @@ class KineticShapesSimulation(
             } * dp
         val radius =
             min(raw, (visibleRight - visibleLeft) * 0.34f / contours[shapeIndex].boundRadius) *
-                ShapeSizeMultiplier
+                    ShapeSizeMultiplier
         return radius
     }
 
     private fun place(x: Float, y: Float, radius: Float, layer: KineticShapeLayer): Boolean {
         if (bodies.size >= MaxVisibleFieldBodies) return false
-        val shapeIndex = shapes[nextShape % shapes.size]
+        val shapeIndex = shapes[nextShape]
         val bound = radius * contours[shapeIndex].boundRadius
         for (other in bodies) {
             if (other.layer != layer) continue // Different layers are free to overlap.
@@ -508,14 +530,17 @@ class KineticShapesSimulation(
         body.rebuild()
         bodies.add(body)
         nextShape++
-        if (nextShape % shapes.size == 0) shapes = contours.indices.shuffled(random)
+        if (nextShape == shapes.size) {
+            shapes = shuffledShapes()
+            nextShape = 0
+        }
         return true
     }
 
     private fun spawnAbove(layer: KineticShapeLayer) {
         if (bodies.size >= MaxVisibleFieldBodies) return
         repeat(12) {
-            val shapeIndex = shapes[nextShape % shapes.size]
+            val shapeIndex = shapes[nextShape]
             val radius = nextRadius(shapeIndex, layer)
             val bound = radius * contours[shapeIndex].boundRadius
             val worldWidth = visibleRight - visibleLeft
@@ -530,9 +555,8 @@ class KineticShapesSimulation(
 
     fun step(dt: Float, bassLevel: Float = 0f) {
         if (dt <= 0f) return
-        // Compress the wide range of FFT bass amplitudes into visible, bounded growth.
-        val bass = sqrt((bassLevel.coerceIn(0f, 1f) / 0.25f).coerceIn(0f, 1f))
-        for (body in bodies) body.reactToBass(bass, dt)
+        val strength = bassLevel.coerceIn(0f, 2f)
+        for (body in bodies) body.scaleWithBass(strength)
         elapsed += dt
         cameraOffset += PrimaryScrollSpeedDp * dp * dt
         tertiaryCameraOffset += PrimaryScrollSpeedDp * TertiaryScrollSpeedMultiplier * dp * dt
@@ -578,7 +602,7 @@ class KineticShapesSimulation(
         // The upward camera eventually leaves the oldest shapes below the view.
         bodies.removeAll {
             it.minY > visibleBottom(it.layer) + 80f * dp ||
-                it.maxY < visibleTop(it.layer) - height / zoom * 0.7f
+                    it.maxY < visibleTop(it.layer) - height / zoom * 0.7f
         }
     }
 }

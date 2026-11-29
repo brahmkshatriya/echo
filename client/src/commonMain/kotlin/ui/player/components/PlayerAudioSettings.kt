@@ -1,5 +1,6 @@
 package dev.brahmkshatriya.echo.app.ui.player.components
 
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,11 +23,13 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -57,6 +60,8 @@ private enum class AudioSettingsSheet {
 val LocalAudioOutputPicker =
     staticCompositionLocalOf<(@Composable (AudioOutputs) -> Unit)?> { null }
 
+internal val PlayerAudioSettingsButtonHeight = 32.dp
+
 @Composable
 fun PlayerAudioSettings(
     entryId: Int,
@@ -66,6 +71,7 @@ fun PlayerAudioSettings(
     onQualitySelected: (String) -> Unit,
     onOutputSelected: (String?) -> Unit,
     modifier: Modifier = Modifier,
+    onSheetVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     var openSheet by remember(entryId) { mutableStateOf<AudioSettingsSheet?>(null) }
     val colors = MaterialTheme.colorScheme
@@ -76,14 +82,14 @@ fun PlayerAudioSettings(
     ) {
         Row(
             Modifier.clip(RoundedCornerShape(100))
-                .background(colors.onPrimaryContainer.copy(alpha = 0.1f))
+                .background(playerItemContentColor.copy(alpha = 0.1f))
                 .clickable(role = Role.Button, onClickLabel = "Choose audio quality") {
                     openSheet = AudioSettingsSheet.Quality
                 }
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Audio quality, ${quality.format}"
                 }
-                .heightIn(min = 40.dp)
+                .heightIn(min = PlayerAudioSettingsButtonHeight)
                 .padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -93,12 +99,12 @@ fun PlayerAudioSettings(
         }
         Row(
             Modifier.clip(RoundedCornerShape(100))
-                .background(colors.onPrimaryContainer.copy(alpha = 0.1f))
+                .background(playerItemContentColor.copy(alpha = 0.1f))
                 .clickable(role = Role.Button, onClickLabel = "Choose audio output") {
                     openSheet = AudioSettingsSheet.Output
                 }
                 .semantics { contentDescription = "Audio output" }
-                .heightIn(min = 40.dp)
+                .heightIn(min = PlayerAudioSettingsButtonHeight)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -107,6 +113,11 @@ fun PlayerAudioSettings(
     }
 
     val sheet = openSheet ?: return
+    val notifySheetVisibility by rememberUpdatedState(onSheetVisibilityChanged)
+    DisposableEffect(Unit) {
+        notifySheetVisibility(true)
+        onDispose { notifySheetVisibility(false) }
+    }
     val sheetState =
         rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
@@ -154,6 +165,7 @@ fun PlayerAudioSettings(
                         if (media.availableQualities.size == 1)
                             SettingsHint("This song's source provides one quality.")
                     }
+
                     AudioSettingsSheet.Output -> {
                         val outputState by outputs.state.collectAsState()
                         when (outputState.selection) {
@@ -180,6 +192,7 @@ fun PlayerAudioSettings(
                                     "Connect headphones, a Bluetooth speaker or a USB audio device to see it here."
                                 )
                             }
+
                             AudioOutputSelection.SystemPicker -> {
                                 outputState.devices.forEach { output ->
                                     Text(
@@ -194,6 +207,7 @@ fun PlayerAudioSettings(
                                         "Choose an audio output in your device's sound settings."
                                     )
                             }
+
                             else ->
                                 SettingsHint(
                                     "Choose an audio output in your device's sound settings."
@@ -250,10 +264,10 @@ private fun SettingsHint(text: String) {
 
 private fun MediaQuality.description(): String =
     listOfNotNull(
-            format,
-            bitrate?.let { "${it / 1_000} kbps" },
-            sampleRate?.let { "${it / 1_000.0} kHz" },
-        )
+        format,
+        bitrate?.let { "${it / 1_000} kbps" },
+        sampleRate?.let { "${it / 1_000.0} kHz" },
+    )
         .joinToString(" · ")
 
 private fun AudioOutputKind.description(): String =

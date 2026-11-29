@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMotionUsageDescription</key>
+	<string>Echo uses device movement for player parallax and interactive background effects.</string>
 	<key>UIBackgroundModes</key>
 	<array><string>audio</string></array>
 	<key>CFBundleDevelopmentRegion</key>

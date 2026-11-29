@@ -11,8 +11,11 @@ fun createPlaybackComponent(
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ): PlaybackComponent {
     val imageLoader = Landscapist.builder().build()
-    return PlaybackComponent(dispatcher, imageLoader, { session -> createIosSystemMediaSession(session, imageLoader) },
+    val images = PlaybackImages(imageLoader)
+    return PlaybackComponent(
+        dispatcher, images, { session -> createIosSystemMediaSession(session, images) },
         createAudioOutputs = { AudioOutputs.ios(it) })
 }
 
-actual fun bindAudioOutput(outputs: AudioOutputs, player: KMPlayer): AutoCloseable = AutoCloseable {}
+actual fun bindAudioOutput(outputs: AudioOutputs, player: KMPlayer): AutoCloseable =
+    AutoCloseable {}

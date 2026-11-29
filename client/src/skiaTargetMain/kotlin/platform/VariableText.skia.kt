@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
@@ -195,7 +196,7 @@ actual fun VariableText(
                 if (start >= end) return
 
                 cache.paint.shader = null
-                cache.paint.color = Color.White.toArgb()
+                cache.paint.color = state.color.takeOrElse { Color.White }.toArgb()
 
                 fun drawRing(radius: Float, alpha: Float) {
                     cache.paint.setAlphaf(alpha * strength)

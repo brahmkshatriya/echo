@@ -39,15 +39,20 @@ import kotlinx.coroutines.launch
 fun PlayerItemHost(
     backgroundColor: Color? = null,
     outlineColor: Color? = null,
+    backgroundContent: @Composable (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    Box(Modifier.playerBackground(backgroundColor, outlineColor)) { content() }
+    Box(Modifier.playerBackground(backgroundColor, outlineColor)) {
+        backgroundContent?.invoke()
+        content()
+    }
 }
 
 const val collapsedHorizontalPadding = 8
+internal val MiniPlayerHeight = 64.dp
+internal val MiniPlayerBottomGap = 8.dp
 val playerBottomBarHeight = 64.dp
 val playerBottomBarControlSize = 48.dp
-const val PlayerBottomBarContentType = "player-bottom-bar"
 const val PlayerScrollbarThumbSizePercent = 0.16f
 
 /**
@@ -221,21 +226,21 @@ fun rememberPlayerScrollbarState(
     val state = remember { ScrollbarState() }
     LaunchedEffect(listState) {
         snapshotFlow {
-                val layoutInfo = listState.layoutInfo
-                var visibleItemsSignature = 1
-                layoutInfo.visibleItemsInfo.forEach { item ->
-                    visibleItemsSignature = 31 * visibleItemsSignature + item.index
-                    visibleItemsSignature = 31 * visibleItemsSignature + item.size
-                }
-                PlayerScrollbarSnapshot(
-                    firstVisibleIndex = listState.firstVisibleItemIndex,
-                    firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
-                    canScrollBackward = listState.canScrollBackward,
-                    totalItems = layoutInfo.totalItemsCount,
-                    viewportSize = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset,
-                    visibleItemsSignature = visibleItemsSignature,
-                )
+            val layoutInfo = listState.layoutInfo
+            var visibleItemsSignature = 1
+            layoutInfo.visibleItemsInfo.forEach { item ->
+                visibleItemsSignature = 31 * visibleItemsSignature + item.index
+                visibleItemsSignature = 31 * visibleItemsSignature + item.size
             }
+            PlayerScrollbarSnapshot(
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                canScrollBackward = listState.canScrollBackward,
+                totalItems = layoutInfo.totalItemsCount,
+                viewportSize = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset,
+                visibleItemsSignature = visibleItemsSignature,
+            )
+        }
             .collect { snapshot ->
                 if (snapshot.totalItems <= 0) return@collect
                 listState.layoutInfo.visibleItemsInfo.forEach { item ->

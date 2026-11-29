@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +44,8 @@ fun LazyListScope.materialGroup(
     clipPadding: PaddingValues = PaddingValues(0.dp),
     reverseLayout: Boolean = false,
     ignoredStickyHeaderKeys: Set<Any> = emptySet(),
+    stickyHeaderOffset: ((LazyListItemInfo) -> Int)? = null,
+    minimumViewportTopPadding: Dp? = null,
     content: MaterialGroupScope.() -> Unit,
 ) {
     require(gap >= 0.dp) { "Material group gap must be non-negative" }
@@ -55,9 +58,11 @@ fun LazyListScope.materialGroup(
             lazyListScope = this,
             reverseLayout = reverseLayout,
             ignoredStickyHeaderKeys = ignoredStickyHeaderKeys,
+            stickyHeaderOffset = stickyHeaderOffset,
+            minimumViewportTopPadding = minimumViewportTopPadding,
         )
 
-    scope.content()
+    content(scope)
     scope.emit()
 }
 
@@ -69,6 +74,8 @@ class MaterialGroupScope(
     private val lazyListScope: LazyListScope,
     private val reverseLayout: Boolean,
     private val ignoredStickyHeaderKeys: Set<Any>,
+    private val stickyHeaderOffset: ((LazyListItemInfo) -> Int)? = null,
+    private val minimumViewportTopPadding: Dp? = null,
 ) {
     private val items = mutableListOf<CardParams>()
 
@@ -102,6 +109,7 @@ class MaterialGroupScope(
                             top = clipPadding.calculateTopPadding().roundToPx(),
                             right = clipPadding.calculateRightPadding(layoutDirection).roundToPx(),
                             bottom = clipPadding.calculateBottomPadding().roundToPx(),
+                            minimumViewportTopPadding = minimumViewportTopPadding?.roundToPx(),
                         )
                     }
                 Card(
@@ -112,6 +120,7 @@ class MaterialGroupScope(
                                     when {
                                         reverseLayout && index == lastIndex ->
                                             clipPadding.calculateTopPadding()
+
                                         reverseLayout -> 0.dp
                                         index == 0 -> clipPadding.calculateTopPadding()
                                         else -> 0.dp
@@ -120,6 +129,7 @@ class MaterialGroupScope(
                                     when {
                                         reverseLayout && index == 0 ->
                                             clipPadding.calculateBottomPadding()
+
                                         reverseLayout -> gap
                                         index != lastIndex -> gap
                                         else -> clipPadding.calculateBottomPadding()
@@ -135,6 +145,7 @@ class MaterialGroupScope(
                                 lastKey = lastKey,
                                 reverseLayout = reverseLayout,
                                 ignoredStickyHeaderKeys = ignoredStickyHeaderKeys,
+                                stickyHeaderOffset = stickyHeaderOffset,
                             ),
                     colors = params.colors ?: CardDefaults.cardColors(),
                     elevation = params.elevation ?: CardDefaults.cardElevation(),
@@ -173,6 +184,7 @@ private data class MaterialGroupClipPadding(
     val top: Int,
     val right: Int,
     val bottom: Int,
+    val minimumViewportTopPadding: Int? = null,
 )
 
 private fun materialGroupClipInfo(
@@ -184,37 +196,51 @@ private fun materialGroupClipInfo(
     lastKey: Any,
     reverseLayout: Boolean,
     ignoredStickyHeaderKeys: Set<Any>,
-    itemTranslationY: Float = 0f,
     clipToGroupBounds: Boolean = true,
+    groupItemIndices: IntRange? = null,
+    itemOffsetY: (() -> Float)? = null,
+    stickyHeaderOffset: ((LazyListItemInfo) -> Int)? = null,
 ): Pair<Float?, Float?> {
     val layoutInfo = lazyListState.layoutInfo
     val visibleItems = layoutInfo.visibleItemsInfo
-    val currentItem = visibleItems.firstOrNull { it.key == itemKey } ?: return null to null
+    val currentItem = visibleItems.firstOrNull { it.key == itemKey }
+    val currentIndex = currentItem?.index ?: groupItemIndices?.first ?: return null to null
 
     fun physicalOffset(itemOffset: Int, itemSize: Int): Int =
-        if (reverseLayout) layoutInfo.viewportSize.height - itemOffset - itemSize else itemOffset
+        if (reverseLayout)
+            layoutInfo.viewportSize.height - layoutInfo.beforeContentPadding - itemOffset - itemSize
+        else itemOffset + layoutInfo.beforeContentPadding
 
     val stickyHeaderItem =
         visibleItems
             .asSequence()
             .filter { item ->
-                item.index < currentItem.index &&
-                    item.key !in itemKeys &&
-                    item.key !in ignoredStickyHeaderKeys
+                item.index < currentIndex &&
+                        item.key !in itemKeys &&
+                        item.key !in ignoredStickyHeaderKeys
             }
             .maxByOrNull { item -> item.index }
     val viewportStart =
-        if (reverseLayout) layoutInfo.viewportSize.height - layoutInfo.viewportEndOffset
-        else layoutInfo.viewportStartOffset
+        if (reverseLayout) layoutInfo.afterContentPadding else layoutInfo.beforeContentPadding
     val viewportEnd =
-        if (reverseLayout) layoutInfo.viewportSize.height - layoutInfo.viewportStartOffset
-        else layoutInfo.viewportEndOffset
-    val stickyHeaderStart = stickyHeaderItem?.let { physicalOffset(it.offset, it.size) }
-    val stickyHeaderEnd = stickyHeaderItem?.let { physicalOffset(it.offset, it.size) + it.size }
+        layoutInfo.viewportSize.height -
+                if (reverseLayout) layoutInfo.beforeContentPadding else layoutInfo.afterContentPadding
+    val stickyHeaderStart = stickyHeaderItem?.let {
+        physicalOffset(it.offset, it.size) + (stickyHeaderOffset?.invoke(it) ?: 0)
+    }
+    val stickyHeaderEnd = stickyHeaderStart?.plus(stickyHeaderItem.size)
     val topGroupKey = if (reverseLayout) lastKey else firstKey
     val bottomGroupKey = if (reverseLayout) firstKey else lastKey
-    val topGroupItem = visibleItems.firstOrNull { it.key == topGroupKey }
-    val bottomGroupItem = visibleItems.firstOrNull { it.key == bottomGroupKey }
+    // Reordering changes edge keys while their slots stay fixed. A caller that owns
+    // those slots can keep the clip stable through the data/layout handoff.
+    val topGroupIndex = groupItemIndices?.let { if (reverseLayout) it.last else it.first }
+    val bottomGroupIndex = groupItemIndices?.let { if (reverseLayout) it.first else it.last }
+    val topGroupItem = visibleItems.firstOrNull {
+        if (topGroupIndex != null) it.index == topGroupIndex else it.key == topGroupKey
+    }
+    val bottomGroupItem = visibleItems.firstOrNull {
+        if (bottomGroupIndex != null) it.index == bottomGroupIndex else it.key == bottomGroupKey
+    }
     val groupTop = topGroupItem?.let { physicalOffset(it.offset, it.size) }
     val groupBottom = bottomGroupItem?.let { physicalOffset(it.offset, it.size) + it.size }
     val visibleGroupTop =
@@ -222,6 +248,7 @@ private fun materialGroupClipInfo(
             maxOf(
                 if (reverseLayout) viewportStart else stickyHeaderEnd ?: viewportStart,
                 groupTop ?: viewportStart,
+                clipPadding.minimumViewportTopPadding?.plus(viewportStart) ?: Int.MIN_VALUE,
             )
         else viewportStart
     val visibleGroupBottom =
@@ -231,7 +258,11 @@ private fun materialGroupClipInfo(
                 groupBottom ?: viewportEnd,
             )
         else viewportEnd
-    val currentItemOffset = physicalOffset(currentItem.offset, currentItem.size) + itemTranslationY
+    // The clipping modifier is inside the first card's top padding.
+    val currentItemOffset =
+        (itemOffsetY?.invoke() ?: currentItem?.let {
+            physicalOffset(it.offset, it.size).toFloat()
+        } ?: return null to null) + if (itemKey == topGroupKey) clipPadding.top else 0
     val top = visibleGroupTop - currentItemOffset + clipPadding.top
     val bottom = visibleGroupBottom - currentItemOffset - clipPadding.bottom
     return top to bottom
@@ -244,8 +275,9 @@ fun Modifier.clipToMaterialGroupViewport(
     firstKey: Any,
     lastKey: Any,
     radius: Dp,
-    itemTranslationY: Float = 0f,
     clipToGroupBounds: Boolean = true,
+    groupItemIndices: IntRange? = null,
+    itemOffsetY: (() -> Float)? = null,
 ): Modifier =
     clipToRoundedViewport(
         lazyListState = lazyListState,
@@ -257,8 +289,9 @@ fun Modifier.clipToMaterialGroupViewport(
         lastKey = lastKey,
         reverseLayout = false,
         ignoredStickyHeaderKeys = emptySet(),
-        itemTranslationY = itemTranslationY,
         clipToGroupBounds = clipToGroupBounds,
+        groupItemIndices = groupItemIndices,
+        itemOffsetY = itemOffsetY,
         consumeClippedPointers = false,
     )
 
@@ -272,64 +305,68 @@ private fun Modifier.clipToRoundedViewport(
     lastKey: Any,
     reverseLayout: Boolean,
     ignoredStickyHeaderKeys: Set<Any>,
-    itemTranslationY: Float = 0f,
     clipToGroupBounds: Boolean = true,
+    groupItemIndices: IntRange? = null,
+    itemOffsetY: (() -> Float)? = null,
     consumeClippedPointers: Boolean = true,
+    stickyHeaderOffset: ((LazyListItemInfo) -> Int)? = null,
 ): Modifier =
     drawWithCache {
-            val path = Path()
-            onDrawWithContent {
-                val (topBoundary, bottomBoundary) =
-                    materialGroupClipInfo(
-                        lazyListState = lazyListState,
-                        itemKey = itemKey,
-                        clipPadding = clipPadding,
-                        itemKeys = itemKeys,
-                        firstKey = firstKey,
-                        lastKey = lastKey,
-                        reverseLayout = reverseLayout,
-                        ignoredStickyHeaderKeys = ignoredStickyHeaderKeys,
-                        itemTranslationY = itemTranslationY,
-                        clipToGroupBounds = clipToGroupBounds,
-                    )
-                val hasNoBoundaries = topBoundary == null && bottomBoundary == null
-                if (hasNoBoundaries) return@onDrawWithContent drawContent()
-
-                val radiusPx = radius.toPx()
-                val top = topBoundary ?: (-radiusPx)
-                val bottom = bottomBoundary ?: (size.height + radiusPx)
-                if (top >= bottom) return@onDrawWithContent
-
-                val doesNotAffectItem = top <= -radiusPx && bottom >= size.height + radiusPx
-                if (doesNotAffectItem) return@onDrawWithContent drawContent()
-                val roundedViewportHeight = bottom - top
-                val visibleTop = top.coerceIn(0f, size.height)
-                val visibleBottom = bottom.coerceIn(0f, size.height)
-                if (visibleBottom - visibleTop <= 0f) return@onDrawWithContent
-
-                val cornerRadius =
-                    if (roundedViewportHeight > radiusPx) radiusPx
-                    else minOf(radiusPx, roundedViewportHeight / 2f, size.width / 2f)
-
-                path.reset()
-                path.addRoundRect(
-                    RoundRect(
-                        left = clipPadding.left.toFloat(),
-                        top = top,
-                        right = size.width - clipPadding.right,
-                        bottom = bottom,
-                        topLeftCornerRadius = CornerRadius(cornerRadius),
-                        topRightCornerRadius = CornerRadius(cornerRadius),
-                        bottomLeftCornerRadius = CornerRadius(cornerRadius),
-                        bottomRightCornerRadius = CornerRadius(cornerRadius),
-                    )
+        val path = Path()
+        onDrawWithContent {
+            val (topBoundary, bottomBoundary) =
+                materialGroupClipInfo(
+                    lazyListState = lazyListState,
+                    itemKey = itemKey,
+                    clipPadding = clipPadding,
+                    itemKeys = itemKeys,
+                    firstKey = firstKey,
+                    lastKey = lastKey,
+                    reverseLayout = reverseLayout,
+                    ignoredStickyHeaderKeys = ignoredStickyHeaderKeys,
+                    clipToGroupBounds = clipToGroupBounds,
+                    groupItemIndices = groupItemIndices,
+                    itemOffsetY = itemOffsetY,
+                    stickyHeaderOffset = stickyHeaderOffset,
                 )
-                clipPath(path) { this@onDrawWithContent.drawContent() }
-            }
+            val hasNoBoundaries = topBoundary == null && bottomBoundary == null
+            if (hasNoBoundaries) return@onDrawWithContent drawContent()
+
+            val radiusPx = radius.toPx()
+            val top = topBoundary ?: (-radiusPx)
+            val bottom = bottomBoundary ?: (size.height + radiusPx)
+            if (top >= bottom) return@onDrawWithContent
+
+            val doesNotAffectItem = top <= -radiusPx && bottom >= size.height + radiusPx
+            if (doesNotAffectItem) return@onDrawWithContent drawContent()
+            val roundedViewportHeight = bottom - top
+            val visibleTop = top.coerceIn(0f, size.height)
+            val visibleBottom = bottom.coerceIn(0f, size.height)
+            if (visibleBottom - visibleTop <= 0f) return@onDrawWithContent
+
+            val cornerRadius =
+                if (roundedViewportHeight > radiusPx) radiusPx
+                else minOf(radiusPx, roundedViewportHeight / 2f, size.width / 2f)
+
+            path.reset()
+            path.addRoundRect(
+                RoundRect(
+                    left = clipPadding.left.toFloat(),
+                    top = top,
+                    right = size.width - clipPadding.right,
+                    bottom = bottom,
+                    topLeftCornerRadius = CornerRadius(cornerRadius),
+                    topRightCornerRadius = CornerRadius(cornerRadius),
+                    bottomLeftCornerRadius = CornerRadius(cornerRadius),
+                    bottomRightCornerRadius = CornerRadius(cornerRadius),
+                )
+            )
+            clipPath(path) { this@onDrawWithContent.drawContent() }
         }
+    }
         .then(
             if (consumeClippedPointers)
-                Modifier.pointerInput(Unit) {
+                Modifier.pointerInput(stickyHeaderOffset) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -343,8 +380,10 @@ private fun Modifier.clipToRoundedViewport(
                                     lastKey = lastKey,
                                     reverseLayout = reverseLayout,
                                     ignoredStickyHeaderKeys = ignoredStickyHeaderKeys,
-                                    itemTranslationY = itemTranslationY,
                                     clipToGroupBounds = clipToGroupBounds,
+                                    groupItemIndices = groupItemIndices,
+                                    itemOffsetY = itemOffsetY,
+                                    stickyHeaderOffset = stickyHeaderOffset,
                                 )
                             val isOutOfBounds =
                                 event.changes.any {
@@ -352,7 +391,7 @@ private fun Modifier.clipToRoundedViewport(
                                         topBoundary?.let { top -> it.position.y < top } == true
                                     val isBelow =
                                         bottomBoundary?.let { bottom -> it.position.y > bottom } ==
-                                            true
+                                                true
                                     isAbove || isBelow
                                 }
                             if (isOutOfBounds) event.changes.forEach { it.consume() }

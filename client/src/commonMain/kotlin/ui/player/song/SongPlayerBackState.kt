@@ -1,6 +1,8 @@
 package dev.brahmkshatriya.echo.app.ui.player.song
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.runtime.*
@@ -9,148 +11,119 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import dev.brahmkshatriya.echo.app.ui.player.PlayerScrollbarItemSizes
-import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-private object PlayerHeroVisibleInfo : NavigationEventInfo()
+private data object SongPlayerListBackInfo : NavigationEventInfo()
+private data object SongPlayerCoverBackInfo : NavigationEventInfo()
 
-private object PlayerHeroHiddenInfo : NavigationEventInfo()
-
-/** Gesture state lives with its page and shares the page's list geometry. */
-private class SongPlayerBackState(
-    private val listState: LazyListState,
-    private val scrollbarItemSizes: PlayerScrollbarItemSizes,
+/** Back previews the same vertical scroll as dragging the list back to the hero. */
+@Stable
+internal class SongPlayerBackState(
+    private val scope: CoroutineScope,
+    private val scrollSpec: AnimationSpec<Float>,
 ) {
     var active by mutableStateOf(false)
         private set
-
-    var startIndex = 0
+    var committed by mutableStateOf(false)
         private set
+    private var startOffset = 0f
+    private var animation: Job? = null
 
-    var startItemOffset = 0
-        private set
-
-    private var startScrollOffset = 0
-    private var fallbackSize = 1
-    private var totalItems = 0
-
-    fun finish() {
-        startScrollOffset = 0
-        active = false
+    private fun begin(pager: SongPlayerPagerState) {
+        if (active && !committed) return
+        animation?.cancel()
+        startOffset = pager.visualOffset
+        pager.previewBackScroll(startOffset)
+        active = true
+        committed = false
     }
 
-    fun capture(isBottomBarSticky: Boolean): Boolean {
-        val layoutInfo = listState.layoutInfo
-        val itemCount = layoutInfo.totalItemsCount
-        if (itemCount <= 0 || !isBottomBarSticky || !listState.canScrollBackward) return false
+    suspend fun preview(value: Float, pager: SongPlayerPagerState) {
+        animation?.cancelAndJoin()
+        begin(pager)
+        pager.previewBackScroll(startOffset * (1f - value.coerceIn(0f, 1f)))
+    }
 
-        layoutInfo.visibleItemsInfo.forEach { item ->
-            scrollbarItemSizes.update(item.index, item.size)
+    fun complete(pager: SongPlayerPagerState, list: LazyListState) {
+        if (committed) return
+        begin(pager)
+        committed = true
+        settle(pager, 0f, list)
+    }
+
+    fun cancel(pager: SongPlayerPagerState) {
+        if (!active || committed) return
+        animation?.cancel()
+        settle(pager, startOffset / pager.heroHeightPx)
+    }
+
+    private fun settle(pager: SongPlayerPagerState, target: Float, list: LazyListState? = null) {
+        val visibleOffset = pager.visualOffset.coerceIn(0f, pager.heroHeightPx)
+        animation = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                pager.scroll {
+                    scrollBy(visibleOffset - pager.offset)
+                    pager.clearBackScroll()
+                    active = false
+                    list?.stopScroll(MutatePriority.PreventUserInput)
+                    pager.animateWithinScroll(this, target, scrollSpec)
+                    list?.requestScrollToItem(0)
+                }
+            } finally {
+                pager.clearBackScroll()
+                active = false
+                committed = false
+            }
         }
-        val viewportSize =
-            (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1)
-        val estimatedSize = scrollbarItemSizes.fallbackSize(viewportSize)
-        startIndex = listState.firstVisibleItemIndex
-        startItemOffset = listState.firstVisibleItemScrollOffset
-        startScrollOffset =
-            scrollbarItemSizes.estimatedScrollOffset(
-                firstVisibleIndex = startIndex,
-                firstVisibleItemScrollOffset = startItemOffset,
-                fallbackSize = estimatedSize,
-            )
-        fallbackSize = estimatedSize
-        totalItems = itemCount
-        active = startScrollOffset > 0
-        return active
     }
 
-    fun applyProgress(progress: Float, heroBackMaxPredictiveTravelPx: Int) {
-        if (!active || totalItems <= 0) return
-        val predictiveTravel = minOf(startScrollOffset, heroBackMaxPredictiveTravelPx)
-        val targetScrollOffset =
-            (startScrollOffset - predictiveTravel * progress.coerceIn(0f, 1f))
-                .roundToInt()
-                .coerceAtLeast(0)
-        val target =
-            scrollbarItemSizes.itemAtOffset(
-                targetScrollOffset = targetScrollOffset,
-                totalItems = totalItems,
-                fallbackSize = fallbackSize,
-            )
-        listState.requestScrollToItem(
-            index = (target ushr 32).toInt(),
-            scrollOffset = target.toInt(),
-        )
-    }
 }
 
 @Composable
-fun SongPlayerBackHandler(
-    entryId: Int,
+internal fun rememberSongPlayerBackState(entryId: Int): SongPlayerBackState {
+    val scope = rememberCoroutineScope()
+    val spec = motionScheme.defaultSpatialSpec<Float>()
+    return remember(entryId, scope, spec) { SongPlayerBackState(scope, spec) }
+}
+
+@Composable
+internal fun SongPlayerBackHandler(
+    back: SongPlayerBackState,
     listState: LazyListState,
-    scrollbarItemSizes: PlayerScrollbarItemSizes,
+    pagerState: SongPlayerPagerState,
     isCurrentItem: Boolean,
     selectorMounted: Boolean,
     isBottomBarSticky: Boolean,
-    viewportHeightPx: Int,
 ) {
-    val scope = rememberCoroutineScope()
-    val heroBackProgress = remember(entryId) { Animatable(0f) }
-    val heroBackAnimationSpec = motionScheme.defaultSpatialSpec<Float>()
-    val backState =
-        remember(entryId, listState, scrollbarItemSizes) {
-            SongPlayerBackState(listState, scrollbarItemSizes)
-        }
-    val heroBackMaxPredictiveTravelPx = (viewportHeightPx / 4).coerceAtLeast(1)
-
-    val heroBackEnabled =
-        isCurrentItem && !selectorMounted && (isBottomBarSticky || backState.active)
-    val heroBackNavigationEventState =
-        rememberNavigationEventState(
-            currentInfo = if (heroBackEnabled) PlayerHeroHiddenInfo else PlayerHeroVisibleInfo,
-            backInfo = if (heroBackEnabled) listOf(PlayerHeroVisibleInfo) else emptyList(),
-        )
+    val enabled = isCurrentItem && !selectorMounted && isBottomBarSticky && !back.committed
+    val navigationState = rememberNavigationEventState(
+        currentInfo = SongPlayerListBackInfo,
+        backInfo = if (enabled) listOf(SongPlayerCoverBackInfo) else emptyList(),
+    )
     if (LocalNavigationEventDispatcherOwner.current != null)
         NavigationBackHandler(
-            state = heroBackNavigationEventState,
-            isBackEnabled = heroBackEnabled,
-            onBackCompleted = {
-                scope.launch {
-                    listState.animateScrollToItem(0)
-                    backState.finish()
-                    heroBackProgress.snapTo(0f)
-                }
-            },
-            onBackCancelled = {
-                scope.launch {
-                    heroBackProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = heroBackAnimationSpec,
-                    )
-                    listState.scrollToItem(backState.startIndex, backState.startItemOffset)
-                    backState.finish()
-                }
-            },
+            state = navigationState,
+            isBackEnabled = enabled,
+            onBackCompleted = { back.complete(pagerState, listState) },
+            onBackCancelled = { back.cancel(pagerState) },
         )
-    LaunchedEffect(heroBackNavigationEventState, heroBackProgress, isBottomBarSticky) {
+    LaunchedEffect(navigationState, back, pagerState, enabled) {
         snapshotFlow {
-                when (val state = heroBackNavigationEventState.transitionState) {
-                    NavigationEventTransitionState.Idle -> null
-                    is NavigationEventTransitionState.InProgress -> state.latestEvent.progress
+            (navigationState.transitionState as? NavigationEventTransitionState.InProgress)
+                ?.latestEvent?.progress
+        }.collectLatest { value ->
+            if (value != null && enabled) {
+                if (!back.active) {
+                    pagerState.scroll(MutatePriority.PreventUserInput) {}
+                    listState.stopScroll(MutatePriority.PreventUserInput)
                 }
+                back.preview(value, pagerState)
             }
-            .collectLatest { progress ->
-                if (progress == null) return@collectLatest
-                if (!backState.active && !backState.capture(isBottomBarSticky)) return@collectLatest
-                heroBackProgress.snapTo(progress.coerceIn(0f, 1f))
-            }
-    }
-    LaunchedEffect(heroBackProgress, heroBackMaxPredictiveTravelPx) {
-        snapshotFlow { heroBackProgress.value }
-            .collectLatest { progress ->
-                backState.applyProgress(progress, heroBackMaxPredictiveTravelPx)
-            }
+        }
     }
 }

@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import dev.brahmkshatriya.kmplayer.KMAudioAnalyzerConfig
+import dev.brahmkshatriya.kmplayer.KMAudioFrame
+import dev.brahmkshatriya.kmplayer.KMBackendKind
 import dev.brahmkshatriya.kmplayer.KMCacheConfig
 import dev.brahmkshatriya.kmplayer.KMMediaStatus
 import dev.brahmkshatriya.kmplayer.KMPlayer
@@ -13,13 +15,8 @@ import dev.brahmkshatriya.kmplayer.KMPlayerConfig
 import dev.brahmkshatriya.kmplayer.KMPlayerState
 import dev.brahmkshatriya.kmplayer.KMResult
 import dev.brahmkshatriya.kmplayer.getOrThrow
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -31,20 +28,39 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 private const val CrossfadeDurationMs = 10_000L
 private const val PreloadFadeHeadroomMs = 5_000L
+private const val WebBeatFftSize = 4096
 
 /** Native state and analyzer events drive playback. Only an active fade needs a frame timer. */
-class PlaybackEngine(private val session: PlayerSession, private val scope: CoroutineScope) :
-    AutoCloseable {
+class PlaybackEngine(
+    private val session: PlayerSession,
+    private val scope: CoroutineScope,
+    private val playerCreationDispatcher: CoroutineDispatcher,
+) : AutoCloseable {
+    private val beatClock = TimeSource.Monotonic.markNow()
+
     private inner class Deck(val player: KMPlayer) : AutoCloseable {
         private val audioOutputBinding = bindAudioOutput(session.audioOutputs, player)
+        private val usesWebAudio = player.capabilities.backend == KMBackendKind.HtmlMedia
         val analyzer =
             (player.createAudioAnalyzer(
-                    KMAudioAnalyzerConfig(fftSize = 2048, updateRateHz = 30, smoothing = 0.45f)
-                ) as? KMResult.Success)
+                KMAudioAnalyzerConfig(
+                    fftSize = if (usesWebAudio) WebBeatFftSize else 1024,
+                    updateRateHz = BeatUpdatesPerSecond,
+                    smoothing = 0f,
+                )
+            ) as? KMResult.Success)
                 ?.value
         var entry: QueueEntry? = null
         var source: MediaQuality? = null
@@ -54,6 +70,10 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         var appliedVolume = -1.0
         var commandedPlaying = false
         var handledEnd = false
+        val beat = LiveBeatInterpolation()
+        private var lastSpectrumFrame: KMAudioFrame? = null
+        private var beatMeter: KineticBeatMeter? = null
+        private var spectrumBins = FloatArray(0)
         val stateJob =
             scope.launch {
                 player.state.collect { state ->
@@ -67,21 +87,81 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                 }
             }
         val analyzerJob =
-            analyzer?.let { source -> scope.launch { source.frames.collect { publishBass() } } }
+            analyzer?.let { source -> scope.launch { source.frames.collect(::analyzeAudio) } }
+
+        private fun analyzeAudio(frame: KMAudioFrame?) {
+            if (frame == null) {
+                resetSpectrum()
+            } else {
+                analyzeSpectrum(frame)
+            }
+        }
+
+        private fun resetSpectrum() {
+            lastSpectrumFrame = null
+            beat.reset()
+        }
+
+        private fun analyzeSpectrum(frame: KMAudioFrame) {
+            if (frame.sampleRateHz <= 0 || frame.magnitudesDb.size < 2 ||
+                frame.magnitudesDb.size != frame.fftSize / 2
+            ) {
+                resetSpectrum()
+                return
+            }
+            if (frame.sampleRateHz != lastSpectrumFrame?.sampleRateHz ||
+                frame.fftSize != lastSpectrumFrame?.fftSize
+            ) {
+                beatMeter =
+                    KineticBeatMeter(frame.sampleRateHz, frame.fftSize, 1f / BeatUpdatesPerSecond)
+                val bins = (KineticBeatHighHz / frame.frequencyResolutionHz).toInt() + 2
+                spectrumBins = FloatArray(minOf(frame.magnitudesDb.size, bins))
+            }
+            for (bin in spectrumBins.indices) {
+                spectrumBins[bin] = 10f.pow(frame.magnitudesDb[bin] / 20f)
+            }
+            val peak = frame.peak ?: spectrumBins.max()
+            beat.update(
+                checkNotNull(beatMeter).update(spectrumBins, peak),
+                beatClock.elapsedNow().inWholeMicroseconds
+            )
+            lastSpectrumFrame = frame
+        }
 
         fun ready(): Boolean =
             player.state.value.let {
                 it.uri == source?.uri &&
-                    source?.uri == session.qualityFor(entry?.id ?: -1)?.uri &&
-                    it.mediaStatus == KMMediaStatus.Ready &&
-                    !it.isBuffering
+                        source?.uri == session.qualityFor(entry?.id ?: -1)?.uri &&
+                        it.mediaStatus == KMMediaStatus.Ready &&
+                        !it.isBuffering
             }
+
+        fun crossfadeDurationMs(state: KMPlayerState): Long? {
+            if (state.isLive) return null
+            val duration = state.duration?.inWholeMilliseconds?.takeIf { it > 0L } ?: return null
+            // A fragmented file can report only the duration it has indexed so far.
+            return maxOf(duration, entry?.media?.durationMs ?: 0L)
+        }
 
         fun setPlaying(playing: Boolean) {
             if (commandedPlaying == playing) return
             (if (playing) player.play() else player.pause()).getOrThrow()
             commandedPlaying = playing
+            if (!playing) beat.reset()
         }
+
+        fun seekTo(positionMs: Long) {
+            player.seekTo(positionMs.milliseconds).getOrThrow()
+            resetSpectrum()
+        }
+
+        fun canSeek(state: KMPlayerState): Boolean =
+            state.uri == source?.uri && state.seekable &&
+                    (state.mediaStatus == KMMediaStatus.Ready || state.mediaStatus == KMMediaStatus.Ended) &&
+                    !seekBlockedByBuffering(state)
+
+        fun seekBlockedByBuffering(state: KMPlayerState): Boolean =
+            player.capabilities.backend == KMBackendKind.GStreamer && state.isBuffering
 
         fun stop() {
             setPlaying(false)
@@ -91,6 +171,7 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
             timeline = null
             published = false
             gain = 0f
+            resetSpectrum()
             handledEnd = false
         }
 
@@ -117,7 +198,6 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         get() = selected?.player
 
     val loading = mutableStateOf(false)
-    val bassLevel = mutableFloatStateOf(0f)
     val volume = mutableFloatStateOf(1f)
     val lastAudibleVolume = mutableFloatStateOf(1f)
     var failed by mutableStateOf(false)
@@ -141,6 +221,7 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
     private var generation = 0L
     private var closed = false
     private var ducking = 1f
+    private var dismissalGain = 1f
     private val seekObservation =
         scope.launch {
             snapshotFlow { session.activeTimeline?.second?.isSeeking == true }
@@ -164,9 +245,17 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         applyVolumes()
     }
 
+    internal fun setDismissalGain(value: Float) {
+        val gain = value.coerceIn(0f, 1f)
+        if (dismissalGain == gain) return
+        dismissalGain = gain
+        applyVolumes()
+    }
+
     private fun applyVolumes() {
         decks.forEach { deck ->
-            val value = (volume.floatValue * ducking * deck.gain * 100.0).coerceIn(0.0, 100.0)
+            val value = (volume.floatValue * ducking * dismissalGain * deck.gain * 100.0)
+                .coerceIn(0.0, 100.0)
             if (
                 abs(value - deck.appliedVolume) >= 0.05 || value == 0.0 && deck.appliedVolume != 0.0
             ) {
@@ -217,44 +306,25 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         val entry = session.entry(id) ?: return clear()
         if (
             !forceReload &&
-                requestedEntry == id &&
-                !failed &&
-                (switchJob?.isActive == true || selected?.published == true)
+            requestedEntry == id &&
+            !failed &&
+            (switchJob?.isActive == true || selected?.published == true)
         )
             return
-        if (decks.isEmpty()) {
-            if (!session.isPlaying) return
-            val errors = mutableListOf<Throwable>()
-            decks =
-                List(2) {
-                        when (
-                            val result =
-                                KMPlayer.create(
-                                    KMPlayerConfig(
-                                        requireHls = false,
-                                        audioOnly = null,
-                                        cache = KMCacheConfig(cacheName = "echo-media"),
-                                    )
-                                )
-                        ) {
-                            is KMResult.Success -> Deck(result.value)
-                            is KMResult.Failure -> {
-                                errors +=
-                                    IllegalStateException(result.error.message, result.error.cause)
-                                null
-                            }
-                        }
-                    }
-                    .filterNotNull()
-            if (decks.isEmpty()) {
-                fail(
-                    "Could not create the media player",
-                    errors.firstOrNull() ?: IllegalStateException("No playback backend"),
-                    id,
-                )
-                return
+        val outgoing = selected
+        val standby = incoming
+        if (
+            !forceReload && fade != null && outgoing != null &&
+            standby?.entry?.id == id && standby.source?.uri == session.qualityFor(id)?.uri
+        ) {
+            try {
+                finishTransition(outgoing, standby)
+            } catch (error: Exception) {
+                fail("Could not transition to the next item", error, id)
             }
+            return
         }
+        if (decks.isEmpty() && !session.isPlaying && switchJob?.isActive != true) return
         savePosition(selected)
         savePosition(incoming)
         if (completedEntries.remove(entry.id) && !forceReload)
@@ -273,9 +343,12 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         loading.value = true
         switchJob =
             scope.launch {
+                var failureTitle = "Could not create the media player"
                 try {
                     oldSwitch?.join()
                     oldPreload?.join()
+                    if (decks.isEmpty()) initializeDecks()
+                    failureTitle = "Could not play media"
                     val deck =
                         decks.firstOrNull { it.entry?.id == id }
                             ?: decks.firstOrNull { it !== selected }
@@ -301,9 +374,44 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (generation == epoch) fail("Could not play media", error, id)
+                    if (generation == epoch) fail(failureTitle, error, id)
                 }
             }
+    }
+
+    private suspend fun initializeDecks() {
+        val unboundPlayers = ArrayDeque<KMPlayer>(2)
+        val initialized = mutableListOf<Deck>()
+        try {
+            withContext(playerCreationDispatcher) {
+                val config = KMPlayerConfig(
+                    requireHls = false,
+                    audioOnly = null,
+                    cache = KMCacheConfig(cacheName = "echo-media"),
+                )
+                var firstError: Throwable? = null
+                repeat(2) {
+                    ensureActive()
+                    when (val result = KMPlayer.create(config)) {
+                        is KMResult.Success -> unboundPlayers.addLast(result.value)
+                        is KMResult.Failure -> if (firstError == null) {
+                            firstError = IllegalStateException(result.error.message, result.error.cause)
+                        }
+                    }
+                }
+                if (unboundPlayers.isEmpty())
+                    throw firstError ?: IllegalStateException("No playback backend")
+            }
+            while (unboundPlayers.isNotEmpty()) {
+                initialized += Deck(unboundPlayers.first())
+                unboundPlayers.removeFirst()
+            }
+            decks = initialized
+        } finally {
+            // A canceled dispatcher handoff can still leave players that need to be closed.
+            unboundPlayers.forEach { runCatching { it.close() } }
+            if (decks !== initialized) initialized.forEach { runCatching { it.close() } }
+        }
     }
 
     fun setPlaying(playing: Boolean) {
@@ -319,7 +427,6 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                 preloadStartJob = null
                 autoStartJob?.cancel()
                 autoStartJob = null
-                bassLevel.floatValue = 0f
             } else {
                 scheduleNextPreload()
                 scheduleAutomaticTransition()
@@ -334,25 +441,22 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         cancelAutomaticTransition()
         val deck = selected?.takeIf { it.entry?.id == id && it.published }
         val state = deck?.player?.state?.value
-        if (
-            deck == null ||
-                state == null ||
-                state.uri != deck.source?.uri ||
-                state.mediaStatus !in listOf(KMMediaStatus.Ready, KMMediaStatus.Ended) ||
-                !state.seekable
-        ) {
+        if (deck == null || state == null || !deck.canSeek(state)) {
             timeline.deferSeek(positionMs)
             return
         }
         try {
             timeline.beginSeek(positionMs)
             deck.handledEnd = false
-            deck.player.seekTo(timeline.positionMs.toLong().milliseconds).getOrThrow()
+            deck.seekTo(timeline.positionMs.toLong())
             if (session.isPlaying && state.mediaStatus == KMMediaStatus.Ended)
                 deck.player.play().getOrThrow()
         } catch (error: Exception) {
-            timeline.cancelPendingSeek()
-            session.reportError("Could not seek", error, id)
+            if (deck.seekBlockedByBuffering(deck.player.state.value)) timeline.deferSeek(positionMs)
+            else {
+                timeline.cancelPendingSeek()
+                session.reportError("Could not seek", error, id)
+            }
         }
     }
 
@@ -363,14 +467,14 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         deck.timeline = session.timelineFor(entry.id)
         if (
             deck.entry?.id != entry.id ||
-                state.uri != source.uri ||
-                state.mediaStatus in
-                    listOf(
-                        KMMediaStatus.Idle,
-                        KMMediaStatus.Error,
-                        KMMediaStatus.Released,
-                        KMMediaStatus.Ended,
-                    )
+            state.uri != source.uri ||
+            state.mediaStatus in
+            listOf(
+                KMMediaStatus.Idle,
+                KMMediaStatus.Error,
+                KMMediaStatus.Released,
+                KMMediaStatus.Ended,
+            )
         ) {
             deck.setPlaying(false)
             deck.entry = entry
@@ -385,8 +489,8 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
             withTimeoutOrNull(45_000L.milliseconds) {
                 deck.player.state.first {
                     it.uri == source.uri &&
-                        (it.mediaStatus == KMMediaStatus.Error ||
-                            it.mediaStatus == KMMediaStatus.Ready && !it.isBuffering)
+                            (it.mediaStatus == KMMediaStatus.Error ||
+                                    it.mediaStatus == KMMediaStatus.Ready && !it.isBuffering)
                 }
             } ?: error("Timed out opening ${media.title}")
         if (ready.mediaStatus != KMMediaStatus.Error) return
@@ -410,15 +514,15 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                     .coerceIn(0f, duration)
                     .toLong()
             if (abs(deck.player.position.inWholeMilliseconds - target) > 100L) {
-                deck.player.seekTo(target.milliseconds).getOrThrow()
+                deck.seekTo(target)
                 val result =
                     withTimeoutOrNull(10_000L.milliseconds) {
                         deck.player.state.first {
                             it.mediaStatus == KMMediaStatus.Error ||
-                                (it.mediaStatus in
-                                    listOf(KMMediaStatus.Ready, KMMediaStatus.Ended) &&
-                                    !it.isBuffering &&
-                                    abs(it.position.inWholeMilliseconds - target) <= 250L)
+                                    (it.mediaStatus in
+                                            listOf(KMMediaStatus.Ready, KMMediaStatus.Ended) &&
+                                            !it.isBuffering &&
+                                            abs(it.position.inWholeMilliseconds - target) <= 250L)
                         }
                     }
                 check(result != null && result.mediaStatus != KMMediaStatus.Error) {
@@ -448,11 +552,12 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                 return
             }
             val timeline = deck.timeline ?: return
+            if (state.isLive && state.mediaStatus != KMMediaStatus.Ended && incoming != null)
+                cancelAutomaticTransition()
             if (
                 timeline.deferredSeekMs != null &&
-                    !timeline.isSeeking &&
-                    state.seekable &&
-                    state.mediaStatus == KMMediaStatus.Ready
+                !timeline.isSeeking &&
+                deck.canSeek(state)
             )
                 seekTo(session.currentEntryId, timeline.deferredSeekMs!!)
             timeline.updateBackend(state)
@@ -508,7 +613,7 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
     fun queueChanged() {
         if (
             incoming != null &&
-                (session.repeatMode == RepeatMode.One ||
+            (session.repeatMode == RepeatMode.One ||
                     incoming?.entry?.id != session.nextEntryId())
         )
             cancelAutomaticTransition()
@@ -541,14 +646,14 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         val entry = session.entry(id) ?: return
         if (
             entry.media.id in failedPreloads ||
-                decks.none { it !== current } ||
-                !session.isPlaying ||
-                current.timeline?.isAwaitingSeek == true
+            decks.none { it !== current } ||
+            !session.isPlaying ||
+            current.timeline?.isAwaitingSeek == true
         )
             return
         val state = current.player.state.value
         if (!state.isPlaying || !current.ready()) return
-        val durationMs = state.duration?.inWholeMilliseconds?.takeIf { it > 0L } ?: return
+        val durationMs = current.crossfadeDurationMs(state) ?: return
         val remainingMs = (durationMs - state.position.inWholeMilliseconds).coerceAtLeast(0L)
         // Whichever arrives first: the last fifth, or enough time to prepare
         // the next item five seconds before the automatic fade begins.
@@ -562,16 +667,18 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                 scope.launch {
                     delay(waitMs.milliseconds)
                     preloadStartJob = null
+                    val latest = current.player.state.value
                     if (
                         selected === current &&
-                            current.published &&
-                            incoming == null &&
-                            session.isPlaying &&
-                            session.repeatMode != RepeatMode.One &&
-                            session.nextEntryId() == id &&
-                            current.timeline?.isAwaitingSeek != true &&
-                            current.ready() &&
-                            current.player.state.value.isPlaying
+                        current.published &&
+                        incoming == null &&
+                        session.isPlaying &&
+                        session.repeatMode != RepeatMode.One &&
+                        session.nextEntryId() == id &&
+                        current.timeline?.isAwaitingSeek != true &&
+                        current.ready() &&
+                        latest.isPlaying &&
+                        !latest.isLive
                     )
                         preloadNext(current, entry)
                 }
@@ -607,10 +714,10 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         val current = selected ?: return
         if (
             !current.published ||
-                incoming != null ||
-                !session.isPlaying ||
-                session.repeatMode == RepeatMode.One ||
-                current.timeline?.isAwaitingSeek == true
+            incoming != null ||
+            !session.isPlaying ||
+            session.repeatMode == RepeatMode.One ||
+            current.timeline?.isAwaitingSeek == true
         )
             return
         val state = current.player.state.value
@@ -619,36 +726,42 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         val next = session.nextEntryId() ?: return
         if (
             current.entry?.media?.kind != MediaKind.Audio ||
-                session.mediaFor(next)?.kind != MediaKind.Audio
+            session.mediaFor(next)?.kind != MediaKind.Audio
         )
             return
         if (current.entry?.media?.id == session.mediaFor(next)?.id) return
         val standby =
             decks.firstOrNull { it !== current && it.entry?.id == next && it.ready() } ?: return
-        val remaining = state.duration?.minus(state.position)?.inWholeMilliseconds ?: return
+        val durationMs = current.crossfadeDurationMs(state) ?: return
+        val remainingMs = durationMs - state.position.inWholeMilliseconds
         autoStartJob =
             scope.launch {
                 delay(
-                    ((remaining - CrossfadeDurationMs).coerceAtLeast(0L) /
+                    ((remainingMs - CrossfadeDurationMs).coerceAtLeast(0L) /
                             state.speed.coerceAtLeast(0.01))
                         .toLong()
                         .milliseconds
                 )
+                val latest = current.player.state.value
+                val latestDurationMs = current.crossfadeDurationMs(latest) ?: return@launch
                 if (
                     selected === current &&
-                        session.isPlaying &&
-                        incoming == null &&
-                        current.ready() &&
-                        current.player.state.value.isPlaying &&
-                        standby.ready() &&
-                        session.nextEntryId() == next &&
-                        current.timeline?.isAwaitingSeek != true
+                    session.isPlaying &&
+                    incoming == null &&
+                    current.ready() &&
+                    latest.isPlaying &&
+                    latestDurationMs - latest.position.inWholeMilliseconds <= CrossfadeDurationMs &&
+                    standby.ready() &&
+                    session.nextEntryId() == next &&
+                    current.timeline?.isAwaitingSeek != true
                 )
                     startAutomaticTransition(current, next)
             }
     }
 
     private fun startAutomaticTransition(outgoing: Deck, initialId: Int) {
+        val state = outgoing.player.state.value
+        if (state.isLive && state.mediaStatus != KMMediaStatus.Ended) return
         if (session.radioEnabled) session.selectRadioNext(session.currentEntryId)
         val id = session.nextEntryId() ?: initialId
         val entry = session.entry(id) ?: return
@@ -675,10 +788,16 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                     applyVolumes()
                     prepare(standby, entry)
                     restorePosition(standby)
+                    val latest = outgoing.player.state.value
+                    val ended = latest.mediaStatus == KMMediaStatus.Ended
+                    if (latest.isLive && !ended) {
+                        cancelAutomaticTransition()
+                        return@launch
+                    }
                     if (completedEntries.remove(entry.id)) standby.timeline?.resetPosition()
                     standby.handledEnd = false
                     standby.setPlaying(session.isPlaying)
-                    if (outgoing.player.state.value.mediaStatus == KMMediaStatus.Ended)
+                    if (ended)
                         finishTransition(outgoing, standby)
                     else {
                         fade = Fade()
@@ -702,16 +821,17 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         fadeJob =
             scope.launch {
                 combine(
-                        snapshotFlow { session.isPlaying },
-                        outgoing.player.state,
-                        standby.player.state,
-                    ) { playing, old, next ->
-                        playing &&
+                    snapshotFlow { session.isPlaying },
+                    outgoing.player.state,
+                    standby.player.state,
+                ) { playing, old, next ->
+                    playing &&
                             old.isPlaying &&
+                            !old.isLive &&
                             !old.isBuffering &&
                             next.isPlaying &&
                             !next.isBuffering
-                    }
+                }
                     .distinctUntilChanged()
                     .collectLatest { playing ->
                         if (!playing) return@collectLatest
@@ -727,7 +847,6 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                             standby.gain = sin(progress * PI / 2).toFloat()
                             outgoing.gain = cos(progress * PI / 2).toFloat()
                             applyVolumes()
-                            publishBass()
                             if (progress >= 1.0) return@collectLatest
                         }
                     }
@@ -752,7 +871,9 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         standby.timeline?.beginSelection()
         outgoing.stop()
         session.selectEntry(entry.id, automatic = true)
-        standby.timeline?.updateBackend(standby.player.state.value)
+        val state = standby.player.state.value
+        loading.value = state.isBuffering || state.mediaStatus == KMMediaStatus.Opening
+        standby.timeline?.updateBackend(state)
         applyVolumes()
         scheduleNextPreload()
         scheduleAutomaticTransition()
@@ -780,17 +901,14 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
         applyVolumes()
     }
 
-    private fun publishBass() {
-        bassLevel.floatValue =
-            if (!session.isPlaying) 0f
-            else
-                decks
-                    .sumOf { deck ->
-                        ((deck.analyzer?.frames?.value?.bandEnergy(40f..160f) ?: 0f) * deck.gain)
-                            .toDouble()
-                    }
-                    .toFloat()
-                    .coerceIn(0f, 1f)
+    internal fun liveBeatLevel(interpolate: Boolean): Float {
+        if (!session.isPlaying) return 0f
+        val nowUs = beatClock.elapsedNow().inWholeMicroseconds
+        var beat = 0f
+        for (deck in decks) {
+            beat += deck.beat.levelAt(nowUs, interpolate) * deck.gain
+        }
+        return beat.coerceAtLeast(0f)
     }
 
     private fun fail(title: String, error: Throwable, id: Int?) {
@@ -832,7 +950,6 @@ class PlaybackEngine(private val session: PlayerSession, private val scope: Coro
                 preloadEntry = null
                 selected = null
                 loading.value = false
-                bassLevel.floatValue = 0f
                 failed = false
                 completedEntries.clear()
                 failedPreloads.clear()

@@ -1,6 +1,5 @@
 package dev.brahmkshatriya.echo.app.playback
 
-import com.skydoves.landscapist.core.Landscapist
 import dev.brahmkshatriya.kmedianotification.KMediaNotification
 import dev.brahmkshatriya.kmedianotification.MediaAction
 import dev.brahmkshatriya.kmedianotification.MediaArtwork
@@ -31,7 +30,7 @@ private val notificationButtons =
 class MediaNotificationAdapter(
     private val player: PlayerSession,
     platform: MediaPlatform,
-    private val imageLoader: Landscapist,
+    private val images: PlaybackImages,
 ) : SystemMediaSession {
     override val notification =
         KMediaNotification.create(platform, player.scope, "echo", "Echo") {
@@ -80,7 +79,7 @@ class MediaNotificationAdapter(
     private val artworkRequest =
         NotificationArtworkRequest(
             scope = player.scope,
-            load = imageLoader::loadNotificationArtwork,
+            load = { images.await().loadNotificationArtwork(it) },
             onLoaded = { source, loaded ->
                 if (previous?.media?.artworkUri == source) {
                     val current = notification.state.value
@@ -115,16 +114,16 @@ class MediaNotificationAdapter(
             else playback.positionNow()
         if (
             !itemChanged &&
-                sampleChanged &&
-                abs((position - playback.positionNow()).inWholeMilliseconds) > 1000
+            sampleChanged &&
+            abs((position - playback.positionNow()).inWholeMilliseconds) > 1000
         )
             discontinuity++
         val clockChanged =
             old == null ||
-                sampleChanged ||
-                old.playing != state.playing ||
-                old.loading != state.loading ||
-                old.speed != state.speed
+                    sampleChanged ||
+                    old.playing != state.playing ||
+                    old.loading != state.loading ||
+                    old.speed != state.speed
         playback =
             PlaybackState(
                 playWhenReady = state.playing,

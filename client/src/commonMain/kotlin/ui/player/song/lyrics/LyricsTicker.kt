@@ -1,5 +1,6 @@
 package dev.brahmkshatriya.echo.app.ui.player.song.lyrics
 
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -59,7 +60,7 @@ fun NoLyricsTicker() {
         Text(
             text = "Lyrics",
             style = typography.titleMedium,
-            color = colorScheme.onPrimaryContainer,
+            color = playerItemContentColor,
             maxLines = 1,
         )
     }
@@ -100,11 +101,20 @@ fun LyricsTicker(
     timelineState: PlayerTimelineState,
     isPlaying: Boolean,
     active: Boolean = true,
+    timingIndex: LyricsTimingIndex? = null,
 ) {
     val positionMs = rememberLyricsVisualPosition(timelineState, active)
     when (lyrics) {
-        is Lyrics.Word -> TimedLyricsTicker(lyrics, timelineState, positionMs, active && isPlaying)
-        is Lyrics.Line -> LineLyricsTicker(lyrics, positionMs, active && isPlaying)
+        is Lyrics.Word -> TimedLyricsTicker(
+            timingIndex ?: remember(lyrics.lines) { LyricsTimingIndex.word(lyrics.lines) },
+            timelineState, positionMs, active && isPlaying,
+        )
+
+        is Lyrics.Line -> LineLyricsTicker(
+            timingIndex ?: remember(lyrics.lines) { LyricsTimingIndex.line(lyrics.lines) },
+            positionMs, active && isPlaying,
+        )
+
         is Lyrics.Simple ->
             Box(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -113,7 +123,7 @@ fun LyricsTicker(
                 Text(
                     text = "Lyrics",
                     style = typography.titleMedium,
-                    color = colorScheme.onPrimaryContainer,
+                    color = playerItemContentColor,
                     maxLines = 1,
                 )
             }
@@ -121,16 +131,19 @@ fun LyricsTicker(
 }
 
 @Composable
-private fun LineLyricsTicker(lyrics: Lyrics.Line, positionMs: State<Long>, isPlaying: Boolean) {
-    val timingIndex = remember(lyrics.lines) { LyricsTimingIndex.line(lyrics.lines) }
+private fun LineLyricsTicker(
+    timingIndex: LyricsTimingIndex,
+    positionMs: State<Long>,
+    isPlaying: Boolean
+) {
     val waitingGapActive by
-        rememberLyricsStructure(timingIndex, positionMs) {
-            timingIndex.waitingGapAt(positionMs.value) != null
-        }
+    rememberLyricsStructure(timingIndex, positionMs) {
+        timingIndex.waitingGapAt(positionMs.value) != null
+    }
     val content by
-        rememberLyricsStructure(timingIndex, positionMs) {
-            lyricsTickerContent(timingIndex, positionMs.value)
-        }
+    rememberLyricsStructure(timingIndex, positionMs) {
+        lyricsTickerContent(timingIndex, positionMs.value)
+    }
     AnimatedContent(
         targetState = content,
         modifier = Modifier.fillMaxSize(),
@@ -144,10 +157,10 @@ private fun LineLyricsTicker(lyrics: Lyrics.Line, positionMs: State<Long>, isPla
                 )
             val enter =
                 slideInVertically(animation) { direction * it } +
-                    fadeIn(tween(LyricsTransitionDurationMs))
+                        fadeIn(tween(LyricsTransitionDurationMs))
             val exit =
                 slideOutVertically(animation) { -direction * it } +
-                    fadeOut(tween(LyricsTransitionDurationMs))
+                        fadeOut(tween(LyricsTransitionDurationMs))
             enter togetherWith exit
         },
     ) { target ->
@@ -226,20 +239,19 @@ private fun LineLyricsMarquee(lineTiming: LineTiming, positionMs: () -> Long) {
 
 @Composable
 private fun TimedLyricsTicker(
-    lyrics: Lyrics.Word,
+    timingIndex: LyricsTimingIndex,
     timelineState: PlayerTimelineState,
     positionMs: State<Long>,
     isPlaying: Boolean,
 ) {
-    val timingIndex = remember(lyrics.lines) { LyricsTimingIndex.word(lyrics.lines) }
     val waitingGapActive by
-        rememberLyricsStructure(timingIndex, positionMs) {
-            timingIndex.waitingGapAt(positionMs.value) != null
-        }
+    rememberLyricsStructure(timingIndex, positionMs) {
+        timingIndex.waitingGapAt(positionMs.value) != null
+    }
     val content by
-        rememberLyricsStructure(timingIndex, positionMs) {
-            lyricsTickerContent(timingIndex, positionMs.value)
-        }
+    rememberLyricsStructure(timingIndex, positionMs) {
+        lyricsTickerContent(timingIndex, positionMs.value)
+    }
     AnimatedContent(
         targetState = content,
         modifier = Modifier.fillMaxSize(),
@@ -253,10 +265,10 @@ private fun TimedLyricsTicker(
                 )
             val enter =
                 slideInVertically(animation) { direction * it } +
-                    fadeIn(tween(LyricsTransitionDurationMs))
+                        fadeIn(tween(LyricsTransitionDurationMs))
             val exit =
                 slideOutVertically(animation) { -direction * it } +
-                    fadeOut(tween(LyricsTransitionDurationMs))
+                        fadeOut(tween(LyricsTransitionDurationMs))
             enter togetherWith exit
         },
     ) { target ->
@@ -273,14 +285,18 @@ private fun TimedLyricsTicker(
 }
 
 @Composable
-fun LyricsWaitingDots(animated: Boolean, modifier: Modifier = Modifier) {
+fun LyricsWaitingDots(
+    animated: Boolean,
+    modifier: Modifier = Modifier,
+    reveal: Float = 1f,
+) {
     val phase = remember { Animatable(0f) }
     val motionStrength by
-        animateFloatAsState(
-            targetValue = if (animated) 1f else 0f,
-            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-            label = "Lyrics waiting dots motion strength",
-        )
+    animateFloatAsState(
+        targetValue = if (animated) 1f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "Lyrics waiting dots motion strength",
+    )
     LaunchedEffect(animated) {
         if (!animated) {
             phase.snapTo(0f)
@@ -300,21 +316,25 @@ fun LyricsWaitingDots(animated: Boolean, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val dotColor = colorScheme.onPrimaryContainer
+        val dotColor = playerItemContentColor
         repeat(3) { index ->
             Box(
                 Modifier.size(8.dp)
                     .graphicsLayer {
+                        val start = 0.2f + index * 0.08f
+                        val fraction = ((reveal - start) / 0.6f).coerceIn(0f, 1f)
+                        val appearance = fraction * fraction * (3f - 2f * fraction)
                         val pulse =
                             (cos(phase.value * 2f * PI.toFloat() - index * 2f * PI.toFloat() / 3f) +
-                                1f) / 2f
+                                    1f) / 2f
                         val animatedScale = 0.55f + pulse * 0.45f
                         val animatedAlpha = 0.55f + pulse * 0.4f
                         val scale = 0.78f + (animatedScale - 0.78f) * motionStrength
                         val resolvedAlpha = 0.75f + (animatedAlpha - 0.75f) * motionStrength
-                        scaleX = scale
+                        scaleX = scale * (0.9f + 0.1f * appearance)
                         scaleY = scaleX
-                        alpha = resolvedAlpha
+                        alpha = resolvedAlpha * appearance
+                        translationY = 6.dp.toPx() * (1f - appearance)
                     }
                     .clip(Circle.toShape())
                     .background(dotColor)
@@ -337,9 +357,9 @@ private fun TimedLyricsLine(
     if (lineText.isEmpty()) return
 
     val activeTokenIndex by
-        rememberLyricsStructure(lineTiming, positionMs) {
-            lineTiming.tokenIndexAt(positionMs.value)
-        }
+    rememberLyricsStructure(lineTiming, positionMs) {
+        lineTiming.tokenIndexAt(positionMs.value)
+    }
     val peakPosition =
         remember(timingIndex, timelineState, positionMs) {
             { timingIndex.peakPositionAt(positionMs.value, timelineState.durationMs.toLong()) }

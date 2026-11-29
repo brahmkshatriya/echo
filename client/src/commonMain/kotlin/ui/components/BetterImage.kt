@@ -20,20 +20,18 @@ fun BetterImage(
     modifier: Modifier,
     vararg plugins: ImagePlugin
 ) {
-    if (!LocalInspectionMode.current) LandscapistImage(
-        model,
-        modifier,
-        component = rememberImageComponent {
-//            +ShimmerPlugin(Shimmer.Flash(
-//                baseColor = Color.Transparent,
-//                highlightColor = LocalContentColor.current.copy(0.5f),
-//            ))
-            +CrossfadePlugin()
-            plugins.forEach { add(it) }
-        },
-        imageOptions = ImageOptions(contentDescription = contentDescription),
-        failure = {
-            println("LANDSCAPIST FAILED: ${it.reason?.stackTraceToString()}")
-        }
-    ) else Image(painterResource(Res.drawable.compose_multiplatform), "", modifier)
+    if (!LocalInspectionMode.current) WithImageLoader(modifier) {
+        LandscapistImage(
+            model,
+            modifier,
+            component = rememberImageComponent {
+                +CrossfadePlugin()
+                plugins.forEach { add(it) }
+            },
+            imageOptions = ImageOptions(contentDescription = contentDescription),
+            failure = {
+                println("LANDSCAPIST FAILED: ${it.reason?.stackTraceToString()}")
+            }
+        )
+    } else Image(painterResource(Res.drawable.compose_multiplatform), "", modifier)
 }

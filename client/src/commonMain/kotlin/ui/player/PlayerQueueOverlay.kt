@@ -3,6 +3,7 @@ package dev.brahmkshatriya.echo.app.ui.player
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -11,7 +12,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
-import dev.brahmkshatriya.echo.app.ui.components.clover6Sided
 import dev.brahmkshatriya.echo.app.ui.player.components.*
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_playlist_play
@@ -34,7 +34,7 @@ fun SharedPlayerQueueOverlay(
         isCurrentPage = true,
         pillColor = colorScheme.secondary,
         collapsedCornerRadius = 12.dp,
-        collapsedPolygon = clover6Sided(),
+        collapsedPolygon = MaterialShapes.Circle,
         openInfo = QueueOverlayPageInfo,
         closedInfo = QueuePlayerInfo,
         currentSource = { transition.source },
@@ -54,6 +54,7 @@ fun SharedPlayerQueueOverlay(
                 controls = session,
                 currentEntryId = currentEntryId,
                 interactive = interactive,
+                preparePosition = true,
                 onBack = transition::close,
                 onEntrySelected = onEntrySelected,
             )

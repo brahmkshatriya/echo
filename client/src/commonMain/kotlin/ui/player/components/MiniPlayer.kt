@@ -1,83 +1,86 @@
 package dev.brahmkshatriya.echo.app.ui.player.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.runtime.derivedStateOf
 import dev.brahmkshatriya.echo.app.platform.hasTouchInput
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.ui.components.ResponsiveRow
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerPadding
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
 import dev.brahmkshatriya.echo.app.ui.player.artwork.PlayerArtwork
+import dev.brahmkshatriya.echo.app.ui.components.TransparentIconButton
+import dev.brahmkshatriya.echo.app.ui.player.song.LocalSongPlayerArtwork
 import dev.brahmkshatriya.echo.app.ui.player.collapsedHorizontalPadding
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_close
 import echo.client.generated.resources.ic_keyboard_arrow_down
 import org.jetbrains.compose.resources.painterResource
+import kotlin.math.roundToInt
 
 @Composable
-fun StickyMiniPlayer(
+internal fun PlayerBarPlaybackContent(
     session: PlayerSession,
     index: Int,
 ) {
     val playerSheet = LocalPlayerSheet.current
+    val showTrailingContent = !hasTouchInput.value
 
     CollapsedPlayerContent(
         session,
         index,
-        modifier = Modifier.fillMaxWidth(),
+        trailingWidth = if (showTrailingContent) 44.dp else 0.dp,
+        artworkWidth = 52.dp,
+        modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
         leadingContent = {
+            val modifier = Modifier.padding(start = 4.dp).size(48.dp)
             PlayerArtwork(
                 contentDescription = "${session.mediaFor(index)?.album ?: "Album"} cover art",
-                modifier = Modifier
-                    .padding(start = 4.dp)
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(colorScheme.primaryFixed),
+                modifier = modifier.clip(RoundedCornerShape(4.dp)),
             )
         },
         trailingContent = {
-            val interactionSource = remember { MutableInteractionSource() }
-            IconButton(
-                onClick = { playerSheet?.collapse() },
-                interactionSource = interactionSource,
-                shapes = IconButtonDefaults.shapes(),
-                colors = defaultIconButtonColors(),
-                modifier = Modifier.size(44.dp)
-            ) {
-                Icon(
-                    painterResource(Res.drawable.ic_keyboard_arrow_down),
-                    contentDescription = "Collapse Player"
-                )
+            if (showTrailingContent) {
+                TransparentIconButton(
+                    onClick = { playerSheet?.collapse() },
+                    modifier = Modifier.size(44.dp),
+                    contentColor = playerItemContentColor,
+                ) {
+                    Icon(
+                        painterResource(Res.drawable.ic_keyboard_arrow_down),
+                        contentDescription = "Collapse Player"
+                    )
+                }
             }
         },
     )
@@ -90,51 +93,70 @@ fun CollapsedPlayer(
     showCover: Boolean = false,
 ) {
     val playerSheet = LocalPlayerSheet.current
+    val visible by remember(playerSheet) {
+        derivedStateOf {
+            (playerSheet?.progressState?.value ?: 0f) < 1f
+        }
+    }
     val playerPadding = LocalPlayerPadding.current
+    val artwork = LocalSongPlayerArtwork.current
+    val imageSize = 48.dp
+    val contentPadding = 8.dp
+    val endInset = 2.dp
     CollapsedPlayerContent(
         session,
         i,
-        modifier = Modifier
+        trailingWidth = if (hasTouchInput.value) 0.dp else 44.dp,
+        modifier = Modifier.layout { measurable, constraints ->
+            val content = measurable.measure(constraints)
+            if (artwork != null) {
+                val imageSizePx = imageSize.roundToPx().toFloat()
+                val leading = playerPadding.calculateStartPadding(layoutDirection).roundToPx() +
+                        collapsedHorizontalPadding.dp.roundToPx() + contentPadding.roundToPx()
+                val rowHeight = content.height - playerPadding.calculateTopPadding().roundToPx() -
+                        playerPadding.calculateBottomPadding().roundToPx() -
+                        2 * contentPadding.roundToPx()
+                val left = if (layoutDirection == LayoutDirection.Ltr) leading.toFloat()
+                else content.width - leading - imageSizePx
+                val top = playerPadding.calculateTopPadding().roundToPx() +
+                        contentPadding.roundToPx() + ((rowHeight - imageSizePx) / 2f).roundToInt()
+                artwork.miniPlayer =
+                    Rect(Offset(left, top.toFloat()), Size(imageSizePx, imageSizePx))
+            }
+            layout(content.width, content.height) { content.placeRelative(0, 0) }
+        }
+            .then(if (visible) Modifier else Modifier.clearAndSetSemantics {})
             .fillMaxWidth()
             .graphicsLayer {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
-                val sheetProgress = playerSheet?.progressState?.value ?: 0f
-                val positiveProgress = sheetProgress.coerceIn(0f, 1f)
+                val positiveProgress = playerSheet?.expansionProgress?.value ?: 0f
                 alpha = 1 - positiveProgress
                 translationY = -positiveProgress * size.height
             }
             .padding(playerPadding)
-            .padding(top = 8.dp, end = 2.dp)
+            .padding(end = endInset)
             .padding(horizontal = collapsedHorizontalPadding.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable { playerSheet?.expand() }
-            .padding(8.dp),
+            .padding(contentPadding),
         leadingContent = {
-            Box(Modifier.size(48.dp)) {
-                AnimatedVisibility(
-                    visible = showCover,
-                    enter = fadeIn(tween(250)),
-                    exit = fadeOut(tween(250)),
-                ) {
+            Box(Modifier.size(imageSize)) {
+                if (showCover) {
                     PlayerArtwork(
                         contentDescription = "${session.mediaFor(i)?.album ?: "Album"} artwork",
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(colorScheme.primaryFixed),
+                            .clip(RoundedCornerShape(4.dp)),
                     )
                 }
             }
         },
         trailingContent = {
             if (!hasTouchInput.value) {
-                val interactionSource = remember { MutableInteractionSource() }
-                IconButton(
+                TransparentIconButton(
                     onClick = { playerSheet?.hide() },
-                    interactionSource = interactionSource,
                     modifier = Modifier.size(44.dp),
-                    shapes = IconButtonDefaults.shapes(),
-                    colors = defaultIconButtonColors()
+                    contentColor = playerItemContentColor,
                 ) {
                     Icon(
                         painterResource(Res.drawable.ic_close),
@@ -151,6 +173,8 @@ private fun CollapsedPlayerContent(
     session: PlayerSession,
     i: Int,
     modifier: Modifier = Modifier,
+    trailingWidth: Dp = 44.dp,
+    artworkWidth: Dp = 48.dp,
     leadingContent: @Composable () -> Unit,
     trailingContent: @Composable () -> Unit,
 ) {
@@ -161,12 +185,12 @@ private fun CollapsedPlayerContent(
         modifier = modifier,
         spacing = 4.dp,
     ) {
-        item(priority = 90, key = "artwork") {
+        item(priority = 109, key = "artwork", preferredWidth = artworkWidth) {
             leadingContent()
         }
 
-        item(priority = 80, key = "metadata") {
-            Column(Modifier.width(128.dp).padding(start = 4.dp)) {
+        item(priority = 108, key = "metadata", preferredWidth = 160.dp) {
+            Column(Modifier.width(160.dp).padding(start = 4.dp)) {
                 val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
                 Text(
                     song?.title ?: "Unknown track",
@@ -191,11 +215,11 @@ private fun CollapsedPlayerContent(
             weight = 1f,
         )
 
-        item(priority = 60, key = "favourite") {
+        item(priority = 105, key = "favourite", preferredWidth = 44.dp) {
             LikeToggle(session.isFavourite(i)) { session.setFavourite(i, it) }
         }
 
-        item(priority = 10, key = "timeline-volume", weight = 1f) {
+        item(priority = 50, key = "timeline-volume", weight = 1f, preferredWidth = 256.dp) {
             timelineState?.let { timeline ->
                 TimelineWithVolume(
                     timelineState = timeline,
@@ -211,11 +235,12 @@ private fun CollapsedPlayerContent(
             }
         }
 
-        item(priority = 49, key = "previous") {
+        item(priority = 30, key = "previous", preferredWidth = 44.dp) {
             PreviousButton(
                 enabled = timelineState != null,
                 onClick = { if (navigator != null) navigator.previous() else session.previous() },
-                modifier = Modifier.height(44.dp).width(36.dp),
+                modifier = Modifier.size(44.dp),
+                iconSize = 28.dp,
             )
         }
 
@@ -223,11 +248,13 @@ private fun CollapsedPlayerContent(
             priority = 110,
             key = "play-pause-compact",
             whenItemHidden = "timeline-volume",
+            preferredWidth = 46.dp,
         ) {
-            CompactPlayPauseButton(
+            PlayPauseButton(
                 isPlaying = session.isPlaying,
                 isLoading = session.isLoading,
                 timelineState = timelineState,
+                timelineVisible = false,
                 onClick = session::togglePlayPause,
             )
         }
@@ -236,23 +263,35 @@ private fun CollapsedPlayerContent(
             priority = 110,
             key = "play-pause",
             whenItemVisible = "timeline-volume",
+            preferredWidth = 46.dp,
         ) {
-            PlayPauseButton(session.isPlaying, session.isLoading, session::togglePlayPause, Modifier.size(44.dp))
-        }
-
-        item(priority = 50, key = "next") {
-            NextButton(
-                enabled = timelineState != null && navigator?.canGoNext == true,
-                onClick = { navigator?.next() },
-                modifier = Modifier.height(44.dp).width(36.dp),
+            PlayPauseButton(
+                isPlaying = session.isPlaying,
+                isLoading = session.isLoading,
+                onClick = session::togglePlayPause,
+                timelineState = timelineState,
+                timelineVisible = true,
             )
         }
 
-        item(priority = 30, key = "repeat") {
-            RepeatButton(session.repeatMode, { session.repeatMode = session.repeatMode.next() }, Modifier.size(44.dp))
+        item(priority = 100, key = "next", preferredWidth = 44.dp) {
+            NextButton(
+                enabled = timelineState != null && navigator?.canGoNext == true,
+                onClick = { navigator?.next() },
+                modifier = Modifier.size(44.dp),
+                iconSize = 28.dp,
+            )
         }
 
-        item(priority = 100, key = "trailing") {
+        item(priority = 40, key = "repeat", preferredWidth = 44.dp) {
+            RepeatButton(
+                session.repeatMode,
+                { session.repeatMode = session.repeatMode.next() },
+                Modifier.size(44.dp)
+            )
+        }
+
+        item(priority = 111, key = "trailing", preferredWidth = trailingWidth) {
             trailingContent()
         }
     }
