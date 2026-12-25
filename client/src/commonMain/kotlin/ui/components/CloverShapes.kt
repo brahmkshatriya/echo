@@ -10,13 +10,12 @@ import kotlin.math.sin
 /** A six-leaf counterpart to MaterialShapes.Clover4Leaf. */
 private fun createClover6Sided(
     notchRadius: Float,
-    cornerRadius: Float = 0.40f,
     lobeCornerAngle: Float = 15f,
 ): RoundedPolygon {
     val center = 0.5f
     val vertices = FloatArray(6 * 3 * 2)
     val roundings = ArrayList<CornerRounding>(6 * 3)
-    val lobeRounding = CornerRounding(cornerRadius)
+    val lobeRounding = CornerRounding(0.40f)
 
     fun addPoint(index: Int, angleDegrees: Float, radius: Float, rounding: CornerRounding) {
         val angle = angleDegrees / 180f * PI.toFloat()
@@ -49,8 +48,8 @@ private val playbackClover by lazy {
 private val playbackTrackClover by lazy {
     createClover6Sided(notchRadius = 0.55f, lobeCornerAngle = 16f)
 }
-private const val PlaybackSquareRounding = 0.25f
-private val playbackSquare by lazy { createPlaybackSquare(PlaybackSquareRounding) }
+private const val PLAYBACK_SQUARE_ROUNDING = 0.25f
+private val playbackSquare by lazy { createPlaybackSquare(PLAYBACK_SQUARE_ROUNDING) }
 
 private fun createPlaybackSquare(rounding: Float) =
     RoundedPolygon.rectangle(width = 1f, height = 1f, rounding = CornerRounding(rounding))
@@ -62,4 +61,4 @@ internal fun playbackTrackClover6Sided(): RoundedPolygon = playbackTrackClover
 
 internal fun playbackPauseSquare(roundingReduction: Float = 0f): RoundedPolygon =
     if (roundingReduction <= 0f) playbackSquare
-    else createPlaybackSquare((PlaybackSquareRounding - roundingReduction).coerceAtLeast(0f))
+    else createPlaybackSquare((PLAYBACK_SQUARE_ROUNDING - roundingReduction).coerceAtLeast(0f))

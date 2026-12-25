@@ -17,7 +17,6 @@ import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,17 +82,26 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
+import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
-import dev.brahmkshatriya.echo.app.ui.components.BetterImage
+import dev.brahmkshatriya.echo.app.playback.QueueSource
+import dev.brahmkshatriya.echo.app.ui.ExtensionDetail
+import dev.brahmkshatriya.echo.app.ui.components.ExtensionIcon
+import dev.brahmkshatriya.echo.app.ui.components.FadedMarqueeBox
+import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
+import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
 import dev.brahmkshatriya.echo.app.ui.components.SwitchingIcon
 import dev.brahmkshatriya.echo.app.ui.components.TransparentIconButton
 import dev.brahmkshatriya.echo.app.ui.components.animatedButtonShape
 import dev.brahmkshatriya.echo.app.ui.components.animatedPolygonIconShape
+import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
 import dev.brahmkshatriya.echo.app.ui.errors.playerTickerAnchor
+import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.player.LocalKineticShapesEnabled
+import dev.brahmkshatriya.echo.app.ui.player.LocalOpenSleepTimer
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerPresentation
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
 import dev.brahmkshatriya.echo.app.ui.player.PlayerButtonGroupInnerCornerRadius
@@ -101,6 +109,8 @@ import dev.brahmkshatriya.echo.app.ui.player.PlayerPageNavDisplay
 import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationMode
 import dev.brahmkshatriya.echo.app.ui.player.QueueActionButtons
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayerBarPlaybackContent
+import dev.brahmkshatriya.echo.app.ui.player.components.SleepTimerBottomSheet
+import dev.brahmkshatriya.echo.app.ui.player.showQueueEditNotImplementedSnackbar
 import dev.brahmkshatriya.echo.app.ui.player.playerBottomBarControlSize
 import dev.brahmkshatriya.echo.app.ui.player.playerScrollFade
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.FullLyricsBottomFadeHeight
@@ -116,6 +126,7 @@ import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.MotionLyricsTiming
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.NoLyricsTicker
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.lyricsEdgeFade
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.rememberMotionLyricsPosition
+import dev.brahmkshatriya.echo.app.ui.theme.LocalIsDarkTheme
 import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemBackgroundColor
@@ -124,6 +135,7 @@ import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
 import echo.client.generated.resources.ic_close_fullscreen
 import echo.client.generated.resources.ic_edit
+import echo.client.generated.resources.ic_extension
 import echo.client.generated.resources.ic_info
 import echo.client.generated.resources.ic_keyboard_arrow_down
 import echo.client.generated.resources.ic_open_in_full
@@ -170,12 +182,15 @@ private class PlayerHeroGeometry(
 @Composable
 internal fun PlayerHero(
     media: PlayableMedia?,
+    playingFromSource: QueueSource?,
+    playingFromFallback: String?,
     timelineState: PlayerTimelineState,
     isPlaying: Boolean,
     onSeek: (Float) -> Unit,
     timelineContent: @Composable (ExpandedTimelineGeometry, Boolean, Boolean, () -> Float) -> Unit,
     lyrics: Lyrics?,
     lyricsTimingIndex: LyricsTimingIndex?,
+    lyricsOffsetMs: Long = 0L,
     motionLyricsTiming: MotionLyricsTiming,
     showLyrics: Boolean,
     showKineticShapes: Boolean,
@@ -183,6 +198,7 @@ internal fun PlayerHero(
     queueCount: Int,
     queueSummary: String,
     onClearQueue: () -> Unit,
+    onPlayingFromClick: () -> Unit,
     queueContent: @Composable (Boolean) -> Unit,
     pageActive: Boolean,
     isCurrentItem: Boolean,
@@ -215,7 +231,7 @@ internal fun PlayerHero(
     // Chrome follows committed navigation only, never a predictive-back preview.
     val chromeCollapseProgress = animateFloatAsState(
         if (immersiveMode && collapseTimelineRowsForLyrics) 1f else 0f,
-        tween(LyricsModeTransitionDurationMs, easing = FastOutSlowInEasing),
+        tween(LYRICS_MODE_TRANSITION_DURATION_MS, easing = FastOutSlowInEasing),
         label = "Player chrome collapse",
     )
     SideEffect {
@@ -357,6 +373,7 @@ internal fun PlayerHero(
                             val positionMs = rememberMotionLyricsPosition(
                                 timelineState,
                                 active = pageActive && immersiveContentActive,
+                                offsetMs = lyricsOffsetMs,
                             )
                             // Keep the field and fade anchored behind the full chrome.
                             if (kineticState != null) {
@@ -366,7 +383,7 @@ internal fun PlayerHero(
                                     state = kineticState,
                                     active = pageActive && immersiveContentActive,
                                     modifier = if (shaderMode) Modifier.edgeFade(
-                                        kineticShaderBlendMode(isSystemInDarkTheme()),
+                                        kineticShaderBlendMode(LocalIsDarkTheme.current),
                                         layerAlpha = { (opacity?.invoke() ?: 1f) * shapesOpacity.value },
                                     ) else Modifier.graphicsLayer { alpha = shapesOpacity.value },
                                 )
@@ -379,7 +396,7 @@ internal fun PlayerHero(
                                     .graphicsLayer {
                                         if (landscape) {
                                             alpha = pageOpacity() * if (shaderMode)
-                                                (sheet?.expandedControlsAlpha?.value ?: 1f)
+                                                (sheet?.currentExpandedControlsAlpha() ?: 1f)
                                             else 1f
                                         }
                                         translationY = -geometry.kineticLyricsBottomInsetPx(
@@ -396,6 +413,7 @@ internal fun PlayerHero(
                         SongLyricsContent(
                             lyrics = lyrics,
                             timingIndex = lyricsTimingIndex,
+                            offsetMs = lyricsOffsetMs,
                             timelineState = timelineState,
                             isPlaying = isPlaying,
                             onSeek = onSeek,
@@ -434,13 +452,16 @@ internal fun PlayerHero(
 
             if (!desktop) {
                 TopBar(
-                    album = media?.album,
+                    playingFromSource = playingFromSource,
+                    playingFromFallback = playingFromFallback,
+                    extensionId = media?.extensionId,
                     modifier = heroFade.then(transformModifier),
                     queueVisible = showQueue,
                     queueCount = queueCount,
                     queueSummary = queueSummary,
                     queueActionsEnabled = immersiveContentActive,
                     onClearQueue = onClearQueue,
+                    onPlayingFromClick = onPlayingFromClick,
                 )
             }
         },
@@ -457,9 +478,13 @@ internal fun PlayerHero(
         else childConstraints
         val header = if (desktop) null else measurables[2].measure(childConstraints)
         val timeline = measurables[0].measure(chromeConstraints)
-        geometry.heightPx = constraints.maxHeight
+        if (geometry.heightPx != constraints.maxHeight) {
+            geometry.heightPx = constraints.maxHeight
+        }
         val topBarHeight = header?.height ?: 0
-        geometry.topBarHeightPx = topBarHeight
+        if (geometry.topBarHeightPx != topBarHeight) {
+            geometry.topBarHeightPx = topBarHeight
+        }
         if (landscape) {
             val pages = measurables[1].measure(childConstraints.copy(minHeight = constraints.maxHeight))
             return@Layout layout(constraints.maxWidth, constraints.maxHeight) {
@@ -500,7 +525,7 @@ internal fun PlayerHero(
             val stackHeight = expandedChromeTop + timelineGeometry.metadataHeightPx - coverBounds.top
             ((constraints.maxHeight - stackHeight) / 2f).coerceAtLeast(0f) - coverBounds.top
         } else 0f
-        artwork.hero = SongArtworkHeroGeometry(
+        val nextHero = SongArtworkHeroGeometry(
             cover = coverBounds.translate(Offset(0f, topBarHeight.toFloat())),
             chromeExpanded = timelineGeometry.artworkBounds.translate(
                 Offset(chromeLeft.toFloat(), expandedChromeTop.toFloat()),
@@ -510,7 +535,13 @@ internal fun PlayerHero(
             ),
             desktopFocusOffsetY = desktopFocusOffsetY,
         )
-        onCompactArtworkChange(coverBounds.width < 64.dp.toPx())
+        if (artwork.hero != nextHero) {
+            artwork.hero = nextHero
+        }
+        val nextCompactArtwork = coverBounds.width < 64.dp.toPx()
+        if (showCompactArtwork != nextCompactArtwork) {
+            onCompactArtworkChange(nextCompactArtwork)
+        }
 
         layout(heroWidth, constraints.maxHeight) {
             pages.placeRelative(0, 0)
@@ -530,6 +561,7 @@ internal fun SongLyricsContent(
     modifier: Modifier = Modifier,
     lyrics: Lyrics?,
     timingIndex: LyricsTimingIndex?,
+    offsetMs: Long = 0L,
     timelineState: PlayerTimelineState,
     isPlaying: Boolean,
     onSeek: (Float) -> Unit,
@@ -548,11 +580,11 @@ internal fun SongLyricsContent(
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val sourceAnimation = tween<IntOffset>(
-                LyricsTransitionDurationMs, easing = FastOutSlowInEasing,
+                LYRICS_TRANSITION_DURATION_MS, easing = FastOutSlowInEasing,
             )
-            val enter = fadeIn(tween(LyricsTransitionDurationMs)) +
+            val enter = fadeIn(tween(LYRICS_TRANSITION_DURATION_MS)) +
                     slideInVertically(sourceAnimation) { it / 20 }
-            val exit = fadeOut(tween(LyricsTransitionDurationMs / 2)) +
+            val exit = fadeOut(tween(LYRICS_TRANSITION_DURATION_MS / 2)) +
                     slideOutVertically(sourceAnimation) { -it / 32 }
             enter togetherWith exit
         },
@@ -564,6 +596,7 @@ internal fun SongLyricsContent(
             modifier = modifier.fillMaxSize(),
             lyrics = state.lyrics,
             timingIndex = state.timingIndex,
+            offsetMs = offsetMs,
             userScrollEnabled = userScrollEnabled,
             chromeCollapsed = chromeCollapsed,
             onChromeInteraction = onChromeInteraction,
@@ -632,13 +665,16 @@ private fun CoverArtworkFrame(
 
 @Composable
 fun TopBar(
-    album: String?,
+    playingFromSource: QueueSource?,
+    playingFromFallback: String? = null,
     modifier: Modifier = Modifier,
+    extensionId: String? = null,
     queueVisible: Boolean = false,
     queueCount: Int = 0,
     queueSummary: String = "",
     queueActionsEnabled: Boolean = true,
     onClearQueue: () -> Unit = {},
+    onPlayingFromClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier.padding(horizontal = 8.dp).padding(top = 8.dp),
@@ -650,7 +686,7 @@ fun TopBar(
         Crossfade(
             targetState = queueVisible,
             modifier = Modifier.weight(1f),
-            animationSpec = tween(LyricsModeTransitionDurationMs),
+            animationSpec = tween(LYRICS_MODE_TRANSITION_DURATION_MS),
             label = "Player top bar",
         ) { showQueueHeader ->
             Row(
@@ -658,27 +694,15 @@ fun TopBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    if (showQueueHeader)
+                    if (showQueueHeader) {
                         QueueHeaderText("Queue ($queueCount)", queueSummary)
-                    else
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
-                            Text(
-                                "Playing From",
-                                color = playerItemContentColor.copy(0.66f),
-                                fontWeight = FontWeight.Normal,
-                                style = mergedStyle,
-                            )
-                            Text(
-                                album ?: "Unknown album",
-                                fontWeight = FontWeight.Bold,
-                                style = mergedStyle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                                    .clickable {}.padding(8.dp, 4.dp),
-                            )
-                        }
+                    } else {
+                        PlayingFromHeaderText(
+                            source = playingFromSource,
+                            fallbackTitle = playingFromFallback,
+                            onPlayingFromClick = onPlayingFromClick,
+                        )
+                    }
                 }
                 if (showQueueHeader) {
                     val actionInteraction = remember { MutableInteractionSource() }
@@ -692,9 +716,55 @@ fun TopBar(
                         Icon(painterResource(Res.drawable.ic_playlist_remove), "Clear queue")
                     }
                 } else {
-                    SpotifyButton(Modifier.size(44.dp))
+                    ExtensionBadgeButton(
+                        extensionId = extensionId,
+                        modifier = Modifier.size(44.dp),
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PlayingFromHeaderText(
+    source: QueueSource?,
+    fallbackTitle: String?,
+    onPlayingFromClick: (() -> Unit)?,
+) {
+    val headerLabel = source?.headerLabel ?: "Playing from"
+    val titleText = source?.title?.takeIf { it.isNotBlank() }
+        ?: fallbackTitle?.takeIf { it.isNotBlank() }
+        ?: "Queue"
+    val clickModifier = if (onPlayingFromClick != null) {
+        Modifier.clickable(onClick = onPlayingFromClick)
+    } else {
+        Modifier
+    }
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .then(clickModifier)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
+        Text(
+            headerLabel,
+            color = playerItemContentColor.copy(0.66f),
+            fontWeight = FontWeight.Normal,
+            style = mergedStyle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FadedMarqueeBox {
+            Text(
+                titleText,
+                fontWeight = FontWeight.Bold,
+                style = mergedStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
@@ -775,21 +845,45 @@ internal fun QueueHeaderText(
 }
 
 @Composable
-internal fun SpotifyButton(modifier: Modifier = Modifier) {
+internal fun ExtensionBadgeButton(
+    extensionId: String?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val extensionComponent = LocalExtensionComponent.current
+    val playerSheet = LocalPlayerSheet.current
+    val backStack = LocalMainBackStack.current
+    val extension = extensionId?.let(extensionComponent::get) ?: extensionComponent.selectedContentExtension
     val interaction = remember { MutableInteractionSource() }
     IconButton(
-        onClick = {},
+        onClick = {
+            val targetId = extension?.id ?: return@IconButton
+            playerSheet?.collapse()
+            val stack = backStack ?: return@IconButton
+            stack.navigateFrom(
+                sourceKey = stack.lastOrNull(),
+                target = ExtensionDetail(targetId),
+                isSameDestination = ::isSameAppDestination,
+            )
+        },
+        enabled = enabled && extension != null,
         modifier = modifier,
         shape = animatedButtonShape(interaction),
         interactionSource = interaction,
     ) {
-        BetterImage(
-            model = {
-                "https://play-lh.googleusercontent.com/7ynvVIRdhJNAngCg_GI7i8TtH8BqkJYmffeUHsG-mJOdzt1XLvGmbsKuc5Q1SInBjDKN"
-            },
-            "Spotify",
-            modifier = Modifier.padding(4.dp).clip(Circle.toShape()),
-        )
+        if (extension != null) {
+            ExtensionIcon(
+                extension = extension,
+                modifier = Modifier.padding(8.dp).fillMaxSize().clip(Circle.toShape()),
+                fallbackIconSize = 16.dp,
+            )
+        } else {
+            Icon(
+                painter = painterResource(Res.drawable.ic_extension),
+                contentDescription = "Extension",
+                tint = playerItemContentColor,
+            )
+        }
     }
 }
 
@@ -804,6 +898,7 @@ internal fun SongPlayerBar(
     scrollProgress: (() -> Float)? = null,
     showBackToCover: Boolean = false,
     selectedLyrics: LyricsSelectionItem? = null,
+    lyricsOffsetMs: Long = 0L,
     pillDisplay: LyricsPillDisplay,
     pillSelectionProgress: State<Float>,
     lyricsSelectorActive: Boolean = false,
@@ -815,27 +910,39 @@ internal fun SongPlayerBar(
     onQueueButtonClick: () -> Unit = {},
     onBackToCover: () -> Unit = {},
     onInfoClick: () -> Unit = {},
+    onTimerClick: (() -> Unit)? = null,
 ) {
     val currentScrollProgress by rememberUpdatedState(scrollProgress)
     val playbackBarVisible by remember {
         derivedStateOf { (currentScrollProgress?.invoke() ?: 0f) > 0.4f }
     }
+    val snackbarHostState = LocalSnackbarHostState.current
+    val hostOpenSleepTimer = LocalOpenSleepTimer.current
+    var showLocalSleepTimer by remember { mutableStateOf(false) }
+    val openSleepTimer: () -> Unit = {
+        val action = onTimerClick ?: hostOpenSleepTimer
+        if (action != null) action() else showLocalSleepTimer = true
+    }
+    val timelineState = session.timelineForOrNull(index)
     val ticker: @Composable () -> Unit = {
-        LyricsPill(
-            timelineState = session.timelineFor(index),
-            isPlaying = session.isPlaying,
-            display = pillDisplay,
-            selectionProgress = pillSelectionProgress,
-            selectedLyrics = selectedLyrics,
-            lyricsSelectorActive = lyricsSelectorActive,
-            shape = RoundedCornerShape(
-                if (desktop) PlayerButtonGroupInnerCornerRadius else playerBottomBarControlSize / 2f,
-            ),
-            opensLyricsSelector = opensLyricsSelector,
-            interactive = !queueVisible,
-            onLyricsPillClick = onLyricsPillClick,
-            onLyricsPillBoundsChanged = onLyricsPillBoundsChanged,
-        )
+        if (timelineState != null) {
+            LyricsPill(
+                timelineState = timelineState,
+                isPlaying = session.isPlaying,
+                display = pillDisplay,
+                selectionProgress = pillSelectionProgress,
+                selectedLyrics = selectedLyrics,
+                lyricsOffsetMs = lyricsOffsetMs,
+                lyricsSelectorActive = lyricsSelectorActive,
+                shape = RoundedCornerShape(
+                    if (desktop) PlayerButtonGroupInnerCornerRadius else playerBottomBarControlSize / 2f,
+                ),
+                opensLyricsSelector = opensLyricsSelector,
+                interactive = !queueVisible,
+                onLyricsPillClick = onLyricsPillClick,
+                onLyricsPillBoundsChanged = onLyricsPillBoundsChanged,
+            )
+        }
     }
     Box(
         Modifier.fillMaxWidth()
@@ -853,9 +960,7 @@ internal fun SongPlayerBar(
                 Modifier.playerScrollFade { 1f - scrollProgress() / 0.6f }
             else Modifier
         ) {
-            var queueEditing by remember { mutableStateOf(false) }
-            val editToggled = queueVisible && queueEditing
-            val leftChecked = if (queueVisible) queueEditing else showBackToCover
+            val leftChecked = !queueVisible && showBackToCover
             Row(
                 Modifier.fillMaxWidth().height(playerBottomBarControlSize),
                 verticalAlignment = Alignment.CenterVertically,
@@ -878,11 +983,11 @@ internal fun SongPlayerBar(
                         showBackToCover -> "Back to cover"
                         else -> "Show information"
                     },
-                    pressedContainerColor = if (editToggled) colorScheme.tertiary else colorScheme.secondary,
-                    pressedContentColor = if (editToggled) colorScheme.onTertiary else colorScheme.onSecondary,
+                    pressedContainerColor = colorScheme.secondary,
+                    pressedContentColor = colorScheme.onSecondary,
                     onClick = {
                         when {
-                            queueVisible -> queueEditing = !queueEditing
+                            queueVisible -> session.showQueueEditNotImplementedSnackbar(snackbarHostState)
                             showBackToCover -> onBackToCover()
                             else -> onInfoClick()
                         }
@@ -891,20 +996,23 @@ internal fun SongPlayerBar(
                 Crossfade(
                     targetState = queueVisible,
                     modifier = Modifier.weight(1f).height(playerBottomBarControlSize),
-                    animationSpec = tween(LyricsModeTransitionDurationMs),
+                    animationSpec = tween(LYRICS_MODE_TRANSITION_DURATION_MS),
                     label = "Player bar center",
                 ) { showQueueActions ->
-                    if (showQueueActions)
+                    if (showQueueActions) {
                         QueueActionButtons(
                             repeatMode = session.repeatMode,
                             shuffle = session.shuffleEnabled,
+                            timerActive = session.isSleepTimerActive,
                             onShuffle = { session.setShuffle(!session.shuffleEnabled, index) },
                             onRepeat = { session.repeatMode = session.repeatMode.next() },
-                            onRadio = { session.updateRadioEnabled(!session.radioEnabled) },
+                            onTimer = openSleepTimer,
                             interactive = queueVisible,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    else ticker()
+                    } else {
+                        ticker()
+                    }
                 }
                 PlayerBarSideButton(
                     checked = queueVisible,
@@ -925,6 +1033,12 @@ internal fun SongPlayerBar(
                 PlayerBarPlaybackContent(session, index)
             }
         }
+    }
+    if (showLocalSleepTimer) {
+        SleepTimerBottomSheet(
+            session = session,
+            onDismiss = { showLocalSleepTimer = false },
+        )
     }
 }
 
@@ -1003,6 +1117,7 @@ private fun LyricsPill(
     display: LyricsPillDisplay,
     selectionProgress: State<Float>,
     selectedLyrics: LyricsSelectionItem?,
+    lyricsOffsetMs: Long = 0L,
     lyricsSelectorActive: Boolean,
     shape: Shape,
     opensLyricsSelector: Boolean,
@@ -1026,7 +1141,12 @@ private fun LyricsPill(
             )
     ) {
         LyricsPillContent(
-            timelineState, isPlaying, selectedLyrics, display, selectionProgress,
+            timelineState = timelineState,
+            isPlaying = isPlaying,
+            selectedLyrics = selectedLyrics,
+            lyricsOffsetMs = lyricsOffsetMs,
+            display = display,
+            selectionProgress = selectionProgress,
             tickerActive = interactive && !lyricsSelectorActive,
         )
     }
@@ -1038,6 +1158,7 @@ internal fun LyricsPillContent(
     timelineState: PlayerTimelineState,
     isPlaying: Boolean,
     selectedLyrics: LyricsSelectionItem?,
+    lyricsOffsetMs: Long = 0L,
     display: LyricsPillDisplay,
     selectionProgress: State<Float>,
     tickerActive: Boolean,
@@ -1048,6 +1169,7 @@ internal fun LyricsPillContent(
                 LyricsTicker(
                     lyrics = selectedLyrics.lyrics,
                     timingIndex = selectedLyrics.timingIndex,
+                    offsetMs = lyricsOffsetMs,
                     timelineState = timelineState,
                     isPlaying = isPlaying,
                     active = tickerActive && !display.lyricsVisible,
@@ -1057,7 +1179,7 @@ internal fun LyricsPillContent(
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = selectionProgress.value }) {
             Crossfade(
                 targetState = selectedLyrics,
-                animationSpec = tween(LyricsTransitionDurationMs),
+                animationSpec = tween(LYRICS_TRANSITION_DURATION_MS),
             ) { selection ->
                 LyricsSelectionPillContent(
                     selectedLyrics = selection,

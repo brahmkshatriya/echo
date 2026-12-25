@@ -44,8 +44,10 @@ fun <T> rememberLyricsStructure(
 fun rememberLyricsVisualPosition(
     timelineState: PlayerTimelineState,
     active: Boolean,
+    offsetMs: Long = 0L,
 ): State<Long> {
     val currentActive = rememberUpdatedState(active)
+    val currentOffsetMs = rememberUpdatedState(offsetMs)
     val heldPosition = remember(timelineState, active) {
         Snapshot.withoutReadObservation { timelineState.positionMs.toLong() }
     }
@@ -54,8 +56,9 @@ fun rememberLyricsVisualPosition(
     // every lyric row and rebuilds their timing observers during the fade.
     return remember(timelineState) {
         derivedStateOf {
-            if (currentActive.value) timelineState.positionMs.toLong()
+            val base = if (currentActive.value) timelineState.positionMs.toLong()
             else currentHeldPosition.value
+            (base + currentOffsetMs.value).coerceAtLeast(0L)
         }
     }
 }

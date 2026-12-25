@@ -14,7 +14,7 @@ import echo.client.generated.resources.GoogleSansFlex
 import echo.client.generated.resources.Res
 import org.jetbrains.compose.resources.Font
 
-val LocalFontAdapter = staticCompositionLocalOf<(TypefaceFont) -> TypefaceFont> { { it } }
+val LocalFontAdapter = staticCompositionLocalOf { { font: TypefaceFont -> font } }
 
 @Composable
 fun googleSansFont(

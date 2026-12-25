@@ -29,10 +29,15 @@ class PlayerPresentationState {
     val mode: PlayerPresentationMode get() = backStack.last()
     internal var desktopTab by mutableStateOf(DesktopPlayerTab.Queue)
     internal var desktopQueueEditing by mutableStateOf(false)
+    internal var isDesktopLayout by mutableStateOf(false)
 
     var lyricsSelectorMounted by mutableStateOf(false)
 
     var overlayMounted by mutableStateOf(false)
+
+    var sleepTimerOpen by mutableStateOf(false)
+
+    internal var currentSongHasSelectedLyrics by mutableStateOf(false)
 
     private val chromeByMode = mutableStateMapOf<PlayerPresentationMode, Boolean>()
     var pageBackGestureActive by mutableStateOf(false)
@@ -73,6 +78,11 @@ class PlayerPresentationState {
 
     fun showCover() = show(PlayerPresentationMode.Cover)
 
+    fun closeKinetic() {
+        backStack.removeAll { it == PlayerPresentationMode.Kinetic }
+        if (backStack.isEmpty()) backStack.add(PlayerPresentationMode.Cover)
+    }
+
     fun showQueue() {
         if (mode == PlayerPresentationMode.Queue) return
         backStack.add(PlayerPresentationMode.Queue)
@@ -101,55 +111,109 @@ class PlayerPresentationState {
 
     companion object {
         private const val MAX_LYRICS_SOURCES = 32
-        val Saver =
-            listSaver<PlayerPresentationState, Any>(
-                save = { state ->
-                    buildList {
-                        add("presentation-v3")
-                        add(state.backStack.size)
-                        state.backStack.forEach { mode ->
-                            add(mode.name)
-                            add(state.chromeByMode[mode] == true)
-                        }
-                        state.lyricsSources.forEach { [id, index] ->
-                            add(id)
-                            add(index ?: -1)
-                        }
-                    }
-                },
-                restore = { values ->
-                    PlayerPresentationState().apply {
-                        val lyricsStart = if (values[0] == "presentation-v3") {
-                            val count = values[1] as Int
-                            backStack.clear()
-                            repeat(count) { index ->
-                                val mode =
-                                    PlayerPresentationMode.valueOf(values[2 + index * 2] as String)
-                                backStack.add(mode)
-                                chromeByMode[mode] = values[3 + index * 2] as Boolean
-                            }
-                            if (backStack.isEmpty()) backStack.add(PlayerPresentationMode.Cover)
-                            2 + count * 2
-                        } else {
-                            val restoredMode = PlayerPresentationMode.valueOf(values[0] as String)
-                            val versioned = values.getOrNull(2) == "presentation-v2"
-                            if (restoredMode == PlayerPresentationMode.Queue && versioned) {
-                                show(PlayerPresentationMode.valueOf(values[3] as String))
-                                updateChromeCollapsed(values[4] as Boolean)
-                                showQueue()
-                            } else {
-                                show(restoredMode)
-                                updateChromeCollapsed(values[1] as Boolean)
-                            }
-                            if (versioned) 5 else 2
-                        }
-                        for (index in lyricsStart until values.size step 2) selectLyricsSource(
-                            values[index] as String,
-                            (values[index + 1] as Int).takeIf { it >= 0 },
-                        )
-                    }
-                },
-            )
+        private const val VERSION_4 = "presentation-v4"
+        private const val VERSION_3 = "presentation-v3"
+        private const val VERSION_2 = "presentation-v2"
+
+        private fun parseMode(raw: Any?): PlayerPresentationMode? =
+            (raw as? String)?.let { name -> PlayerPresentationMode.entries.firstOrNull { it.name == name } }
+
+        private fun parseDesktopTab(raw: Any?): DesktopPlayerTab? =
+            (raw as? String)?.let { name -> DesktopPlayerTab.entries.firstOrNull { it.name == name } }
+
+        val Saver = listSaver<PlayerPresentationState, Any>(
+            save = { savePresentationState(it) },
+            restore = ::restorePresentationState,
+        )
+
+        private fun savePresentationState(state: PlayerPresentationState): List<Any> = buildList {
+            add(VERSION_4)
+            add(state.desktopTab.name)
+            add(state.desktopQueueEditing)
+            add(state.backStack.size)
+            state.backStack.forEach { mode ->
+                add(mode.name)
+                add(state.chromeByMode[mode] == true)
+            }
+            state.lyricsSources.forEach { [id, index] ->
+                add(id)
+                add(index ?: -1)
+            }
+        }
+
+        private fun restorePresentationState(values: List<Any>): PlayerPresentationState =
+            PlayerPresentationState().apply {
+                if (values.isEmpty()) return@apply
+                val lyricsStart = when (values[0]) {
+                    VERSION_4 -> restoreV4(values)
+                    VERSION_3 -> restoreV3(values)
+                    else -> restoreLegacy(values)
+                }
+                restoreLyricsSources(values, lyricsStart)
+            }
+
+        private fun PlayerPresentationState.restoreLyricsSources(
+            values: List<Any>,
+            startIndex: Int,
+        ) {
+            var index = startIndex
+            while (index + 1 < values.size) {
+                val id = values[index] as? String
+                val sourceIndex = values[index + 1] as? Int
+                if (id != null && sourceIndex != null) {
+                    selectLyricsSource(id, sourceIndex.takeIf { it >= 0 })
+                }
+                index += 2
+            }
+        }
+
+        private fun PlayerPresentationState.restoreV4(values: List<Any>): Int {
+            desktopTab = parseDesktopTab(values.getOrNull(1)) ?: DesktopPlayerTab.Queue
+            desktopQueueEditing = (values.getOrNull(2) as? Boolean) == true
+            val count = (values.getOrNull(3) as? Int)?.coerceAtLeast(0) ?: 0
+            return restoreStackEntries(values, startIndex = 4, count = count)
+        }
+
+        private fun PlayerPresentationState.restoreV3(values: List<Any>): Int {
+            val count = (values.getOrNull(1) as? Int)?.coerceAtLeast(0) ?: 0
+            return restoreStackEntries(values, startIndex = 2, count = count)
+        }
+
+        private fun PlayerPresentationState.restoreStackEntries(
+            values: List<Any>,
+            startIndex: Int,
+            count: Int,
+        ): Int {
+            backStack.clear()
+            var cursor = startIndex
+            repeat(count) {
+                if (cursor + 1 >= values.size) return@repeat
+                val mode = parseMode(values[cursor])
+                val collapsed = (values[cursor + 1] as? Boolean) == true
+                if (mode != null) {
+                    backStack.add(mode)
+                    chromeByMode[mode] = collapsed
+                }
+                cursor += 2
+            }
+            if (backStack.isEmpty()) backStack.add(PlayerPresentationMode.Cover)
+            return cursor
+        }
+
+        private fun PlayerPresentationState.restoreLegacy(values: List<Any>): Int {
+            val restoredMode = parseMode(values.getOrNull(0)) ?: return values.size
+            val versioned = values.getOrNull(2) == VERSION_2
+            if (restoredMode == PlayerPresentationMode.Queue && versioned) {
+                val baseMode = parseMode(values.getOrNull(3)) ?: PlayerPresentationMode.Cover
+                show(baseMode)
+                updateChromeCollapsed((values.getOrNull(4) as? Boolean) == true)
+                showQueue()
+                return 5.coerceAtMost(values.size)
+            }
+            show(restoredMode)
+            updateChromeCollapsed((values.getOrNull(1) as? Boolean) == true)
+            return (if (versioned) 5 else 2).coerceAtMost(values.size)
+        }
     }
 }
 

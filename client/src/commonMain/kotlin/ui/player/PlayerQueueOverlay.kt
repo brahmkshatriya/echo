@@ -38,8 +38,6 @@ fun SharedPlayerQueueOverlay(
         openInfo = QueueOverlayPageInfo,
         closedInfo = QueuePlayerInfo,
         currentSource = { transition.source },
-        alternateSource = transition.alternateSource,
-        onAlternateClick = { transition.onAlternateClick?.invoke() },
         pillContent = {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(

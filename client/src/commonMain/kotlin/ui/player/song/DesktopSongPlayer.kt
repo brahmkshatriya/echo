@@ -1,7 +1,7 @@
 package dev.brahmkshatriya.echo.app.ui.player.song
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
@@ -22,12 +22,15 @@ import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -44,6 +47,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onStart
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.ui.player.DesktopPlayerTab
@@ -60,16 +64,23 @@ import echo.client.generated.resources.ic_edit
 import echo.client.generated.resources.ic_info
 import echo.client.generated.resources.ic_playlist_play
 import echo.client.generated.resources.ic_playlist_remove
+import echo.client.generated.resources.ic_timer
 import org.jetbrains.compose.resources.painterResource
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
+@Stable
 internal class DesktopPlayerChromeState {
     var audioSettingsOpen by mutableStateOf(false)
+    internal var hideWhenIdle by mutableStateOf(false)
     var revealed by mutableStateOf(true)
         private set
     var mouseInside by mutableStateOf(false)
         private set
+
+    val canHide: Boolean get() = hideWhenIdle && !audioSettingsOpen
+    val visible: Boolean get() = !canHide || revealed
+    val cursorHidden: Boolean get() = !visible && mouseInside
 
     private val interactions = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
@@ -118,29 +129,43 @@ internal class DesktopPlayerChromeState {
     }
 }
 
-internal data class DesktopPlayerChrome(
+@Stable
+internal class DesktopPlayerChrome(
     val state: DesktopPlayerChromeState,
-    val visible: Boolean,
     val hideProgress: State<Float>,
-)
+) {
+    val visible: Boolean get() = state.visible
+}
 
-internal val LocalDesktopPlayerChrome = compositionLocalOf<DesktopPlayerChrome?> { null }
+internal val LocalDesktopPlayerChrome = staticCompositionLocalOf<DesktopPlayerChrome?> { null }
 
 @Composable
-internal fun rememberDesktopPlayerChrome(hideWhenIdle: Boolean): DesktopPlayerChrome {
+internal fun rememberDesktopPlayerChrome(hideWhenIdle: () -> Boolean): DesktopPlayerChrome {
     val chrome = remember { DesktopPlayerChromeState() }
-    val canHide = hideWhenIdle && !chrome.audioSettingsOpen
-    LaunchedEffect(canHide) {
-        chrome.reveal()
-        if (canHide) chrome.hideWhenIdle()
+    val currentHideWhenIdle by rememberUpdatedState(hideWhenIdle)
+    val hideAnim = remember { Animatable(0f) }
+    val spatialSpec = motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(chrome) {
+        snapshotFlow { currentHideWhenIdle() }
+            .distinctUntilChanged()
+            .collect { chrome.hideWhenIdle = it }
     }
-    val visible = !canHide || chrome.revealed
-    val hideProgress = animateFloatAsState(
-        targetValue = if (visible) 0f else 1f,
-        animationSpec = motionScheme.defaultSpatialSpec(),
-        label = "Desktop player chrome",
-    )
-    return DesktopPlayerChrome(chrome, visible, hideProgress)
+    LaunchedEffect(chrome) {
+        snapshotFlow { chrome.canHide }
+            .distinctUntilChanged()
+            .collectLatest { canHide ->
+                chrome.reveal()
+                if (canHide) chrome.hideWhenIdle()
+            }
+    }
+    LaunchedEffect(chrome, spatialSpec) {
+        snapshotFlow { if (chrome.visible) 0f else 1f }
+            .distinctUntilChanged()
+            .collectLatest { target ->
+                hideAnim.animateTo(target, spatialSpec)
+            }
+    }
+    return remember(chrome, hideAnim) { DesktopPlayerChrome(chrome, hideAnim.asState()) }
 }
 
 @Composable
@@ -180,7 +205,7 @@ internal fun DesktopSongPlayer(
         val coverInset = DesktopChromeGutter.roundToPx()
         val playerMaxWidth = minOf(
             (width * 0.46f).roundToInt(),
-            maxDesktopSongCoverSize.dp.roundToPx() + coverInset * 2,
+            MAX_DESKTOP_SONG_COVER_SIZE.dp.roundToPx() + coverInset * 2,
         )
         val player = children[0].measure(
             Constraints(maxWidth = playerMaxWidth, minHeight = height, maxHeight = height),
@@ -203,8 +228,10 @@ internal fun DesktopQueueHeader(
     session: PlayerSession,
     summary: String,
     interactive: Boolean,
+    onTimerClick: () -> Unit,
 ) {
     val actionsEnabled = interactive && session.queues.isNotEmpty()
+    val timerActive = session.isSleepTimerActive
     val actionSize = 48.dp
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -216,6 +243,17 @@ internal fun DesktopQueueHeader(
             modifier = Modifier.weight(1f),
             horizontalAlignment = Alignment.Start,
         )
+        IconButton(
+            enabled = interactive,
+            onClick = onTimerClick,
+            modifier = Modifier.size(actionSize),
+        ) {
+            Icon(
+                painterResource(Res.drawable.ic_timer),
+                contentDescription = if (timerActive) "Sleep timer active" else "Sleep timer",
+                tint = if (timerActive) colorScheme.primary else playerItemContentColor,
+            )
+        }
         val editing = presentation.desktopQueueEditing
         IconToggleButton(
             checked = editing,
@@ -246,9 +284,9 @@ internal fun DesktopQueueHeader(
 internal fun DesktopPlayerBottomBar(
     presentation: PlayerPresentationState,
     interactive: Boolean,
-    ticker: @Composable () -> Unit,
     onTickerClick: () -> Unit,
     modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
 ) {
     val showKineticShapes = presentation.mode == PlayerPresentationMode.Kinetic
     PlayerIconButtonGroup(
@@ -273,7 +311,7 @@ internal fun DesktopPlayerBottomBar(
         middleItem = {
             customItem(
                 {
-                    Box(Modifier.weight(1f).height(playerBottomBarControlSize)) { ticker() }
+                    Box(Modifier.weight(1f).height(playerBottomBarControlSize)) { content() }
                 },
                 { menu ->
                     DropdownMenuItem(

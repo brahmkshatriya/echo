@@ -164,6 +164,7 @@ private class ResponsiveRowFit(
 private class ResponsiveRowPlan(val definitions: List<ResponsiveRowDefinition>) {
     val indexByKey = definitions.indices.associateBy { definitions[it].key }
     private val ranked = definitions.indices.sortedWith(
+        @Suppress("RemoveExplicitTypeArguments")
         compareByDescending<Int> { definitions[it].priority }.thenBy { it }
     )
     private val hidden = IntArray(definitions.size) { index ->

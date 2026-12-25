@@ -1,20 +1,94 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package dev.brahmkshatriya.echo
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.window.ComposeViewport
+import dev.brahmkshatriya.echo.app.extensions.EchoAppRuntime
+import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
+import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.platform.LocalWindowFullscreenControl
+import dev.brahmkshatriya.echo.app.platform.installFatalCrashHandler
 import dev.brahmkshatriya.echo.app.playback.createPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.App
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutController
+import dev.brahmkshatriya.echo.app.ui.shortcuts.LocalEchoShortcutController
+import dev.brahmkshatriya.echo.extensions.kmplayer.kmplayerBuiltInExtension
+import dev.brahmkshatriya.echo.offline.offlineBuiltInExtension
+import kotlin.js.ExperimentalWasmJsInterop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+@JsFun(
+    """(onChange, onPageHide) => {
+        if (typeof document === 'undefined') return () => {};
+        const update = () => onChange(!Boolean(document.hidden));
+        const hide = () => onPageHide();
+        document.addEventListener('visibilitychange', update);
+        if (typeof window !== 'undefined') {
+            window.addEventListener('pagehide', hide);
+        }
+        update();
+        return () => {
+            document.removeEventListener('visibilitychange', update);
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('pagehide', hide);
+            }
+        };
+    }""",
+)
+private external fun observeDocumentLifecycle(
+    onChange: (Boolean) -> Unit,
+    onPageHide: () -> Unit,
+): () -> Unit
 
 fun main() {
-    val playback = createPlaybackComponent()
+    installFatalCrashHandler()
+    val runtime = EchoAppRuntime.create(
+        playback = createPlaybackComponent(),
+        builtInExtensions = listOf(
+            kmplayerBuiltInExtension(),
+            offlineBuiltInExtension(),
+        ),
+        dispatcher = Dispatchers.Main.immediate,
+        uiDispatcher = Dispatchers.Main.immediate,
+    )
     ComposeViewport {
-        DisposableEffect(playback) { onDispose { playback.close() } }
+        val shortcutController = remember {
+            EchoShortcutController(
+                usesMeta = isAppleWebPlatform(),
+                allowFullscreenShortcut = false,
+            )
+        }
+        DisposableEffect(runtime, shortcutController) {
+            val flushPosition: () -> Unit = {
+                runtime.playback.session.scope.launch {
+                    runtime.playbackBridge.flushPlaybackPosition()
+                }
+            }
+            val stopLifecycle = observeDocumentLifecycle(
+                onChange = { visible ->
+                    runtime.extensions.setAppInForeground(visible)
+                    if (!visible) flushPosition()
+                },
+                onPageHide = flushPosition,
+            )
+            val stopShortcuts = observeWebKeyboardShortcuts(shortcutController)
+            onDispose {
+                stopShortcuts()
+                stopLifecycle()
+                runtime.close()
+            }
+        }
         CompositionLocalProvider(
-            LocalPlaybackComponent provides playback,
+            LocalPlaybackComponent provides runtime.playback,
+            LocalExtensionComponent provides runtime.extensions,
+            LocalExtensionPlaybackBridge provides runtime.playbackBridge,
             LocalWindowFullscreenControl provides rememberBrowserFullscreenControl(),
+            LocalEchoShortcutController provides shortcutController,
         ) {
             App()
         }

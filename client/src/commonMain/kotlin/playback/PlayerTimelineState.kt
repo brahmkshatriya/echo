@@ -2,22 +2,31 @@ package dev.brahmkshatriya.echo.app.playback
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+private val SEEK_SUPPRESS_MIN_DURATION = 350.milliseconds
+private val SEEK_SUPPRESS_TIMEOUT = 3.seconds
 
 @Stable
 class PlayerTimelineState(
     durationMs: Float,
-    private val timeSource: kotlin.time.TimeSource = kotlin.time.TimeSource.Monotonic,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
     initialPositionMs: Float = 0f,
 ) {
     private val knownDurationMs = durationMs.coerceAtLeast(0f)
     var durationMs by mutableFloatStateOf(knownDurationMs)
         private set
-    var reportedPositionMs by mutableFloatStateOf(0f)
+    private val initialClampedPositionMs = clamp(initialPositionMs)
+    var reportedPositionMs by mutableFloatStateOf(initialClampedPositionMs)
         private set
-    var playbackSpeed by mutableStateOf(1.0)
+    var playbackSpeed by mutableDoubleStateOf(1.0)
         private set
     var backendPlaying by mutableStateOf(false)
         private set
@@ -27,7 +36,7 @@ class PlayerTimelineState(
         get() = isLive || knownDurationMs - durationMs > 1_000f
     private val displayClock = PlayerPositionClock()
     private var firstSample = true
-    var positionMs by mutableFloatStateOf(clamp(initialPositionMs))
+    var positionMs by mutableFloatStateOf(initialClampedPositionMs)
         private set
     var bufferedMs by mutableStateOf<Float?>(null)
         private set
@@ -35,7 +44,7 @@ class PlayerTimelineState(
         private set
 
     /** Freeze the displayed thumb at a newly requested seek until it is acknowledged. */
-    private var pendingSeek: Pair<Float, kotlin.time.TimeMark>? = null
+    private var pendingSeek: Pair<Float, TimeMark>? = null
     private var acceptNextPlayerPosition = true
 
     /** A seek made before the current media is ready to accept it. */
@@ -70,6 +79,7 @@ class PlayerTimelineState(
         displayClock.reset()
         cancelPendingSeek()
         positionMs = clamp(targetMs)
+        reportedPositionMs = positionMs
     }
 
     fun beginSeek(targetMs: Float) {
@@ -105,8 +115,8 @@ class PlayerTimelineState(
             // The backend may first echo the requested position, then briefly
             // report an old one while its decoder finishes seeking. Suppress
             // both for the first few playback frames.
-            if (elapsed < kotlin.time.Duration.parse("350ms") ||
-                (!reached && elapsed < kotlin.time.Duration.parse("3s"))
+            if (elapsed < SEEK_SUPPRESS_MIN_DURATION ||
+                (!reached && elapsed < SEEK_SUPPRESS_TIMEOUT)
             ) return
             pendingSeek = null
             // A rejected/timed-out seek must be able to restore the real position.
@@ -129,19 +139,29 @@ class PlayerTimelineState(
         displayClock.reset()
     }
 
-    fun updateBackend(state: dev.brahmkshatriya.kmplayer.KMPlayerState) {
-        state.duration?.inWholeMilliseconds?.takeIf { it > 0L }?.let { durationMs = it.toFloat() }
-        bufferedMs = state.bufferedPosition?.inWholeMilliseconds?.toFloat()
+    fun setMetadataDuration(duration: Long?) {
+        if (duration != null && duration > 0L && durationMs <= 0f) {
+            durationMs = duration.toFloat()
+        }
+    }
+
+    fun updateBackend(state: PlayerDeckState) {
+        state.durationMs?.takeIf { it > 0L }?.let { durationMs = it.toFloat() }
+        bufferedMs = state.bufferedPositionMs?.toFloat()
         playbackSpeed = state.speed
         backendPlaying = state.isPlaying
         isLive = state.isLive
-        reportedPositionMs = state.position.inWholeMilliseconds.coerceAtLeast(0L).toFloat()
+        reportedPositionMs = state.positionMs.coerceAtLeast(0L).toFloat()
         applyPlayerPosition(reportedPositionMs, discontinuity = firstSample)
         firstSample = false
     }
 
     /** Only interpolates display values. Native samples and seeks are owned by the session. */
     fun renderFrame(frameTimeNanos: Long) {
+        if (!backendPlaying) {
+            displayClock.reset()
+            return
+        }
         if (isAwaitingSeek) return
         applyPlayerPosition(
             displayClock.positionAt(

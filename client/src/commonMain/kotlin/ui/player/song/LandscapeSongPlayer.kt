@@ -1,7 +1,6 @@
 package dev.brahmkshatriya.echo.app.ui.player.song
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.MaterialTheme.motionScheme
@@ -18,10 +17,11 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.ui.theme.LocalIsDarkTheme
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-private const val LandscapeCoverWidthFraction = 0.42f
+private const val LANDSCAPE_COVER_WIDTH_FRACTION = 0.42f
 
 @Composable
 internal fun LandscapeSongPlayer(
@@ -42,7 +42,7 @@ internal fun LandscapeSongPlayer(
     }) { measurables, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val coverWidth = (width * LandscapeCoverWidthFraction).roundToInt()
+        val coverWidth = (width * LANDSCAPE_COVER_WIDTH_FRACTION).roundToInt()
         val paneWidth = width - coverWidth
         val coverX = if (layoutDirection == LayoutDirection.Ltr) 0f else paneWidth.toFloat()
         val fullCover = songCoverBounds(coverWidth, height, height.toFloat())
@@ -91,7 +91,7 @@ internal fun LandscapeKineticShapes(
     windowPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
-    val blendMode = if (shaderMode) kineticShaderBlendMode(isSystemInDarkTheme()) else BlendMode.SrcOver
+    val blendMode = if (shaderMode) kineticShaderBlendMode(LocalIsDarkTheme.current) else BlendMode.SrcOver
     KineticShapesBackground(
         artworkKey = artworkKey,
         active = active,

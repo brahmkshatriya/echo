@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.decodeToImageBitmap
 
-internal const val FilmGrainIntensity = 0.1f
+internal const val FILM_GRAIN_INTENSITY = 0.1f
 
 internal object FilmGrain {
     private val lock = Mutex()

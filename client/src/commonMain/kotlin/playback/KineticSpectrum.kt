@@ -7,30 +7,24 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** A centered Hann-windowed spectrum, computed on the decoder worker. */
-internal class KineticSpectrumSampler(sampleRate: Int) {
-    private val windowSize = (sampleRate * KineticBeatWindowMs / 1_000).coerceAtLeast(2)
+class KineticSpectrumSampler(sampleRate: Int) {
+    private val windowSize = (sampleRate * KINETIC_BEAT_WINDOW_MS / 1_000).coerceAtLeast(2)
     private val size = 1 shl (Int.SIZE_BITS - (windowSize - 1).countLeadingZeroBits())
-    val intervalSamples = (sampleRate / BeatUpdatesPerSecond).coerceAtLeast(1)
+    val intervalSamples = (sampleRate / BEAT_UPDATES_PER_SECOND).coerceAtLeast(1)
     val intervalUs = intervalSamples * 1_000_000L / sampleRate
     val centerOffsetUs = (windowSize - 1) * 500_000L / sampleRate
     private val samples = FloatArray(windowSize)
     private val hann =
         FloatArray(windowSize) { (0.5 - 0.5 * cos(2.0 * PI * it / (windowSize - 1))).toFloat() }
     private val reversed = IntArray(size) { index ->
-        var source = index
-        var target = 0
-        repeat(size.countTrailingZeroBits()) {
-            target = (target shl 1) or (source and 1)
-            source = source ushr 1
-        }
-        target
+        reverseBits(index, size.countTrailingZeroBits())
     }
     private val cosine = FloatArray(size / 2) { cos(-2.0 * PI * it / size).toFloat() }
     private val sine = FloatArray(size / 2) { sin(-2.0 * PI * it / size).toFloat() }
     private val real = FloatArray(size)
     private val imaginary = FloatArray(size)
     private val bins =
-        FloatArray(minOf(size / 2, (KineticBeatHighHz * size / sampleRate).toInt() + 2))
+        FloatArray(minOf(size / 2, (KINETIC_BEAT_HIGH_HZ * size / sampleRate).toInt() + 2))
     private val meter = KineticBeatMeter(sampleRate, size, intervalSamples.toFloat() / sampleRate)
     private var cursor = 0
 
@@ -80,5 +74,15 @@ internal class KineticSpectrumSampler(sampleRate: Int) {
                 sqrt(real[bin] * real[bin] + imaginary[bin] * imaginary[bin]) * (4f / windowSize)
         }
         return meter.update(bins, peak)
+    }
+
+    private fun reverseBits(index: Int, bitCount: Int): Int {
+        var source = index
+        var target = 0
+        repeat(bitCount) {
+            target = (target shl 1) or (source and 1)
+            source = source ushr 1
+        }
+        return target
     }
 }

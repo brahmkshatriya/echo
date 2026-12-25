@@ -1,13 +1,14 @@
 package dev.brahmkshatriya.echo.app.playback
 
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-internal const val KineticBeatWindowMs = 89
-private const val BeatSpectrumHighHz = 1_627.5f
-internal const val KineticBeatHighHz = BeatSpectrumHighHz * 0.5f
+internal const val KINETIC_BEAT_WINDOW_MS = 89
+private const val BEAT_SPECTRUM_HIGH_HZ = 1_627.5f
+internal const val KINETIC_BEAT_HIGH_HZ = BEAT_SPECTRUM_HIGH_HZ * 0.5f
 
 /** Measures beat intensity from the low-frequency spectrum. */
 internal class KineticBeatMeter(sampleRate: Int, fftSize: Int, intervalSeconds: Float) {
@@ -21,7 +22,7 @@ internal class KineticBeatMeter(sampleRate: Int, fftSize: Int, intervalSeconds: 
         // Each half has 70 active bars, with 15 padding bars on each side.
         val position = firstHalfIndex - 15
         if (position !in 0 until 70) 0f
-        else lowerHz + (BeatSpectrumHighHz - lowerHz) * (position - 28).mod(70) / 70f
+        else lowerHz + (BEAT_SPECTRUM_HIGH_HZ - lowerHz) * (position - 28).mod(70) / 70f
     }
 
     // The capture averages pairs of samples before spectrum analysis.
@@ -38,7 +39,7 @@ internal class KineticBeatMeter(sampleRate: Int, fftSize: Int, intervalSeconds: 
         for (index in indices) this[index] *= -2f / total
         this[filterRadius] += 1f
     }
-    private val filterScale = filter.sumOf { kotlin.math.abs(it.toDouble()) }.toFloat()
+    private val filterScale = filter.sumOf { abs(it.toDouble()) }.toFloat()
     private val spectrum = FloatArray(barCount)
     private val smoothed = FloatArray(beatBarCount)
     private val barMix = 1f - (2f / 3f).pow(intervalSeconds * 60f)

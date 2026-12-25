@@ -1,16 +1,23 @@
 package dev.brahmkshatriya.echo.app.ui.player.song.lyrics
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 object TtmlLyricsParser {
+    private val bodyRegex = Regex(pattern = "(?is)<body\\b[^>]*>(.*?)</body>")
+    private val divRegex = Regex(pattern = "(?is)<div\\b[^>]*>(.*?)</div>")
     private val paragraphRegex = Regex(pattern = "(?is)<p\\b([^>]*)>(.*?)</p>")
     private val spanRegex = Regex(pattern = "(?is)<span\\b([^>]*)>(.*?)</span>")
     private val spanTagRegex = Regex(pattern = "(?is)<(/?)span\\b([^>]*)>")
     private val attributeRegex = Regex(pattern = "(?s)([A-Za-z_][\\w:.-]*)\\s*=\\s*([\"'])(.*?)\\2")
+    private val closingBlockTagRegex = Regex("</(?:p|div)>", RegexOption.IGNORE_CASE)
     private val tagRegex = Regex("<[^>]+>")
+    private val brTagRegex = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+    private val horizontalWhitespaceRegex = Regex("[ \\t\\r\\f\\u000B]+")
+    private val newlineSurroundingSpacesRegex = Regex(" *\\n *")
 
     fun parse(ttml: String): Lyrics {
         val wordLines = mutableListOf<WordsLyric>()
@@ -29,10 +36,10 @@ object TtmlLyricsParser {
             val backgroundVocals = parsedSpans.backgroundVocals
 
             val paragraphEndMs =
-                explicitEndMs
+                (explicitEndMs
                     ?: tokens.maxOfOrNull(TimedToken::endMs)
                     ?: backgroundVocals.maxOfOrNull(TimedToken::endMs)
-                    ?: startMs
+                    ?: startMs).coerceAtLeast(startMs)
             val position = parsePosition(attrs)
 
             if (tokens.isNotEmpty())
@@ -63,8 +70,28 @@ object TtmlLyricsParser {
         return when {
             wordLines.isNotEmpty() -> Lyrics.Word(wordLines.sortedBy(WordsLyric::startMs))
             lineLines.isNotEmpty() -> Lyrics.Line(lineLines.sortedBy(LineLyric::startMs))
-            else -> Lyrics.Simple(plainText(ttml))
+            else -> Lyrics.Simple(extractPlainBody(ttml))
         }
+    }
+
+    private fun extractPlainBody(ttml: String): String {
+        val body = bodyRegex.find(ttml)?.groupValues?.get(1) ?: ttml
+        val divs = divRegex.findAll(body).toList()
+        if (divs.isNotEmpty()) {
+            val stanzas = divs.mapNotNull { div ->
+                extractPlainLines(div.groupValues[1]).takeIf(String::isNotEmpty)
+            }
+            if (stanzas.isNotEmpty()) return stanzas.joinToString("\n\n")
+        }
+        return extractPlainLines(body)
+    }
+
+    private fun extractPlainLines(container: String): String {
+        val paragraphs = paragraphRegex.findAll(container).mapNotNull { match ->
+            plainText(match.groupValues[2]).takeIf(String::isNotEmpty)
+        }.toList()
+        if (paragraphs.isNotEmpty()) return paragraphs.joinToString("\n")
+        return plainText(closingBlockTagRegex.replace(container, "\n"))
     }
 
     private data class ParsedSpans(
@@ -149,7 +176,11 @@ object TtmlLyricsParser {
                 }
             } else if (isTimed && !context.hasTimedDescendant && text.isNotEmpty())
                 addToken(
-                    token = TimedToken(text = text, startMs = tokenStartMs, endMs = tokenEndMs),
+                    token = TimedToken(
+                        text = text,
+                        startMs = tokenStartMs,
+                        endMs = tokenEndMs.coerceAtLeast(tokenStartMs),
+                    ),
                     background = context.background,
                 )
 
@@ -158,9 +189,9 @@ object TtmlLyricsParser {
         appendText(body.substring(cursor))
 
         return ParsedSpans(
-            tokens = tokens,
+            tokens = tokens.sortedBy(TimedToken::startMs),
             translations = translations,
-            backgroundVocals = backgroundVocals,
+            backgroundVocals = backgroundVocals.sortedBy(TimedToken::startMs),
         )
     }
 
@@ -205,12 +236,12 @@ object TtmlLyricsParser {
 
     private fun plainText(source: String): String =
         decodeXml(
-                source
-                    .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-                    .replace(tagRegex, "")
-            )
-            .replace(Regex("[ \\t\\r\\f\\u000B]+"), " ")
-            .replace(Regex(" *\\n *"), "\n")
+            source
+                .replace(brTagRegex, "\n")
+                .replace(tagRegex, ""),
+        )
+            .replace(horizontalWhitespaceRegex, " ")
+            .replace(newlineSurroundingSpacesRegex, "\n")
             .trim()
 
     private fun decodeXml(value: String): String =
@@ -238,41 +269,70 @@ object TtmlLyricsParser {
 
 object LrcLyricsParser {
     private val timestampRegex = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?]")
+    private val enhancedInlineTagRegex = Regex("<\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?>")
     private val metadataRegex = Regex("^\\[[A-Za-z]+:.*]$")
+    private val horizontalWhitespaceRegex = Regex("[ \\t]+")
+
+    private fun parseTimestampMs(match: MatchResult): Long {
+        val minutes = match.groupValues[1].toLong()
+        val seconds = match.groupValues[2].toLong()
+        val fractionText = match.groupValues[3]
+        val fractionMs =
+            when (fractionText.length) {
+                0 -> 0L
+                1 -> fractionText.toLong() * 100L
+                2 -> fractionText.toLong() * 10L
+                else -> fractionText.take(3).padEnd(3, '0').toLong()
+            }
+        return (minutes * 60L + seconds) * 1_000L + fractionMs
+    }
 
     fun parse(lrc: String): Lyrics {
-        data class Entry(val startMs: Long, val text: String)
+        data class Entry(val startMs: Long, val text: String, val explicitEndMs: Long? = null)
 
         val entries =
             buildList {
-                    lrc.lineSequence().forEach { rawLine ->
-                        val line = rawLine.trimEnd()
-                        if (line.isBlank() || metadataRegex.matches(line)) return@forEach
-                        val timestamps = timestampRegex.findAll(line).toList()
-                        if (timestamps.isEmpty()) return@forEach
-                        val text = line.substring(timestamps.last().range.last + 1).trim()
-                        timestamps.forEach { timestamp ->
-                            val minutes = timestamp.groupValues[1].toLong()
-                            val seconds = timestamp.groupValues[2].toLong()
-                            val fractionText = timestamp.groupValues[3]
-                            val fractionMs =
-                                when (fractionText.length) {
-                                    0 -> 0L
-                                    1 -> fractionText.toLong() * 100L
-                                    2 -> fractionText.toLong() * 10L
-                                    else -> fractionText.take(3).padEnd(3, '0').toLong()
-                                }
-                            add(Entry((minutes * 60L + seconds) * 1_000L + fractionMs, text))
-                        }
+                lrc.lineSequence().forEach { rawLine ->
+                    val line = rawLine.trimEnd()
+                    if (line.isBlank() || metadataRegex.matches(line)) return@forEach
+                    val timestamps = timestampRegex.findAll(line).toList()
+                    if (timestamps.isEmpty()) return@forEach
+
+                    val leadingTimestamps = collectLeadingTimestamps(line, timestamps)
+                    val activeTimestamps = leadingTimestamps.ifEmpty { listOf(timestamps.first()) }
+                    val rawBody = if (leadingTimestamps.isNotEmpty()) {
+                        line.substring(leadingTimestamps.last().range.last + 1)
+                    } else {
+                        line
+                    }
+                    val text = rawBody
+                        .replace(timestampRegex, " ")
+                        .replace(enhancedInlineTagRegex, "")
+                        .replace(horizontalWhitespaceRegex, " ")
+                        .trim()
+                    val trailingEndMs = if (
+                        activeTimestamps.size == 1 &&
+                        timestamps.size > 1 &&
+                        timestamps.last().range.last == line.lastIndex
+                    ) {
+                        parseTimestampMs(timestamps.last())
+                    } else {
+                        null
+                    }
+                    activeTimestamps.forEach { timestamp ->
+                        val startMs = parseTimestampMs(timestamp)
+                        add(Entry(startMs, text, trailingEndMs?.coerceAtLeast(startMs)))
                     }
                 }
-                .sortedBy(Entry::startMs)
+            }.sortedBy(Entry::startMs)
 
         if (entries.isEmpty()) {
             val plain =
                 lrc.lineSequence()
                     .filterNot { metadataRegex.matches(it.trim()) }
-                    .joinToString("\n") { timestampRegex.replace(it, "") }
+                    .joinToString("\n") {
+                        it.replace(timestampRegex, "").replace(enhancedInlineTagRegex, "")
+                    }
                     .trim()
             return Lyrics.Simple(plain)
         }
@@ -280,10 +340,26 @@ object LrcLyricsParser {
         val lines =
             entries.mapIndexed { index, entry ->
                 val nextStartMs = entries.getOrNull(index + 1)?.startMs
-                val endMs = nextStartMs?.coerceAtLeast(entry.startMs) ?: (entry.startMs + 4_000L)
+                val endMs = entry.explicitEndMs
+                    ?: nextStartMs?.coerceAtLeast(entry.startMs)
+                    ?: (entry.startMs + 4_000L)
                 LineLyric(startMs = entry.startMs, endMs = endMs, text = entry.text)
             }
         return Lyrics.Line(lines)
+    }
+
+    private fun collectLeadingTimestamps(
+        line: String,
+        timestamps: List<MatchResult>,
+    ): List<MatchResult> {
+        val leading = mutableListOf<MatchResult>()
+        var cursor = 0
+        for (timestamp in timestamps) {
+            if (line.substring(cursor, timestamp.range.first).isNotBlank()) break
+            leading += timestamp
+            cursor = timestamp.range.last + 1
+        }
+        return leading
     }
 }
 
@@ -291,15 +367,21 @@ object LrcLibLyricsParser {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun parseJson(response: String): Lyrics {
-        val root = json.parseToJsonElement(response) as? JsonObject ?: return Lyrics.Simple("")
-        if (root["instrumental"]?.jsonPrimitive?.booleanOrNull == true) return Lyrics.Simple("")
-        val synced = root["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val root = try {
+            json.parseToJsonElement(response) as? JsonObject
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: return Lyrics.Simple("")
+        if ((root["instrumental"] as? JsonPrimitive)?.booleanOrNull == true) return Lyrics.Simple("")
+        val synced = (root["syncedLyrics"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         if (synced != null) return LrcLyricsParser.parse(synced)
 
-        val plain = root["plainLyrics"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val plain = (root["plainLyrics"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         return Lyrics.Simple(plain)
     }
 }
 
-private val kotlinx.serialization.json.JsonPrimitive.contentOrNull: String?
+private val JsonPrimitive.contentOrNull: String?
     get() = if (isString) content else content.takeIf { it != "null" }

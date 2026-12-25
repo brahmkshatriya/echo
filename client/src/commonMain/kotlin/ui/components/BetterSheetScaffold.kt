@@ -14,7 +14,6 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SheetValue.Expanded
 import androidx.compose.material3.SheetValue.Hidden
 import androidx.compose.material3.SheetValue.PartiallyExpanded
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.CoroutineScope
@@ -111,35 +111,42 @@ class BetterSheet(
         animationJob = scope.launch { sheetState.settleTo(targetValue, velocity) }
     }
 
-    // Observe the sheet animation directly. Mirroring its offset in placement
-    // invalidates the enclosing scaffold's placement on every animation frame,
-    // including the navigation/content tree underneath the player.
-    val offsetState = derivedStateOf {
-        sheetState.offset.takeUnless { it.isNaN() } ?: run {
-            when (sheetState.currentValue) {
-                Expanded -> 0f
-                PartiallyExpanded -> midPointState.intValue.toFloat()
-                Hidden -> layoutHeightState.intValue.toFloat()
-            }
+    // Direct snapshot-state readers for graphicsLayer blocks (avoids derivedStateOf
+    // triggering Snapshot.notifyObjectsInitialized() inside updateLayerParameters).
+    internal fun currentOffset(): Float =
+        sheetState.offset.takeUnless { it.isNaN() } ?: when (sheetState.currentValue) {
+            Expanded -> 0f
+            PartiallyExpanded -> midPointState.intValue.toFloat()
+            Hidden -> layoutHeightState.intValue.toFloat()
         }
-    }
-    val progressState = derivedStateOf {
+
+    internal fun currentProgress(): Float {
         val height = layoutHeightState.intValue
-        if (height <= 0) when (sheetState.currentValue) {
+        if (height <= 0) return when (sheetState.currentValue) {
             Expanded -> 1f
             PartiallyExpanded -> 0f
             Hidden -> -1f
-        } else {
-            val midPoint = midPointState.intValue
-            val offset = offsetState.value
-            if (offset < midPoint) 1f - offset / midPoint.coerceAtLeast(1)
-            else (midPoint - offset) / (height - midPoint).coerceAtLeast(1)
         }
+        val midPoint = midPointState.intValue
+        val offset = currentOffset()
+        return if (offset < midPoint) 1f - offset / midPoint.coerceAtLeast(1)
+        else (midPoint - offset) / (height - midPoint).coerceAtLeast(1)
     }
-    internal val expansionProgress = derivedStateOf { progressState.value.coerceIn(0f, 1f) }
-    internal val expandedControlsAlpha = derivedStateOf {
-        ((expansionProgress.value - 0.5f) * 2f).coerceAtLeast(0f)
-    }
+
+    internal fun currentExpansionProgress(): Float = currentProgress().coerceIn(0f, 1f)
+
+    internal fun currentDismissalAlpha(): Float = 1f + currentProgress().coerceIn(-1f, 0f)
+
+    internal fun currentExpandedControlsAlpha(): Float =
+        ((currentExpansionProgress() - 0.5f) * 2f).coerceAtLeast(0f)
+
+    // Observe the sheet animation directly. Mirroring its offset in placement
+    // invalidates the enclosing scaffold's placement on every animation frame,
+    // including the navigation/content tree underneath the player.
+    val offsetState = derivedStateOf { currentOffset() }
+    val progressState = derivedStateOf { currentProgress() }
+    internal val expansionProgress = derivedStateOf { currentExpansionProgress() }
+    internal val expandedControlsAlpha = derivedStateOf { currentExpandedControlsAlpha() }
     val isExpandedState = mutableStateOf(sheetState.currentValue == Expanded)
 }
 
@@ -157,7 +164,7 @@ fun BetterSheetScaffold(
     sheetShadowElevation: Dp = BottomSheetDefaults.Elevation,
     sheetSwipeEnabled: Boolean = true,
     topBar: @Composable (() -> Unit)? = null,
-    snackBarHost: @Composable ((SnackbarHostState) -> Unit) = { SnackbarHost(it) },
+    snackBarHost: @Composable ((SnackbarHostState) -> Unit) = { SwipeableSnackbarHost(it) },
     containerColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = contentColorFor(containerColor),
     content: @Composable (PaddingValues) -> Unit,
@@ -166,9 +173,11 @@ fun BetterSheetScaffold(
         snapshotFlow { betterSheet.progressState.value > 0.1f }
             .collect { betterSheet.isExpandedState.value = it }
     }
-    BetterSheetBackHandler(betterSheet)
     BetterBottomSheet(
-        sheetContent = sheetContent,
+        sheetContent = {
+            BetterSheetBackHandler(betterSheet)
+            sheetContent()
+        },
         modifier = modifier,
         betterSheet = betterSheet,
         peekHeight = betterSheet.peekHeight + bottomPadding,
@@ -189,6 +198,7 @@ fun BetterSheetScaffold(
 
 @Composable
 private fun BetterSheetBackHandler(betterSheet: BetterSheet) {
+    if (LocalNavigationEventDispatcherOwner.current == null) return
     val isExpanded by betterSheet.isExpandedState
     val navigationEventState = rememberNavigationEventState(
         currentInfo = if (isExpanded) BottomSheet else Content,

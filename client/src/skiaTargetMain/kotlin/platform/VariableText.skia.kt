@@ -18,13 +18,13 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import echo.client.generated.resources.GoogleSansFlex
 import echo.client.generated.resources.Res
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.jetbrains.compose.resources.ResourceEnvironment
 import org.jetbrains.compose.resources.getFontResourceBytes
 import org.jetbrains.compose.resources.rememberResourceEnvironment
+import org.jetbrains.skia.Canvas as SkiaCanvas
 import org.jetbrains.skia.Color4f
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.FilterTileMode
@@ -39,16 +39,12 @@ import org.jetbrains.skia.Shader
 import org.jetbrains.skia.Typeface
 
 private var variableLyricsBaseTypeface by mutableStateOf<Typeface?>(null)
-private val variableLyricsTypefaceMutex = kotlinx.coroutines.sync.Mutex()
-private val variableLyricsTypefaces = mutableMapOf<Int, Typeface>()
-private val variableTextUniformTypefaces = mutableMapOf<Int, Typeface>()
-
-private fun variableLyricsFontKey(weight: Int, roundness: Int): Int = (weight shl 8) or roundness
-
-private fun variableTextUniformFontKey(weight: Int, width: Int): Int = (weight shl 9) or width
+private val variableLyricsTypefaceMutex = Mutex()
+private val variableLyricsTypefaces = LinkedHashMap<Int, Typeface>()
+private val variableTextUniformTypefaces = LinkedHashMap<Int, Typeface>()
 
 private suspend fun ensureVariableTextBaseTypeface(
-    environment: org.jetbrains.compose.resources.ResourceEnvironment
+    environment: ResourceEnvironment
 ): Typeface {
     variableLyricsBaseTypeface?.let {
         return it
@@ -57,8 +53,13 @@ private suspend fun ensureVariableTextBaseTypeface(
         variableLyricsBaseTypeface
             ?: run {
                 val bytes = getFontResourceBytes(environment, Res.font.GoogleSansFlex)
-                requireNotNull(FontMgr.default.makeFromData(Data.makeFromBytes(bytes))).also {
-                    variableLyricsBaseTypeface = it
+                val data = Data.makeFromBytes(bytes)
+                try {
+                    requireNotNull(FontMgr.default.makeFromData(data)).also {
+                        variableLyricsBaseTypeface = it
+                    }
+                } finally {
+                    data.close()
                 }
             }
     }
@@ -87,6 +88,8 @@ actual fun VariableText(
     scaleFromBottom: Boolean,
     uniformLines: (() -> List<String>)?,
     lineHeight: TextUnit,
+    uniformAccentStart: Int,
+    uniformAccentColor: Color,
 ) {
     if (remember(text) { requiresShapedVariableText(text) }) {
         ShapedVariableText(
@@ -109,6 +112,8 @@ actual fun VariableText(
             uniformLines,
             lineHeight,
             modifier,
+            uniformAccentStart,
+            uniformAccentColor,
         )
         return
     }
@@ -132,200 +137,385 @@ actual fun VariableText(
 
         val lastPosition = glyphTexts.lastIndex.toFloat()
         val resolvedScale = fontScale().coerceAtLeast(0f)
+        val skiaCanvas = drawContext.canvas.skiaCanvas
         cache.paint.color = color.toArgb()
 
         if (uniformWeight != null || uniformWidth != null) {
-            val weight =
-                (((uniformWeight?.invoke() ?: 400f) / 8f).roundToInt() * 8).coerceIn(1, 1000)
-            val width = (uniformWidth?.invoke() ?: 100f).roundToInt().coerceIn(25, 200)
-            val font = cache.uniformFontFor(weight, width).font
-            font.size = fontSizePx * resolvedScale
-            cache.paint.setAlphaf(1f)
-            val baseline = glyphBaselines.firstOrNull() ?: 0f
-            val baselineY =
-                if (scaleFromBottom)
-                    size.height - (size.height - offsetY - baseline) * resolvedScale
-                else offsetY + baseline * resolvedScale
-            val firstX = glyphXPositions.firstOrNull() ?: 0f
-            val drawX = offsetX + firstX
-            val lines = uniformLines?.invoke() ?: listOf(text)
-            lines.forEachIndexed { index, line ->
-                drawContext.canvas.skiaCanvas.drawString(
-                    line,
-                    drawX,
-                    baselineY + index * lineHeightPx * resolvedScale,
-                    font,
-                    cache.paint,
-                )
-            }
-            return@Canvas
-        }
-
-        val peakPosition = peakPosition()
-        val revealPosition = horizontalRevealPosition?.invoke()
-        if (peakPosition != null && revealPosition != null) {
-            fun peakPositionFor(index: Int) =
-                glyphPeakPositions?.getOrNull(index) ?: index.toFloat()
-
-            fun fontFor(index: Int) =
-                cache.fontFor(
-                    position = peakPositionFor(index),
-                    peakPosition = peakPosition,
-                    lastPosition = lastPosition,
-                )
-
-            fun drawGlyph(index: Int, alpha: Float) {
-                cache.paint.shader = null
-                cache.paint.setAlphaf(alpha)
-                drawContext.canvas.skiaCanvas.drawString(
-                    glyphTexts[index],
-                    offsetX + glyphXPositions.getOrElse(index) { 0f },
-                    offsetY + glyphBaselines.getOrElse(index) { 0f },
-                    fontFor(index).font,
-                    cache.paint,
-                )
-            }
-
-            fun drawBloom() {
-                val state = bloom?.invoke() ?: return
-                val strength = state.strength.coerceIn(0f, 1f)
-                if (strength <= 0.001f) return
-
-                val start = state.startPosition.coerceIn(0, glyphTexts.size)
-                val end = state.endPositionExclusive.coerceIn(start, glyphTexts.size)
-                if (start >= end) return
-
-                cache.paint.shader = null
-                cache.paint.color = state.color.takeOrElse { Color.White }.toArgb()
-
-                fun drawRing(radius: Float, alpha: Float) {
-                    cache.paint.setAlphaf(alpha * strength)
-                    repeat(8) { step ->
-                        val angle = step * (2f * PI.toFloat() / 8f)
-                        val dx = cos(angle) * radius
-                        val dy = sin(angle) * radius
-                        for (index in start until end) drawContext.canvas.skiaCanvas.drawString(
-                            glyphTexts[index],
-                            offsetX + glyphXPositions.getOrElse(index) { 0f } + dx,
-                            offsetY + glyphBaselines.getOrElse(index) { 0f } + dy,
-                            fontFor(index).font,
-                            cache.paint,
-                        )
-                    }
-                }
-
-                drawRing(fontSizePx * 0.11f, 0.025f)
-                drawRing(fontSizePx * 0.055f, 0.045f)
-                cache.paint.setAlphaf(0.08f * strength)
-                for (index in start until end) drawContext.canvas.skiaCanvas.drawString(
-                    glyphTexts[index],
-                    offsetX + glyphXPositions.getOrElse(index) { 0f },
-                    offsetY + glyphBaselines.getOrElse(index) { 0f },
-                    fontFor(index).font,
-                    cache.paint,
-                )
-                cache.paint.color = color.toArgb()
-            }
-
-            drawBloom()
-            val baseAlpha = unrevealedAlpha().coerceIn(0f, 1f)
-            glyphTexts.indices.forEach { index -> drawGlyph(index, baseAlpha) }
-
-            val clampedReveal = revealPosition.coerceIn(0f, glyphTexts.size.toFloat())
-            if (clampedReveal >= glyphTexts.size.toFloat()) {
-                glyphTexts.indices.forEach { index -> drawGlyph(index, 1f) }
-                return@Canvas
-            }
-
-            val currentIndex = clampedReveal.toInt().coerceIn(0, glyphTexts.lastIndex)
-            val fraction = (clampedReveal - currentIndex).coerceIn(0f, 1f)
-            val currentBaseline = glyphBaselines.getOrElse(currentIndex) { 0f }
-
-            glyphTexts.indices.forEach { index ->
-                if (
-                    index < currentIndex &&
-                        glyphBaselines.getOrElse(index) { 0f } != currentBaseline
-                )
-                    drawGlyph(index, 1f)
-            }
-
-            val left = offsetX + glyphXPositions.getOrElse(currentIndex) { 0f }
-            val right =
-                offsetX +
-                    (glyphRightPositions?.getOrNull(currentIndex)
-                        ?: glyphXPositions.getOrNull(currentIndex + 1)
-                        ?: (glyphXPositions.getOrElse(currentIndex) { 0f } + fontSizePx * 0.55f))
-            val revealX = left + (right - left).coerceAtLeast(0f) * fraction
-            val feather = fontSizePx * horizontalRevealFeather.coerceAtLeast(0f)
-            val baseColor = Color4f(color.toArgb())
-            val shader =
-                Shader.makeLinearGradient(
-                    revealX - feather * 0.5f,
-                    0f,
-                    revealX + feather * 0.5f,
-                    0f,
-                    Gradient(
-                        Gradient.Colors(
-                            colors = arrayOf(baseColor, baseColor.withA(0f)),
-                            tileMode = FilterTileMode.CLAMP,
-                        )
-                    ),
-                )
-            cache.paint.shader = shader
-            cache.paint.setAlphaf(1f)
-            glyphTexts.indices.forEach { index ->
-                if (glyphBaselines.getOrElse(index) { 0f } == currentBaseline)
-                    drawContext.canvas.skiaCanvas.drawString(
-                        glyphTexts[index],
-                        offsetX + glyphXPositions.getOrElse(index) { 0f },
-                        offsetY + glyphBaselines.getOrElse(index) { 0f },
-                        fontFor(index).font,
-                        cache.paint,
-                    )
-            }
-            cache.paint.shader = null
-            shader.close()
-            return@Canvas
-        }
-
-        if (peakPosition == null) {
-            val font = cache.staticFont.font
-            cache.paint.setAlphaf(1f)
-            glyphTexts.forEachIndexed { index, glyph ->
-                drawContext.canvas.skiaCanvas.drawString(
-                    glyph,
-                    offsetX + glyphXPositions.getOrElse(index) { 0f },
-                    offsetY + glyphBaselines.getOrElse(index) { 0f },
-                    font,
-                    cache.paint,
-                )
-            }
-            return@Canvas
-        }
-
-        glyphTexts.forEachIndexed { index, glyph ->
-            val position = glyphPeakPositions?.getOrNull(index) ?: index.toFloat()
-            val font =
-                cache.fontFor(
-                    position = position,
-                    peakPosition = peakPosition,
-                    lastPosition = lastPosition,
-                )
-            cache.paint.setAlphaf(
-                lyricsAlphaAt(
-                    position = position,
-                    peakPosition = peakPosition,
-                    quantizedWeight = font.weight,
-                )
+            drawUniformSkiaText(
+                canvas = skiaCanvas,
+                cache = cache,
+                text = text,
+                canvasHeight = size.height,
+                fontSizePx = fontSizePx,
+                lineHeightPx = lineHeightPx,
+                resolvedScale = resolvedScale,
+                scaleFromBottom = scaleFromBottom,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                glyphXPositions = glyphXPositions,
+                glyphBaselines = glyphBaselines,
+                color = color,
+                uniformWeight = uniformWeight,
+                uniformWidth = uniformWidth,
+                uniformLines = uniformLines,
+                uniformAccentStart = uniformAccentStart,
+                uniformAccentColor = uniformAccentColor,
             )
-            drawContext.canvas.skiaCanvas.drawString(
-                glyph,
+            return@Canvas
+        }
+
+        val resolvedPeak = peakPosition()
+        val revealPosition = horizontalRevealPosition?.invoke()
+        if (resolvedPeak != null && revealPosition != null) {
+            drawRevealSkiaText(
+                canvas = skiaCanvas,
+                cache = cache,
+                glyphTexts = glyphTexts,
+                glyphXPositions = glyphXPositions,
+                glyphBaselines = glyphBaselines,
+                glyphPeakPositions = glyphPeakPositions,
+                glyphRightPositions = glyphRightPositions,
+                peakPosition = resolvedPeak,
+                lastPosition = lastPosition,
+                revealPosition = revealPosition,
+                bloom = bloom?.invoke(),
+                horizontalRevealFeather = horizontalRevealFeather,
+                baseAlpha = unrevealedAlpha().coerceIn(0f, 1f),
+                offsetX = offsetX,
+                offsetY = offsetY,
+                color = color,
+                fontSizePx = fontSizePx,
+            )
+            return@Canvas
+        }
+
+        if (resolvedPeak == null) {
+            drawStaticSkiaText(
+                canvas = skiaCanvas,
+                cache = cache,
+                glyphTexts = glyphTexts,
+                glyphXPositions = glyphXPositions,
+                glyphBaselines = glyphBaselines,
+                offsetX = offsetX,
+                offsetY = offsetY,
+            )
+            return@Canvas
+        }
+
+        drawAnimatedSkiaText(
+            canvas = skiaCanvas,
+            cache = cache,
+            glyphTexts = glyphTexts,
+            glyphXPositions = glyphXPositions,
+            glyphBaselines = glyphBaselines,
+            glyphPeakPositions = glyphPeakPositions,
+            peakPosition = resolvedPeak,
+            lastPosition = lastPosition,
+            offsetX = offsetX,
+            offsetY = offsetY,
+        )
+    }
+}
+
+private fun drawUniformSkiaText(
+    canvas: SkiaCanvas,
+    cache: VariableLyricsSkiaFontCache,
+    text: String,
+    canvasHeight: Float,
+    fontSizePx: Float,
+    lineHeightPx: Float,
+    resolvedScale: Float,
+    scaleFromBottom: Boolean,
+    offsetX: Float,
+    offsetY: Float,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    color: Color,
+    uniformWeight: (() -> Float)?,
+    uniformWidth: (() -> Float)?,
+    uniformLines: (() -> List<String>)?,
+    uniformAccentStart: Int,
+    uniformAccentColor: Color,
+) {
+    val weight = quantizeUniformWeight(uniformWeight?.invoke() ?: 400f)
+    val width = clampUniformWidth(uniformWidth?.invoke() ?: 100f)
+    val font = cache.uniformFontFor(weight, width).font
+    font.size = fontSizePx * resolvedScale
+    cache.paint.setAlphaf(1f)
+    val baseline = glyphBaselines.firstOrNull() ?: 0f
+    val baselineY = resolveUniformBaselineY(canvasHeight, offsetY, baseline, resolvedScale, scaleFromBottom)
+    val drawX = offsetX + (glyphXPositions.firstOrNull() ?: 0f)
+    val lines = uniformLines?.invoke() ?: listOf(text)
+    val baseArgb = color.toArgb()
+    val accentArgb = if (uniformAccentColor != Color.Unspecified) uniformAccentColor.toArgb() else baseArgb
+    lines.forEachIndexed { index, line ->
+        val splitAt = splitLineForAccent(text, lines, index, uniformAccentStart)
+        drawUniformSkiaLine(
+            canvas = canvas,
+            font = font,
+            paint = cache.paint,
+            line = line,
+            drawX = drawX,
+            y = baselineY + index * lineHeightPx * resolvedScale,
+            splitAt = splitAt,
+            baseArgb = baseArgb,
+            accentArgb = accentArgb,
+        )
+    }
+    cache.paint.color = baseArgb
+}
+
+private fun drawRevealSkiaText(
+    canvas: SkiaCanvas,
+    cache: VariableLyricsSkiaFontCache,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    glyphPeakPositions: FloatArray?,
+    glyphRightPositions: FloatArray?,
+    peakPosition: Float,
+    lastPosition: Float,
+    revealPosition: Float,
+    bloom: LyricsBloom?,
+    horizontalRevealFeather: Float,
+    baseAlpha: Float,
+    offsetX: Float,
+    offsetY: Float,
+    color: Color,
+    fontSizePx: Float,
+) {
+    fun fontFor(index: Int): Font = cache.fontFor(
+        position = glyphPeakPositions?.getOrNull(index) ?: index.toFloat(),
+        peakPosition = peakPosition,
+        lastPosition = lastPosition,
+    ).font
+
+    if (bloom != null) {
+        drawSkiaBloom(
+            canvas = canvas,
+            paint = cache.paint,
+            bloom = bloom,
+            glyphTexts = glyphTexts,
+            glyphXPositions = glyphXPositions,
+            glyphBaselines = glyphBaselines,
+            offsetX = offsetX,
+            offsetY = offsetY,
+            fontSizePx = fontSizePx,
+            restoreColor = color,
+            fontFor = ::fontFor,
+        )
+    }
+
+    cache.paint.shader = null
+    drawSkiaGlyphRange(canvas, cache.paint, glyphTexts, glyphXPositions, glyphBaselines, offsetX, offsetY, baseAlpha, ::fontFor)
+
+    val clampedReveal = revealPosition.coerceIn(0f, glyphTexts.size.toFloat())
+    if (clampedReveal >= glyphTexts.size.toFloat()) {
+        drawSkiaGlyphRange(canvas, cache.paint, glyphTexts, glyphXPositions, glyphBaselines, offsetX, offsetY, 1f, ::fontFor)
+        return
+    }
+
+    val geom = computeHorizontalRevealGeometry(
+        clampedReveal = clampedReveal,
+        glyphCount = glyphTexts.size,
+        glyphXPositions = glyphXPositions,
+        glyphBaselines = glyphBaselines,
+        glyphRightPositions = glyphRightPositions,
+        offsetX = offsetX,
+        fontSizePx = fontSizePx,
+        horizontalRevealFeather = horizontalRevealFeather,
+    )
+
+    cache.paint.setAlphaf(1f)
+    for (index in 0 until geom.currentIndex) {
+        if (glyphBaselines.getOrElse(index) { 0f } != geom.currentBaseline) {
+            canvas.drawString(
+                glyphTexts[index],
                 offsetX + glyphXPositions.getOrElse(index) { 0f },
                 offsetY + glyphBaselines.getOrElse(index) { 0f },
-                font.font,
+                fontFor(index),
                 cache.paint,
             )
         }
+    }
+
+    val baseColor = Color4f(color.toArgb())
+    val shader = Shader.makeLinearGradient(
+        geom.revealX - geom.feather * 0.5f,
+        0f,
+        geom.revealX + geom.feather * 0.5f,
+        0f,
+        Gradient(
+            Gradient.Colors(
+                colors = arrayOf(baseColor, baseColor.withA(0f)),
+                tileMode = FilterTileMode.CLAMP,
+            ),
+        ),
+    )
+    try {
+        cache.paint.shader = shader
+        cache.paint.setAlphaf(1f)
+        for (index in glyphTexts.indices) {
+            if (glyphBaselines.getOrElse(index) { 0f } == geom.currentBaseline) {
+                canvas.drawString(
+                    glyphTexts[index],
+                    offsetX + glyphXPositions.getOrElse(index) { 0f },
+                    offsetY + glyphBaselines.getOrElse(index) { 0f },
+                    fontFor(index),
+                    cache.paint,
+                )
+            }
+        }
+    } finally {
+        cache.paint.shader = null
+        shader.close()
+    }
+}
+
+private fun drawSkiaGlyphRange(
+    canvas: SkiaCanvas,
+    paint: Paint,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    offsetX: Float,
+    offsetY: Float,
+    alpha: Float,
+    fontFor: (Int) -> Font,
+) {
+    paint.setAlphaf(alpha)
+    for (index in glyphTexts.indices) {
+        canvas.drawString(
+            glyphTexts[index],
+            offsetX + glyphXPositions.getOrElse(index) { 0f },
+            offsetY + glyphBaselines.getOrElse(index) { 0f },
+            fontFor(index),
+            paint,
+        )
+    }
+}
+
+private fun drawSkiaBloom(
+    canvas: SkiaCanvas,
+    paint: Paint,
+    bloom: LyricsBloom,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    offsetX: Float,
+    offsetY: Float,
+    fontSizePx: Float,
+    restoreColor: Color,
+    fontFor: (Int) -> Font,
+) {
+    val strength = bloom.strength.coerceIn(0f, 1f)
+    if (strength <= 0.001f) return
+    val start = bloom.startPosition.coerceIn(0, glyphTexts.size)
+    val end = bloom.endPositionExclusive.coerceIn(start, glyphTexts.size)
+    if (start >= end) return
+
+    paint.shader = null
+    paint.color = bloom.color.takeOrElse { Color.White }.toArgb()
+    drawSkiaBloomRing(canvas, paint, glyphTexts, glyphXPositions, glyphBaselines, start, end, offsetX, offsetY, fontSizePx * 0.11f, 0.025f * strength, fontFor)
+    drawSkiaBloomRing(canvas, paint, glyphTexts, glyphXPositions, glyphBaselines, start, end, offsetX, offsetY, fontSizePx * 0.055f, 0.045f * strength, fontFor)
+    paint.setAlphaf(0.08f * strength)
+    for (index in start until end) {
+        canvas.drawString(
+            glyphTexts[index],
+            offsetX + glyphXPositions.getOrElse(index) { 0f },
+            offsetY + glyphBaselines.getOrElse(index) { 0f },
+            fontFor(index),
+            paint,
+        )
+    }
+    paint.color = restoreColor.toArgb()
+}
+
+private fun drawSkiaBloomRing(
+    canvas: SkiaCanvas,
+    paint: Paint,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    start: Int,
+    end: Int,
+    offsetX: Float,
+    offsetY: Float,
+    radius: Float,
+    alpha: Float,
+    fontFor: (Int) -> Font,
+) {
+    paint.setAlphaf(alpha)
+    for (step in 0 until BLOOM_RING_STEPS) {
+        val dx = BLOOM_RING_COS[step] * radius
+        val dy = BLOOM_RING_SIN[step] * radius
+        for (index in start until end) {
+            canvas.drawString(
+                glyphTexts[index],
+                offsetX + glyphXPositions.getOrElse(index) { 0f } + dx,
+                offsetY + glyphBaselines.getOrElse(index) { 0f } + dy,
+                fontFor(index),
+                paint,
+            )
+        }
+    }
+}
+
+private fun drawStaticSkiaText(
+    canvas: SkiaCanvas,
+    cache: VariableLyricsSkiaFontCache,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    offsetX: Float,
+    offsetY: Float,
+) {
+    val font = cache.staticFont.font
+    cache.paint.setAlphaf(1f)
+    glyphTexts.forEachIndexed { index, glyph ->
+        canvas.drawString(
+            glyph,
+            offsetX + glyphXPositions.getOrElse(index) { 0f },
+            offsetY + glyphBaselines.getOrElse(index) { 0f },
+            font,
+            cache.paint,
+        )
+    }
+}
+
+private fun drawAnimatedSkiaText(
+    canvas: SkiaCanvas,
+    cache: VariableLyricsSkiaFontCache,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    glyphPeakPositions: FloatArray?,
+    peakPosition: Float,
+    lastPosition: Float,
+    offsetX: Float,
+    offsetY: Float,
+) {
+    glyphTexts.forEachIndexed { index, glyph ->
+        val position = glyphPeakPositions?.getOrNull(index) ?: index.toFloat()
+        val font = cache.fontFor(
+            position = position,
+            peakPosition = peakPosition,
+            lastPosition = lastPosition,
+        )
+        cache.paint.setAlphaf(
+            lyricsAlphaAt(
+                position = position,
+                peakPosition = peakPosition,
+                quantizedWeight = font.weight,
+            ),
+        )
+        canvas.drawString(
+            glyph,
+            offsetX + glyphXPositions.getOrElse(index) { 0f },
+            offsetY + glyphBaselines.getOrElse(index) { 0f },
+            font.font,
+            cache.paint,
+        )
     }
 }
 
@@ -338,7 +528,7 @@ private class VariableLyricsSkiaFontCache(
     val paint = Paint().apply { isAntiAlias = true }
     val staticFont by
         lazy(LazyThreadSafetyMode.NONE) {
-            fontFor(weight = LyricsMinWeight.toInt(), roundness = LyricsMaxRoundness.toInt())
+            fontFor(weight = LYRICS_MIN_WEIGHT.toInt(), roundness = LYRICS_MAX_ROUNDNESS.toInt())
         }
 
     fun uniformFontFor(weight: Int, width: Int): VariableLyricsSkiaFont {
@@ -363,7 +553,7 @@ private class VariableLyricsSkiaFontCache(
         val roundness =
             lyricsRoundnessAt(position, peakPosition, weight)
                 .roundToInt()
-                .coerceIn(0, LyricsMaxRoundness.toInt())
+                .coerceIn(0, LYRICS_MAX_ROUNDNESS.toInt())
         return fontFor(weight, roundness)
     }
 
@@ -399,7 +589,7 @@ private fun variableLyricsTypeface(
     weight: Int,
     roundness: Int,
 ): Typeface =
-    variableLyricsTypefaces.getOrPut(key) {
+    variableLyricsTypefaces.getOrPutBounded(key) {
         baseTypeface.makeClone(
             arrayOf(
                 FontVariation("wght", weight.toFloat()),
@@ -414,9 +604,13 @@ private fun variableTextUniformTypeface(
     weight: Int,
     width: Int,
 ): Typeface =
-    variableTextUniformTypefaces.getOrPut(key) {
+    variableTextUniformTypefaces.getOrPutBounded(key) {
         baseTypeface.makeClone(
-            arrayOf(FontVariation("wght", weight.toFloat()), FontVariation("wdth", width.toFloat()))
+            arrayOf(
+                FontVariation("wght", weight.toFloat()),
+                FontVariation("wdth", width.toFloat()),
+                FontVariation("ROND", 100f),
+            )
         )
     }
 
@@ -434,4 +628,44 @@ private class VariableLyricsSkiaFont(typeface: Typeface, val weight: Int, fontSi
     fun close() {
         font.close()
     }
+}
+
+private fun drawUniformSkiaLine(
+    canvas: SkiaCanvas,
+    font: Font,
+    paint: Paint,
+    line: String,
+    drawX: Float,
+    y: Float,
+    splitAt: Int,
+    baseArgb: Int,
+    accentArgb: Int,
+) {
+    if (splitAt >= line.length || accentArgb == baseArgb) {
+        paint.color = baseArgb
+        canvas.drawString(line, drawX, y, font, paint)
+        return
+    }
+    if (splitAt <= 0) {
+        paint.color = accentArgb
+        canvas.drawString(line, drawX, y, font, paint)
+        return
+    }
+    val prefix = line.substring(0, splitAt)
+    val suffix = line.substring(splitAt)
+    paint.color = baseArgb
+    canvas.drawString(prefix, drawX, y, font, paint)
+    val prefixWidth = measureUniformSkiaWidth(font, prefix)
+    paint.color = accentArgb
+    canvas.drawString(suffix, drawX + prefixWidth, y, font, paint)
+}
+
+private fun measureUniformSkiaWidth(font: Font, text: String): Float {
+    if (text.isEmpty()) return 0f
+    val glyphs = font.getStringGlyphs(text)
+    if (glyphs.isEmpty()) return 0f
+    val widths = font.getWidths(glyphs)
+    var total = 0f
+    for (width in widths) total += width
+    return total
 }

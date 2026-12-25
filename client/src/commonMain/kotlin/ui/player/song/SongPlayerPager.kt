@@ -87,6 +87,7 @@ internal class SongPlayerPagerState(initialProgress: Float = 0f) : ScrollableSta
     private var animatedVisualOffset by mutableFloatStateOf(Float.NaN)
     private var backVisualOffset by mutableFloatStateOf(Float.NaN)
     private var scrollAnimation: Job? = null
+    private var animationToken = 0L
     var isSnapping by mutableStateOf(false)
         private set
     var isCaptureAnimating by mutableStateOf(false)
@@ -139,10 +140,14 @@ internal class SongPlayerPagerState(initialProgress: Float = 0f) : ScrollableSta
 
     private fun interruptAnimation() {
         val animation = scrollAnimation ?: return
+        animationToken++
         // Nested scrolling and wheel deltas bypass scroll's mutation lock.
         // Transfer the visible spring position before applying their delta.
         offset = visualOffset.coerceIn(0f, heroHeightPx)
         animatedVisualOffset = Float.NaN
+        scrollAnimation = null
+        isSnapping = false
+        isCaptureAnimating = false
         animation.cancel()
     }
 
@@ -161,6 +166,7 @@ internal class SongPlayerPagerState(initialProgress: Float = 0f) : ScrollableSta
         animationSpec: AnimationSpec<Float>,
         initialVelocity: Float = 0f,
     ) {
+        val token = ++animationToken
         val visualStart = visualOffset
         val target = progress.coerceIn(0f, 1f) * heroHeightPx
         animatedVisualOffset = visualStart
@@ -178,7 +184,9 @@ internal class SongPlayerPagerState(initialProgress: Float = 0f) : ScrollableSta
                             animationSpec = tween(250, easing = FastOutSlowInEasing),
                         ) { value, _ -> scrollScope.scrollBy(value - offset) }
                     } finally {
-                        isCaptureAnimating = false
+                        if (animationToken == token) {
+                            isCaptureAnimating = false
+                        }
                     }
                 }
                 animate(
@@ -189,13 +197,17 @@ internal class SongPlayerPagerState(initialProgress: Float = 0f) : ScrollableSta
                 ) { value, _ -> animatedVisualOffset = value }
             }
         } catch (cancelled: CancellationException) {
-            offset = visualOffset.coerceIn(0f, heroHeightPx)
+            if (animationToken == token) {
+                offset = visualOffset.coerceIn(0f, heroHeightPx)
+            }
             throw cancelled
         } finally {
-            scrollAnimation = null
-            animatedVisualOffset = Float.NaN
-            isSnapping = false
-            isCaptureAnimating = false
+            if (animationToken == token) {
+                scrollAnimation = null
+                animatedVisualOffset = Float.NaN
+                isSnapping = false
+                isCaptureAnimating = false
+            }
         }
     }
 

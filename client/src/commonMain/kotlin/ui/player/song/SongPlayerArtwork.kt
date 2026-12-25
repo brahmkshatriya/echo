@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
+import dev.brahmkshatriya.echo.app.ui.player.artwork.MAX_PLAYER_ARTWORK_SIZE
 import dev.brahmkshatriya.echo.app.ui.player.artwork.PlayerArtwork
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -88,12 +89,12 @@ internal fun Density.songCoverBounds(
     sizeLimitPx: Int = Int.MAX_VALUE,
     desktop: Boolean = false,
 ): Rect {
-    val horizontalPadding = songCoverHorizontalPadding.dp.roundToPx()
-    val topPadding = (if (desktop) 6.dp else songCoverVerticalPadding.dp).roundToPx()
+    val horizontalPadding = SONG_COVER_HORIZONTAL_PADDING.dp.roundToPx()
+    val topPadding = (if (desktop) 6.dp else SONG_COVER_VERTICAL_PADDING.dp).roundToPx()
     val bottomPadding = if (desktop) DesktopCoverBottomPadding.roundToPx() else topPadding
     val verticalPadding = topPadding + bottomPadding
     val maximum = minOf(
-        (if (desktop) maxDesktopSongCoverSize else maxSongCoverSize).dp.roundToPx(),
+        (if (desktop) MAX_DESKTOP_SONG_COVER_SIZE else MAX_PLAYER_ARTWORK_SIZE).dp.roundToPx(),
         (width - horizontalPadding * 2).coerceAtLeast(0),
         (maxHeight - verticalPadding).coerceAtLeast(0),
         sizeLimitPx,
@@ -122,9 +123,11 @@ internal fun SongPlayerArtwork(
     description: String,
     expandedAlpha: () -> Float,
     onClick: () -> Unit,
+    desktop: Boolean = false,
 ) {
     val sheet = LocalPlayerSheet.current
-    val baseSizePx = with(LocalDensity.current) { maxSongCoverSize.dp.toPx() }
+    val coverMaxSize = (if (desktop) MAX_DESKTOP_SONG_COVER_SIZE else MAX_PLAYER_ARTWORK_SIZE).dp
+    val baseSizePx = with(LocalDensity.current) { coverMaxSize.toPx() }
     val maxRadiusPx = with(LocalDensity.current) { 8.dp.toPx() }
     val currentHeroAtTop by rememberUpdatedState(heroAtTop)
     val currentHeroOrigin by rememberUpdatedState(heroOrigin)
@@ -179,7 +182,7 @@ internal fun SongPlayerArtwork(
     }
     val frame = remember(geometry, sheet, expandedFrame, shareMiniPlayer) {
         {
-            val expansion = sheet?.expansionProgress?.value ?: 1f
+            val expansion = sheet?.currentExpansionProgress() ?: 1f
             val expanded = expandedFrame()?.translate(currentHeroOrigin())
             // The only sheet transition is MiniPlayer <-> Cover on the main cover page.
             // Missing expanded geometry never substitutes the mini-player at full expansion.
@@ -211,11 +214,11 @@ internal fun SongPlayerArtwork(
         outlineScale = { ((frame()?.width ?: 1f) / baseSizePx).coerceAtLeast(0.001f) },
         outlineRadiusPx = radius,
         modifier = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
-            .requiredSize(maxSongCoverSize.dp).graphicsLayer {
+            .requiredSize(coverMaxSize).graphicsLayer {
                 val rect = frame()
                 if (rect == null || rect.width <= 0f || rect.height <= 0f) alpha = 0f
                 else {
-                    val expansion = sheet?.expansionProgress?.value ?: 1f
+                    val expansion = sheet?.currentExpansionProgress() ?: 1f
                     val heroAlpha = expandedAlpha()
                     alpha = when {
                         !compact && !coverAvailable -> 0f

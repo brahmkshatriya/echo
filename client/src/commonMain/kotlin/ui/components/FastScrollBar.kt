@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.packFloats
 import androidx.compose.ui.util.unpackFloat1
@@ -66,14 +68,21 @@ import kotlin.time.Duration.Companion.seconds
 private val ScrollbarHitTargetThickness = 20.dp
 private val ScrollbarVisualThickness = 8.dp
 private val ScrollbarMinimumThumbSize = 48.dp
+private val ScrollbarThumbShape = RoundedCornerShape(4.dp)
+private const val DEFAULT_SCROLLBAR_THUMB_SIZE_PERCENT = 0.16f
 
 @Composable
 fun FastScrollbar(
     modifier: Modifier = Modifier,
     state: ScrollbarState,
     scrollInProgress: Boolean,
+    gutterWidth: Dp = ScrollbarVisualThickness,
     onThumbMoved: (Float) -> Unit,
 ) {
+    val currentState by rememberUpdatedState(state)
+    val currentOnThumbMoved by rememberUpdatedState(onThumbMoved)
+    val visualTrackWidth = gutterWidth.coerceAtLeast(ScrollbarVisualThickness)
+    val hitTargetWidth = ScrollbarHitTargetThickness.coerceAtLeast(visualTrackWidth)
     val interactionSource = remember { MutableInteractionSource() }
     var pressedOffset by remember { mutableStateOf(Offset.Unspecified) }
     var dragInProgress by remember { mutableStateOf(false) }
@@ -82,16 +91,16 @@ fun FastScrollbar(
     var trackSizePx by remember { mutableFloatStateOf(0f) }
 
     fun Density.thumbSizePx() =
-        max(state.thumbSizePercent * trackSizePx, ScrollbarMinimumThumbSize.toPx())
+        max(currentState.thumbSizePercent * trackSizePx, ScrollbarMinimumThumbSize.toPx())
 
     fun trackTravelScale(thumbSize: Float): Float =
-        if (state.thumbTrackSizePercent == 0f) trackSizePx
-        else (trackSizePx - thumbSize) / state.thumbTrackSizePercent
+        if (currentState.thumbTrackSizePercent == 0f) trackSizePx
+        else (trackSizePx - thumbSize) / currentState.thumbTrackSizePercent
     fun currentTravel(): Float =
-        if (interactionTravel.isNaN()) state.thumbMovedPercent else interactionTravel
+        if (interactionTravel.isNaN()) currentState.thumbMovedPercent else interactionTravel
 
     Box(
-        modifier.width(ScrollbarHitTargetThickness).fillMaxHeight()
+        modifier.width(hitTargetWidth).fillMaxHeight()
             // Pointer coordinates are local. Measuring here avoids querying a detached pager item.
             .onSizeChanged { trackSizePx = it.height.toFloat() }
             .pointerInput(Unit) {
@@ -133,8 +142,10 @@ fun FastScrollbar(
                 detectDragGestures(
                     orientationLock = Orientation.Vertical,
                     onDragStart = start@{ down, _, _ ->
+                        if (trackSizePx <= 0f) return@start
                         val thumbSize = thumbSizePx()
-                        val travel = currentTravel().coerceIn(0f, state.thumbTrackSizePercent)
+                        val maxTrackTravel = currentState.thumbTrackSizePercent.coerceAtLeast(0f)
+                        val travel = currentTravel().coerceIn(0f, maxTrackTravel)
                         val thumbStart = trackTravelScale(thumbSize) * travel
                         if (down.position.y !in thumbStart..thumbStart + thumbSize) return@start
 
@@ -153,20 +164,26 @@ fun FastScrollbar(
                         if (startTravel.isNaN() || startPointerY.isNaN()) return@drag
                         val displacement = change.position.y - startPointerY
                         val maxTravel = (trackSizePx - thumbSizePx()).coerceAtLeast(0f)
+                        val maxTrackTravel = currentState.thumbTrackSizePercent.coerceAtLeast(0f)
                         val delta = if (maxTravel <= 0f) 0f
-                        else displacement / maxTravel * state.thumbTrackSizePercent
-                        val travel = (startTravel + delta).coerceIn(0f, state.thumbTrackSizePercent)
+                        else displacement / maxTravel * maxTrackTravel
+                        val travel = (startTravel + delta).coerceIn(0f, maxTrackTravel)
                         interactionTravel = travel
-                        onThumbMoved(travel)
+                        currentOnThumbMoved(travel)
                     },
                 )
             }
     ) {
-        Layout(content = { FastScrollbarThumb(scrollInProgress, interactionSource) }) { measurables, constraints ->
+        Layout(
+            modifier = Modifier.align(Alignment.TopEnd),
+            content = { FastScrollbarThumb(scrollInProgress, interactionSource, visualTrackWidth) },
+        ) { measurables, constraints ->
             val thumbSize = thumbSizePx()
-            val travel = max(min(currentTravel(), state.thumbTrackSizePercent), 0f)
-            val y = (trackTravelScale(thumbSize) * travel).roundToInt()
-            val thumbHeight = thumbSize.roundToInt()
+            val maxTrackTravel = currentState.thumbTrackSizePercent.coerceAtLeast(0f)
+            val travel = max(min(currentTravel(), maxTrackTravel), 0f)
+            val rawY = trackTravelScale(thumbSize) * travel
+            val y = if (rawY.isFinite()) rawY.roundToInt() else 0
+            val thumbHeight = thumbSize.roundToInt().coerceIn(0, constraints.maxHeight)
             val thumb = measurables.first().measure(
                 constraints.copy(minHeight = thumbHeight, maxHeight = thumbHeight)
             )
@@ -180,14 +197,18 @@ fun FastScrollbar(
                 if (!dragInProgress) interactionTravel = Float.NaN
                 return@collectLatest
             }
+            val trackPx = trackSizePx
+            if (trackPx <= 0f || !trackPx.isFinite()) return@collectLatest
 
-            var travel = state.thumbMovedPercent
-            val destination = max(min(pressed.y / trackSizePx, 1f), 0f)
+            val maxTrackTravel = currentState.thumbTrackSizePercent.coerceIn(0f, 1f)
+            var travel = currentState.thumbMovedPercent
+            val destination = (pressed.y / trackPx).coerceIn(0f, maxTrackTravel)
+            if (!travel.isFinite() || !destination.isFinite()) return@collectLatest
             val forward = travel < destination
             val delta = if (forward) 0.02f else -0.02f
             while (travel != destination) {
                 travel = if (forward) min(travel + delta, destination) else max(travel + delta, destination)
-                onThumbMoved(travel)
+                currentOnThumbMoved(travel)
                 interactionTravel = travel
                 delay(10.milliseconds)
             }
@@ -200,6 +221,7 @@ fun FastScrollbar(
 private fun FastScrollbarThumb(
     scrollInProgress: Boolean,
     interactionSource: InteractionSource,
+    trackWidth: Dp,
 ) {
     val hoverInteractionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -212,7 +234,10 @@ private fun FastScrollbarThumb(
         animationSpec = tween(durationMillis = 60),
         label = "Scrollbar thumb padding",
     )
-    Box(Modifier.width(ScrollbarHitTargetThickness).fillMaxHeight()) {
+    Box(
+        modifier = Modifier.width(trackWidth).fillMaxHeight(),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             modifier =
                 Modifier.width(ScrollbarVisualThickness).fillMaxHeight()
@@ -225,9 +250,8 @@ private fun FastScrollbarThumb(
                                 active = active,
                                 dragged = dragged,
                             ),
-                        shape = RoundedCornerShape(4.dp),
+                        shape = ScrollbarThumbShape,
                     )
-                    .align(Alignment.CenterEnd)
         )
     }
 }
@@ -267,7 +291,7 @@ private fun firstVisibleItemPosition(
 ): Float {
     val first = items.first()
     val index = itemIndex(first)
-    if (index < 0 || first.size == 0) return Float.NaN
+    if (index < 0 || first.size <= 0) return Float.NaN
     val offset = first.offset.toFloat()
     val fraction = if (offset > 0f) 0f else abs(offset) / first.size
     val next = items.getOrNull(1) ?: return index + fraction
@@ -346,7 +370,7 @@ fun LazyListState.scrollbarState(
 
             val visibleItemsInfo = layoutInfo.visibleItemsInfo.filter(currentIsScrollbarItem)
             if (visibleItemsInfo.isEmpty()) return@snapshotFlow null
-            val estimatedItemSize = visibleItemsInfo.firstOrNull { it.size > 0 }?.size
+            val estimatedItemSize = visibleItemsInfo.firstNotNullOfOrNull { item -> item.size.takeIf { it > 0 } }
             val firstIndex = min(
                 firstVisibleItemPosition(visibleItemsInfo, currentItemIndex),
                 itemsAvailable.toFloat(),
@@ -394,7 +418,9 @@ class ScrollbarState {
     private var packedValue by mutableLongStateOf(0L)
 
     fun onScroll(stateValue: ScrollbarStateValue) {
-        packedValue = stateValue.packedValue
+        if (packedValue != stateValue.packedValue) {
+            packedValue = stateValue.packedValue
+        }
     }
 
     /** Returns the thumb size of the scrollbar as a percentage of the total track size */
@@ -424,3 +450,209 @@ data class ScrollbarStateValue(val packedValue: Long)
  */
 fun scrollbarStateValue(thumbSizePercent: Float, thumbMovedPercent: Float) =
     ScrollbarStateValue(packFloats(val1 = thumbSizePercent, val2 = thumbMovedPercent))
+
+private class MeasuredListItemSizes {
+    private var sizes = IntArray(16) { -1 }
+    private var knownCount = 0
+    private var knownTotal = 0L
+
+    private fun ensureCapacity(index: Int) {
+        if (index < sizes.size) return
+        val oldSize = sizes.size
+        var newSize = oldSize
+        while (newSize <= index) newSize *= 2
+        val expanded = sizes.copyOf(newSize)
+        expanded.fill(-1, oldSize, newSize)
+        sizes = expanded
+    }
+
+    fun update(index: Int, size: Int) {
+        if (index < 0 || size < 0) return
+        ensureCapacity(index)
+        val previous = sizes[index]
+        if (previous == size) return
+        if (previous > 0) {
+            knownTotal -= previous.toLong()
+            if (size == 0) knownCount--
+        } else if (size > 0) {
+            knownCount++
+        }
+        sizes[index] = size
+        if (size > 0) knownTotal += size.toLong()
+    }
+
+    fun itemSize(index: Int, fallbackSize: Int): Int {
+        val measured = sizes.getOrNull(index) ?: -1
+        return if (measured >= 0) measured else fallbackSize
+    }
+
+    fun fallbackSize(viewportSize: Int): Int =
+        if (knownCount > 0) (knownTotal.toDouble() / knownCount).roundToInt().coerceAtLeast(1)
+        else viewportSize.coerceAtLeast(1)
+
+    fun estimatedContentHeight(totalItems: Int, fallbackSize: Int): Int {
+        var total = 0L
+        for (index in 0 until totalItems) total += itemSize(index, fallbackSize).toLong()
+        return total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    fun estimatedScrollOffset(
+        firstVisibleIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        fallbackSize: Int,
+    ): Int {
+        var beforeFirstItem = 0L
+        for (index in 0 until firstVisibleIndex) {
+            beforeFirstItem += itemSize(index, fallbackSize).toLong()
+        }
+        val firstItemSize = itemSize(firstVisibleIndex, fallbackSize)
+        val offset = firstVisibleItemScrollOffset.coerceIn(0, firstItemSize)
+        return (beforeFirstItem + offset).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    fun itemAtOffset(targetScrollOffset: Int, totalItems: Int, fallbackSize: Int): Pair<Int, Int> {
+        if (totalItems <= 0) return 0 to 0
+        var remainingOffset = targetScrollOffset.coerceAtLeast(0)
+        var targetIndex = 0
+        while (targetIndex < totalItems - 1) {
+            val itemSize = itemSize(targetIndex, fallbackSize)
+            if (remainingOffset < itemSize) break
+            remainingOffset -= itemSize
+            targetIndex++
+        }
+        return targetIndex to remainingOffset.coerceAtLeast(0)
+    }
+}
+
+private data class MeasuredScrollbarSnapshot(
+    val firstVisibleIndex: Int,
+    val firstVisibleItemScrollOffset: Int,
+    val canScrollBackward: Boolean,
+    val canScrollForward: Boolean,
+    val totalItems: Int,
+    val viewportSize: Int,
+    val contentPadding: Int,
+    val visibleItemsSignature: Int,
+)
+
+@Composable
+fun LazyListFastScrollbar(
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    resetKey: Any? = Unit,
+    gutterWidth: Dp = ScrollbarVisualThickness,
+) {
+    val itemSizes = remember(listState, resetKey) { MeasuredListItemSizes() }
+    val scrollbarState = remember(listState, resetKey) { ScrollbarState() }
+    var requestedTravel by remember(listState, resetKey) { mutableFloatStateOf(Float.NaN) }
+    val scrollable by remember(listState) {
+        derivedStateOf {
+            if (listState.canScrollBackward) return@derivedStateOf true
+            if (!listState.canScrollForward) return@derivedStateOf false
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val visible = layoutInfo.visibleItemsInfo
+            if (totalItems <= 0 || visible.isEmpty()) return@derivedStateOf false
+            val lastVisible = visible.last()
+            if (lastVisible.index < totalItems - 1) return@derivedStateOf true
+            val pullToRefreshSize = visible.firstOrNull {
+                it.key == EchoPullToRefreshDefaults.INLINE_ITEM_KEY
+            }?.size ?: 0
+            val contentEnd = lastVisible.offset + lastVisible.size - pullToRefreshSize
+            contentEnd > layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+        }
+    }
+
+    LaunchedEffect(listState, itemSizes) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val visible = layoutInfo.visibleItemsInfo
+            var visibleItemsSignature = 1
+            for (i in visible.indices) {
+                val item = visible[i]
+                visibleItemsSignature = 31 * visibleItemsSignature + item.index
+                visibleItemsSignature = 31 * visibleItemsSignature + item.size
+            }
+            MeasuredScrollbarSnapshot(
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                canScrollBackward = listState.canScrollBackward,
+                canScrollForward = listState.canScrollForward,
+                totalItems = layoutInfo.totalItemsCount,
+                viewportSize = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset,
+                contentPadding = layoutInfo.beforeContentPadding + layoutInfo.afterContentPadding,
+                visibleItemsSignature = visibleItemsSignature,
+            )
+        }
+            .distinctUntilChanged()
+            .collect { snapshot ->
+                if (snapshot.totalItems <= 0) return@collect
+                val visible = listState.layoutInfo.visibleItemsInfo
+                for (i in visible.indices) {
+                    val item = visible[i]
+                    itemSizes.update(item.index, item.size)
+                }
+            val viewportSize = snapshot.viewportSize.coerceAtLeast(1)
+            val fallbackSize = itemSizes.fallbackSize(viewportSize)
+            val totalHeight =
+                (itemSizes.estimatedContentHeight(snapshot.totalItems, fallbackSize) + snapshot.contentPadding)
+                    .coerceAtLeast(1)
+            val maxScrollOffset = (totalHeight - viewportSize).coerceAtLeast(1)
+            val scrollOffset = itemSizes.estimatedScrollOffset(
+                firstVisibleIndex = snapshot.firstVisibleIndex,
+                firstVisibleItemScrollOffset = snapshot.firstVisibleItemScrollOffset,
+                fallbackSize = fallbackSize,
+            )
+            val thumbSizePercent = DEFAULT_SCROLLBAR_THUMB_SIZE_PERCENT
+            val maxThumbTravel = 1f - thumbSizePercent
+            val thumbMovedPercent = when {
+                !snapshot.canScrollBackward -> 0f
+                !snapshot.canScrollForward -> maxThumbTravel
+                else -> (scrollOffset.toFloat() / maxScrollOffset * maxThumbTravel).coerceIn(0f, maxThumbTravel)
+            }
+            scrollbarState.onScroll(
+                scrollbarStateValue(
+                    thumbSizePercent = thumbSizePercent,
+                    thumbMovedPercent = thumbMovedPercent,
+                ),
+            )
+        }
+    }
+
+    LaunchedEffect(listState, itemSizes, requestedTravel) {
+        if (!requestedTravel.isFinite()) return@LaunchedEffect
+        val layoutInfo = listState.layoutInfo
+        val totalItems = layoutInfo.totalItemsCount
+        if (totalItems <= 0) return@LaunchedEffect
+        val viewportSize = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1)
+        val contentPadding = layoutInfo.beforeContentPadding + layoutInfo.afterContentPadding
+        val fallbackSize = itemSizes.fallbackSize(viewportSize)
+        val totalHeight =
+            (itemSizes.estimatedContentHeight(totalItems, fallbackSize) + contentPadding)
+                .coerceAtLeast(1)
+        val maxScrollOffset = (totalHeight - viewportSize).coerceAtLeast(0)
+        val track = scrollbarState.thumbTrackSizePercent
+        val fraction = if (track > 0f) (requestedTravel / track).coerceIn(0f, 1f) else 0f
+        if (fraction <= 0f) {
+            listState.requestScrollToItem(0, 0)
+        } else {
+            val target = itemSizes.itemAtOffset(
+                targetScrollOffset = (maxScrollOffset * fraction).roundToInt(),
+                totalItems = totalItems,
+                fallbackSize = fallbackSize,
+            )
+            listState.requestScrollToItem(target.first, target.second)
+        }
+    }
+
+    if (enabled && scrollable) {
+        FastScrollbar(
+            modifier = modifier,
+            state = scrollbarState,
+            scrollInProgress = listState.isScrollInProgress,
+            gutterWidth = gutterWidth,
+            onThumbMoved = { requestedTravel = it },
+        )
+    }
+}

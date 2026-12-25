@@ -8,7 +8,6 @@ group = property("GROUP").toString()
 version = property("VERSION").toString()
 
 kotlin {
-    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
     wasmJs {
         browser()
         binaries.executable()
@@ -17,6 +16,8 @@ kotlin {
     sourceSets {
         wasmJsMain.dependencies {
             implementation(projects.client)
+            implementation(projects.exts.kmplayer)
+            implementation(projects.exts.offline)
         }
     }
 }

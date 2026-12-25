@@ -48,11 +48,13 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.brahmkshatriya.echo.app.platform.LyricsMinAlpha
+import dev.brahmkshatriya.echo.app.platform.LYRICS_MIN_ALPHA
 import dev.brahmkshatriya.echo.app.platform.VariableText
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerVisualsActive
@@ -226,6 +228,86 @@ fun Modifier.lyricsItemViewport(itemTopPx: () -> Float, viewportHeightPx: () -> 
         }
     }
 
+internal class LyricsGlyphMetrics(
+    val xPositions: FloatArray,
+    val rightPositions: FloatArray,
+    val baselines: FloatArray,
+)
+
+@Composable
+internal fun rememberLyricsGlyphMetrics(
+    text: String,
+    layout: TextLayoutResult,
+    singleLine: Boolean = false,
+): LyricsGlyphMetrics = remember(text, layout, singleLine) {
+    val xPositions = FloatArray(text.length) { index ->
+        layout.getHorizontalPosition(index, usePrimaryDirection = true)
+    }
+    val rightPositions = FloatArray(text.length) { index ->
+        layout.getBoundingBox(index).right
+    }
+    val baselines = if (singleLine) {
+        val baseline = layout.getLineBaseline(0)
+        FloatArray(text.length) { baseline }
+    } else {
+        FloatArray(text.length) { index ->
+            layout.getLineBaseline(layout.getLineForOffset(index))
+        }
+    }
+    LyricsGlyphMetrics(xPositions, rightPositions, baselines)
+}
+
+@Composable
+private fun FullLyricsLineContainer(
+    line: TimedLyricsLine,
+    lineLayout: FullLyricsLineLayout,
+    alpha: () -> Float,
+    lyricColor: Color,
+    textAlign: TextAlign,
+    translations: List<Translation>,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val interactionSource = remember(line) { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val interactionAlpha by animateFloatAsState(
+        targetValue = when {
+            isPressed -> 0.12f
+            isHovered -> 0.08f
+            else -> 0f
+        },
+        animationSpec = tween(120),
+    )
+    val rowHeight = with(LocalDensity.current) { lineLayout.heightPx.toDp() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(rowHeight)
+            .background(lyricColor.copy(alpha = interactionAlpha), RoundedCornerShape(8.dp))
+            .graphicsLayer { this.alpha = alpha() }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(FullLyricsLinePadding),
+        verticalArrangement = Arrangement.spacedBy(FullLyricsAuxiliaryGap),
+    ) {
+        content()
+        translations.forEach { translation ->
+            Text(
+                text = translation.text,
+                modifier = Modifier.fillMaxWidth(),
+                style = typography.bodyLarge,
+                fontWeight = FontWeight.Normal,
+                textAlign = textAlign,
+                color = lyricColor.copy(alpha = 0.78f),
+            )
+        }
+    }
+}
+
 @Composable
 fun FullTimedLyricsLine(
     timingIndex: LyricsTimingIndex,
@@ -239,42 +321,22 @@ fun FullTimedLyricsLine(
 ) {
     val line = lineTiming.line
     val bloomStrength = rememberLyricsBloomStrength()
-    val lineEmphasis =
-        animateFloatAsState(
-            targetValue = if (isActive || isPast) 1f else 0f,
-            animationSpec = tween(360, easing = FastOutSlowInEasing),
-        )
-    val lyricColor = colorScheme.onSurface
-    val interactionSource = remember(line) { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val interactionAlpha by
-    animateFloatAsState(
-        targetValue =
-            when {
-                isPressed -> 0.12f
-                isHovered -> 0.08f
-                else -> 0f
-            },
-        animationSpec = tween(120),
+    val lineEmphasis = animateFloatAsState(
+        targetValue = if (isActive || isPast) 1f else 0f,
+        animationSpec = tween(360, easing = FastOutSlowInEasing),
     )
+    val lyricColor = colorScheme.onSurface
     val lineText = lineTiming.text
     val textAlign = line.position.textAlign
 
-    val rowHeight = with(LocalDensity.current) { lineLayout.heightPx.toDp() }
-    Column(
-        modifier =
-            Modifier.fillMaxWidth()
-                .height(rowHeight)
-                .background(lyricColor.copy(alpha = interactionAlpha), RoundedCornerShape(8.dp))
-                .graphicsLayer { alpha = 0.32f + 0.68f * lineEmphasis.value }
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick,
-                )
-                .padding(FullLyricsLinePadding),
-        verticalArrangement = Arrangement.spacedBy(FullLyricsAuxiliaryGap),
+    FullLyricsLineContainer(
+        line = line,
+        lineLayout = lineLayout,
+        alpha = { 0.32f + 0.68f * lineEmphasis.value },
+        lyricColor = lyricColor,
+        textAlign = textAlign,
+        translations = line.translations,
+        onClick = onClick,
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             val density = LocalDensity.current
@@ -285,112 +347,94 @@ fun FullTimedLyricsLine(
             if (lineText.isNotEmpty()) {
                 // The peak spans line boundaries. Upcoming and completed rows
                 // must use the same variable font to show both sides of its trail.
-                val peakBounds =
-                    remember(lineTiming) {
-                        val radius = lineText.lastIndex / 4f
-                        val positions = lineTiming.globalGlyphPositions
-                        (positions.minOrNull()!! - radius)..(positions.maxOrNull()!! + radius)
-                    }
-                val peakRegion by
-                rememberLyricsStructure(timingIndex, timelineState, positionMs, peakBounds) {
-                    val peak =
-                        timingIndex.peakPositionAt(
-                            positionMs.value,
-                            timelineState.durationMs.toLong(),
-                        ) ?: 0f
+                val peakBounds = remember(lineTiming) {
+                    val radius = lineText.lastIndex / 4f
+                    val positions = lineTiming.globalGlyphPositions
+                    (positions.minOrNull()!! - radius)..(positions.maxOrNull()!! + radius)
+                }
+                val peakRegion by rememberLyricsStructure(timingIndex, timelineState, positionMs, peakBounds) {
+                    val peak = timingIndex.peakPositionAt(
+                        positionMs.value,
+                        timelineState.durationMs.toLong(),
+                    ) ?: 0f
                     when {
                         peak < peakBounds.start -> LyricsLinePeakRegion.Before
                         peak > peakBounds.endInclusive -> LyricsLinePeakRegion.After
                         else -> LyricsLinePeakRegion.Within
                     }
                 }
-                val peakPosition =
-                    remember(timingIndex, timelineState, positionMs, peakBounds, peakRegion) {
-                        when (peakRegion) {
-                            // Fixed positions beyond the wave preserve the same
-                            // weight/roundness without redrawing distant lines each frame.
-                            LyricsLinePeakRegion.Before -> {
-                                { peakBounds.start - 1f }
-                            }
-
-                            LyricsLinePeakRegion.After -> {
-                                { peakBounds.endInclusive + 1f }
-                            }
-
-                            LyricsLinePeakRegion.Within -> {
-                                {
-                                    timingIndex.peakPositionAt(
-                                        positionMs.value,
-                                        timelineState.durationMs.toLong(),
-                                    )
-                                }
-                            }
+                val peakPosition = remember(timingIndex, timelineState, positionMs, peakBounds, peakRegion) {
+                    when (peakRegion) {
+                        // Fixed positions beyond the wave preserve the same
+                        // weight/roundness without redrawing distant lines each frame.
+                        LyricsLinePeakRegion.Before -> {
+                            { peakBounds.start - 1f }
                         }
-                    }
-                val revealPosition =
-                    remember(lineTiming, positionMs, isPast, lineText) {
-                        derivedStateOf {
-                            // Before the first word this is already zero, so the
-                            // reveal never jumps backward when the row activates.
-                            if (isPast) lineText.length.toFloat()
-                            else lineTiming.revealPositionAt(positionMs.value)
+
+                        LyricsLinePeakRegion.After -> {
+                            { peakBounds.endInclusive + 1f }
                         }
-                    }
-                val horizontalRevealPosition = remember(revealPosition) { { revealPosition.value } }
-                val bloom =
-                    remember(lineTiming, positionMs, isActive, isPast, bloomStrength, lyricColor) {
-                        if (isActive && !isPast) {
+
+                        LyricsLinePeakRegion.Within -> {
                             {
-                                val strength = bloomStrength.value
-                                if (strength <= 0.001f) null
-                                else
-                                    lineTiming.bloomAt(positionMs.value, fullLyrics = true)?.let {
-                                        it.copy(strength = it.strength * strength, color = lyricColor)
-                                    }
+                                timingIndex.peakPositionAt(
+                                    positionMs.value,
+                                    timelineState.durationMs.toLong(),
+                                )
                             }
-                        } else null
-                    }
-                val glyphXPositions =
-                    remember(lineText, referenceLayout) {
-                        FloatArray(lineText.length) { index ->
-                            referenceLayout.getHorizontalPosition(index, usePrimaryDirection = true)
                         }
                     }
-                val glyphRightPositions =
-                    remember(lineText, referenceLayout) {
-                        FloatArray(lineText.length) { index ->
-                            referenceLayout.getBoundingBox(index).right
-                        }
+                }
+                val revealPosition = remember(lineTiming, positionMs, isPast, lineText) {
+                    derivedStateOf {
+                        // Before the first word this is already zero, so the
+                        // reveal never jumps backward when the row activates.
+                        if (isPast) lineText.length.toFloat()
+                        else lineTiming.revealPositionAt(positionMs.value)
                     }
-                val glyphBaselines =
-                    remember(lineText, referenceLayout) {
-                        FloatArray(lineText.length) { index ->
-                            referenceLayout.getLineBaseline(referenceLayout.getLineForOffset(index))
+                }
+                val horizontalRevealPosition = remember(revealPosition) { { revealPosition.value } }
+                val bloom = remember(lineTiming, positionMs, isActive, isPast, bloomStrength, lyricColor) {
+                    if (isActive && !isPast) {
+                        {
+                            val strength = bloomStrength.value
+                            if (strength <= 0.001f) null
+                            else lineTiming.bloomAt(positionMs.value, fullLyrics = true)?.let {
+                                it.copy(strength = it.strength * strength, color = lyricColor)
+                            }
                         }
+                    } else {
+                        null
                     }
+                }
+                val glyphMetrics = rememberLyricsGlyphMetrics(
+                    text = lineText,
+                    layout = referenceLayout,
+                )
 
                 VariableText(
                     modifier = Modifier.fillMaxWidth().height(textHeight),
                     text = lineText,
                     peakPosition = peakPosition,
-                    glyphXPositions = glyphXPositions,
-                    glyphBaselines = glyphBaselines,
+                    glyphXPositions = glyphMetrics.xPositions,
+                    glyphBaselines = glyphMetrics.baselines,
                     glyphPeakPositions = lineTiming.globalGlyphPositions,
-                    glyphRightPositions = glyphRightPositions,
+                    glyphRightPositions = glyphMetrics.rightPositions,
                     // Use the same progress for both fades: the upcoming base
                     // stays at 32%, then brightens continuously as words reveal.
                     horizontalRevealPosition = horizontalRevealPosition,
                     bloom = bloom,
-                    unrevealedAlpha = { 1f - (1f - LyricsMinAlpha) * lineEmphasis.value },
+                    unrevealedAlpha = { 1f - (1f - LYRICS_MIN_ALPHA) * lineEmphasis.value },
                     color = lyricColor,
                     fontSize = typography.headlineMedium.fontSize,
                 )
-            } else
+            } else {
                 Text(
                     text = lineText,
                     modifier = Modifier.fillMaxWidth().height(textHeight),
                     style = referenceStyle,
                 )
+            }
         }
 
         line.backgroundVocals
@@ -405,16 +449,6 @@ fun FullTimedLyricsLine(
                     color = lyricColor.copy(alpha = 0.72f),
                 )
             }
-        line.translations.forEach { translation ->
-            Text(
-                text = translation.text,
-                modifier = Modifier.fillMaxWidth(),
-                style = typography.bodyLarge,
-                fontWeight = FontWeight.Normal,
-                textAlign = textAlign,
-                color = lyricColor.copy(alpha = 0.78f),
-            )
-        }
     }
 }
 
@@ -429,8 +463,7 @@ fun FullLineLyricsLine(
 ) {
     val line = lineTiming.line
     val textAlign = line.position.textAlign
-    val lineAlpha by
-    animateFloatAsState(
+    val lineAlpha = animateFloatAsState(
         targetValue = if (isActive || isPast) 1f else 0.32f,
         animationSpec = tween(360, easing = FastOutSlowInEasing),
     )
@@ -452,34 +485,15 @@ fun FullLineLyricsLine(
             drawContent()
         }
     } else Modifier
-    val interactionSource = remember(line) { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val interactionAlpha by
-    animateFloatAsState(
-        targetValue =
-            when {
-                isPressed -> 0.12f
-                isHovered -> 0.08f
-                else -> 0f
-            },
-        animationSpec = tween(120),
-    )
 
-    val rowHeight = with(LocalDensity.current) { lineLayout.heightPx.toDp() }
-    Column(
-        modifier =
-            Modifier.fillMaxWidth()
-                .height(rowHeight)
-                .background(lyricColor.copy(alpha = interactionAlpha), RoundedCornerShape(8.dp))
-                .graphicsLayer { alpha = lineAlpha }
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick,
-                )
-                .padding(FullLyricsLinePadding),
-        verticalArrangement = Arrangement.spacedBy(FullLyricsAuxiliaryGap),
+    FullLyricsLineContainer(
+        line = line,
+        lineLayout = lineLayout,
+        alpha = { lineAlpha.value },
+        lyricColor = lyricColor,
+        textAlign = textAlign,
+        translations = line.translations,
+        onClick = onClick,
     ) {
         Text(
             text = lineTiming.text,
@@ -489,15 +503,5 @@ fun FullLineLyricsLine(
             fontWeight = FontWeight.Normal,
             textAlign = textAlign,
         )
-        line.translations.forEach { translation ->
-            Text(
-                text = translation.text,
-                modifier = Modifier.fillMaxWidth(),
-                style = typography.bodyLarge,
-                fontWeight = FontWeight.Normal,
-                textAlign = textAlign,
-                color = lyricColor.copy(alpha = 0.78f),
-            )
-        }
     }
 }

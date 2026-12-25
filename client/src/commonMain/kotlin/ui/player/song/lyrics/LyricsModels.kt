@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.app.ui.player.song.lyrics
 
 import androidx.compose.runtime.Immutable
+import dev.brahmkshatriya.echo.models.Lyrics as ExtLyrics
 
 @Immutable
 sealed interface Lyrics {
@@ -56,3 +57,48 @@ data class TimedToken(
 
 @Immutable
 data class Translation(val language: String, val text: String)
+
+data class LyricsSelectionItem(
+    val title: String,
+    val subtitle: String,
+    val extension: String,
+    val lyrics: Lyrics,
+    internal val mediaUri: String,
+    val timingIndex: LyricsTimingIndex? = null,
+    val lyricsExtensionId: String = "",
+    val lyricsId: String = "",
+    internal val rawLyrics: ExtLyrics? = null,
+) {
+    val selectionKey: String
+        get() = if (lyricsExtensionId.isNotEmpty() || lyricsId.isNotEmpty()) {
+            "$lyricsExtensionId:$lyricsId"
+        } else {
+            "$extension:$title:$subtitle"
+        }
+
+    // Crossfades key their retained content by this item. Hash the small source metadata,
+    // not every token in a word-synced song, when looking up that content on the UI thread.
+    override fun hashCode(): Int {
+        var result = title.hashCode()
+        result = 31 * result + subtitle.hashCode()
+        result = 31 * result + extension.hashCode()
+        result = 31 * result + lyricsExtensionId.hashCode()
+        result = 31 * result + lyricsId.hashCode()
+        return result
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other != null &&
+                this::class == other::class &&
+                other is LyricsSelectionItem &&
+                title == other.title &&
+                subtitle == other.subtitle &&
+                extension == other.extension &&
+                lyricsExtensionId == other.lyricsExtensionId &&
+                lyricsId == other.lyricsId &&
+                lyrics == other.lyrics &&
+                timingIndex == other.timingIndex &&
+                mediaUri == other.mediaUri
+            )
+}

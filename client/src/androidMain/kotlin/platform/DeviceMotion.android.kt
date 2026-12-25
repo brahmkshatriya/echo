@@ -28,9 +28,9 @@ internal actual fun rememberDeviceMotion(enabled: Boolean): State<DeviceMotion> 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 filter.update(
-                    (event.values[0] / StandardGravity).toFloat(),
-                    (event.values[1] / StandardGravity).toFloat(),
-                    (event.values[2] / StandardGravity).toFloat(),
+                    (event.values[0] / STANDARD_GRAVITY).toFloat(),
+                    (event.values[1] / STANDARD_GRAVITY).toFloat(),
+                    (event.values[2] / STANDARD_GRAVITY).toFloat(),
                     event.timestamp / 1_000_000_000.0,
                     (view.display?.rotation ?: 0) * 90,
                 )?.let { motion.value = it }

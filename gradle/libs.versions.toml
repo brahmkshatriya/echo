@@ -1,11 +1,21 @@
 [versions]
 kotlin = "2.5.0"
 agp = "9.5.3"
-compose = "1.13.0"
-composeNative = "1.13.0"
+compose = "1.14.0-alpha01"
+composeNative = "1.14.0-alpha02"
 androidxLifecycle = "2.11.0"
-landscapist = "2.13.5"
-kmplayer = "0.2.6"
+landscapist = "2.13.6"
+kmplayer = "0.2.9"
+wasmtime = "0.4.5"
+webview = "0.3.7"
+kmpstorage = "0.2.0"
+knetworkquality = "0.1.0"
+linkOpener = "0.1.1"
+runtimeLoader = "0.2.2"
+ktor = "3.6.3"
+kotlinxCoroutines = "1.11.0"
+kotlinxSerialization = "1.13.0"
+kotlinxIo = "0.9.3"
 
 #noinspection UnusedVersionCatalogEntry
 compileSdk = "37.2"
@@ -15,8 +25,39 @@ minSdk = "24"
 [libraries]
 kmplayer-core = { module = "dev.brahmkshatriya.kmplayer:kmplayer", version.ref = "kmplayer" }
 kmplayer-compose = { module = "dev.brahmkshatriya.kmplayer:kmplayer-compose", version.ref = "kmplayer" }
-kmedia-notification = { module = "dev.brahmkshatriya.kmedianotification:lib", version = "0.1.2" }
-kaudio-output = { module = "dev.brahmkshatriya.kaudiooutput:lib", version = "0.1.1" }
+kmedia-notification = { module = "dev.brahmkshatriya.kmedianotification:lib", version = "0.1.4" }
+kaudio-output = { module = "dev.brahmkshatriya.kaudiooutput:lib", version = "0.1.2" }
+wasmtime-lib = { module = "dev.brahmkshatriya.wasmtime:lib", version.ref = "wasmtime" }
+wasmtime-guest-runtime = { module = "dev.brahmkshatriya.wasmtime:guest-runtime", version.ref = "wasmtime" }
+wasmtime-gradle-plugin = { module = "dev.brahmkshatriya.wasmtime:wasmtime-kmp-gradle-plugin", version.ref = "wasmtime" }
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+kotlin-serialization-plugin = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }
+webview-core = { module = "dev.brahmkshatriya.webview:webview-core", version.ref = "webview" }
+webview-compose = { module = "dev.brahmkshatriya.webview:webview-compose", version.ref = "webview" }
+kmpstorage = { module = "dev.brahmkshatriya.kmpstorage:lib", version.ref = "kmpstorage" }
+kmpstorage-db = { module = "dev.brahmkshatriya.kmpstorage:db", version.ref = "kmpstorage" }
+knetworkquality = { module = "dev.brahmkshatriya.knetworkquality:lib", version.ref = "knetworkquality" }
+link-opener = { module = "dev.brahmkshatriya.linkopener:lib", version.ref = "linkOpener" }
+runtime-loader = { module = "dev.brahmkshatriya.runtimeloader:runtime-loader", version.ref = "runtimeLoader" }
+runtime-loader-gradle-plugin = { module = "dev.brahmkshatriya.runtimeloader:runtime-loader-gradle-plugin", version.ref = "runtimeLoader" }
+
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
+kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinxSerialization" }
+kotlinx-serialization-cbor = { module = "org.jetbrains.kotlinx:kotlinx-serialization-cbor", version.ref = "kotlinxSerialization" }
+kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.ref = "kotlinxIo" }
+
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-http = { module = "io.ktor:ktor-http", version.ref = "ktor" }
+ktor-utils = { module = "io.ktor:ktor-utils", version.ref = "ktor" }
+ktor-io = { module = "io.ktor:ktor-io", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+ktor-client-curl = { module = "io.ktor:ktor-client-curl", version.ref = "ktor" }
+ktor-client-js = { module = "io.ktor:ktor-client-js", version.ref = "ktor" }
+ktor-client-winhttp = { module = "io.ktor:ktor-client-winhttp", version.ref = "ktor" }
+ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+ktor-network = { module = "io.ktor:ktor-network", version.ref = "ktor" }
+ktorwasi-client-wasi = { module = "dev.brahmkshatriya.ktorwasi:ktor-client-wasi", version.ref = "ktor" }
+ktorwasi-network = { module = "dev.brahmkshatriya.ktorwasi:ktor-network", version.ref = "ktor" }
 
 compose-foundation = { module = "dev.brahmkshatriya.compose.foundation:foundation", version.ref = "composeNative" }
 compose-material3 = { module = "dev.brahmkshatriya.compose.material3:material3", version.ref = "composeNative" }
@@ -38,9 +79,9 @@ landscapist-palette = { module = "dev.brahmkshatriya.landscapist:landscapist-pal
 materialKolor = { module = "dev.brahmkshatriya.material-kolor:material-kolor-material3", version = "6.1.1" }
 hypnoticcanvas = { module = "dev.brahmkshatriya.hypnoticcanvas:lib", version = "1.0.8" }
 kmpalette = { module = "dev.brahmkshatriya.palette:core", version = "4.0.2" }
-kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.13.0" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 
-androidx-activity-compose = { module = "androidx.activity:activity-compose", version = "1.13.0" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version = "1.13.1" }
 compose-native-desktop = { module = "dev.brahmkshatriya.compose.desktop:desktop-native", version.ref = "composeNative" }
 
 
@@ -49,6 +90,10 @@ compose = ["compose-runtime", "compose-foundation", "compose-components-resource
 landscapist = ["landscapist-image", "landscapist-animation", "landscapist-placeholder", "landscapist-palette"]
 parsing = ["kotlinx-serialization-json"]
 lifecycle = ["androidx-lifecycle-viewmodelCompose", "androidx-lifecycle-runtimeCompose"]
+ktor-client = ["ktor-client-core", "ktor-http", "ktor-utils", "ktor-io"]
+playback = ["kaudio-output", "kmedia-notification"]
+kmplayer = ["kmplayer-core", "kmplayer-compose"]
+webview = ["webview-core", "webview-compose"]
 
 
 [plugins]
@@ -64,3 +109,5 @@ androidApplication = { id = "com.android.application", version.ref = "agp" }
 kotlinAndroid = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 
 composeNative = { id = "dev.brahmkshatriya.compose", version.ref = "composeNative" }
+wasmtimeHost = { id = "dev.brahmkshatriya.wasmtime.host", version.ref = "wasmtime" }
+runtimeLoaderHost = { id = "dev.brahmkshatriya.runtime-loader.host", version.ref = "runtimeLoader" }

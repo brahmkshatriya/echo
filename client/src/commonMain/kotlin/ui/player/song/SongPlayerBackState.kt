@@ -33,10 +33,13 @@ internal class SongPlayerBackState(
         private set
     private var startOffset = 0f
     private var animation: Job? = null
+    private var settleToken = 0L
 
     private fun begin(pager: SongPlayerPagerState) {
         if (active && !committed) return
+        settleToken++
         animation?.cancel()
+        animation = null
         startOffset = pager.visualOffset
         pager.previewBackScroll(startOffset)
         active = true
@@ -58,12 +61,15 @@ internal class SongPlayerBackState(
 
     fun cancel(pager: SongPlayerPagerState) {
         if (!active || committed) return
+        settleToken++
         animation?.cancel()
-        settle(pager, startOffset / pager.heroHeightPx)
+        animation = null
+        settle(pager, startOffset / pager.heroHeightPx.coerceAtLeast(1f))
     }
 
     private fun settle(pager: SongPlayerPagerState, target: Float, list: LazyListState? = null) {
         val visibleOffset = pager.visualOffset.coerceIn(0f, pager.heroHeightPx)
+        val token = ++settleToken
         animation = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 pager.scroll {
@@ -75,9 +81,12 @@ internal class SongPlayerBackState(
                     list?.requestScrollToItem(0)
                 }
             } finally {
-                pager.clearBackScroll()
-                active = false
-                committed = false
+                if (settleToken == token) {
+                    pager.clearBackScroll()
+                    active = false
+                    committed = false
+                    animation = null
+                }
             }
         }
     }

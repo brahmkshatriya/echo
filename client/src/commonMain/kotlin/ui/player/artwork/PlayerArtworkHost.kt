@@ -5,12 +5,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.runtime.Composable
@@ -19,13 +20,17 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,6 +46,9 @@ import com.skydoves.landscapist.core.scheduler.DecodePriority
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.MediaKind
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
+import dev.brahmkshatriya.echo.app.ui.components.LocalMultiPaneAnimationTracker
+import dev.brahmkshatriya.echo.app.ui.components.MultiPaneAnimationTracker
 import kotlinx.coroutines.CancellationException
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
 import dev.brahmkshatriya.echo.app.ui.player.PlayerItemHost
@@ -53,51 +61,102 @@ import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerSurfaceContainerProgress
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemBackgroundColor
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import dev.brahmkshatriya.echo.app.ui.theme.animateThemeChanges
+import dev.brahmkshatriya.echo.app.ui.theme.LocalIsDarkTheme
 import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerColorSource
 import dev.brahmkshatriya.echo.app.ui.theme.LocalAmoledEnabled
 import dev.brahmkshatriya.echo.app.ui.theme.PlayerColorSource
 import dev.brahmkshatriya.echo.app.ui.theme.withAmoledSurfaces
 import dev.brahmkshatriya.echo.app.ui.theme.ShaderBG
+import echo.client.generated.resources.Res
+import echo.client.generated.resources.ic_music
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
 
-const val MaxPlayerArtworkSize = 424
+const val MAX_PLAYER_ARTWORK_SIZE = 424
 
 /** Adjacent pages and visible pages use the same deduplicated preparation job. */
 @Composable
 fun PreloadAdjacentArtwork(pagerState: PagerState, controls: PlayerSession) {
     val store = LocalPlaybackComponent.current.artwork
-    val dark = isSystemInDarkTheme()
+    val dark = LocalIsDarkTheme.current
     val mode = LocalSongItemTheme.current.value
     val generateTheme = LocalPlayerColorSource.current.value == PlayerColorSource.CoverArt
     val surfaceScheme = LocalAppTargetColorScheme.current
         .takeIf { mode == SongItemTheme.Surface && generateTheme }
-    val size = with(LocalDensity.current) { MaxPlayerArtworkSize.dp.roundToPx().coerceAtLeast(1) }
+    val size = with(LocalDensity.current) { MAX_PLAYER_ARTWORK_SIZE.dp.roundToPx().coerceAtLeast(1) }
     LaunchedEffect(pagerState, controls, store, size, dark, surfaceScheme, generateTheme, mode) {
         snapshotFlow { pagerState.settledPage to controls.playbackOrder }
             .collectLatest { [page, order] ->
-                coroutineScope {
-                    listOf(page - 1, page + 1).mapNotNull(order::getOrNull).forEach { entry ->
-                        launch {
-                            val media = controls.mediaFor(entry) ?: return@launch
-                            val model = media.artworkUri ?: return@launch
-                            try {
-                                store.prepare(
-                                    model, size, dark, DecodePriority.LOW,
-                                    surfaceScheme.takeIf { media.kind == MediaKind.Audio },
-                                    generateTheme = generateTheme,
-                                    prepareFluidBackground = mode == SongItemTheme.Shader && media.kind == MediaKind.Audio,
-                                )
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                println("PLAYER ARTWORK PREFETCH FAILED: $error")
-                            }
-                        }
-                    }
-                }
+                preloadAdjacentEntries(
+                    page = page,
+                    order = order,
+                    controls = controls,
+                    store = store,
+                    size = size,
+                    dark = dark,
+                    surfaceScheme = surfaceScheme,
+                    generateTheme = generateTheme,
+                    mode = mode,
+                )
             }
+    }
+}
+
+private suspend fun preloadAdjacentEntries(
+    page: Int,
+    order: List<Int>,
+    controls: PlayerSession,
+    store: PlayerArtworkStore,
+    size: Int,
+    dark: Boolean,
+    surfaceScheme: ColorScheme?,
+    generateTheme: Boolean,
+    mode: SongItemTheme,
+) = coroutineScope {
+    listOf(page - 1, page + 1).mapNotNull(order::getOrNull).forEach { entry ->
+        launch {
+            preloadArtworkEntry(
+                controls = controls,
+                store = store,
+                entry = entry,
+                size = size,
+                dark = dark,
+                surfaceScheme = surfaceScheme,
+                generateTheme = generateTheme,
+                mode = mode,
+            )
+        }
+    }
+}
+
+private suspend fun preloadArtworkEntry(
+    controls: PlayerSession,
+    store: PlayerArtworkStore,
+    entry: Int,
+    size: Int,
+    dark: Boolean,
+    surfaceScheme: ColorScheme?,
+    generateTheme: Boolean,
+    mode: SongItemTheme,
+) {
+    val media = controls.mediaFor(entry) ?: return
+    val model = media.artworkUri ?: return
+    try {
+        store.prepare(
+            model = model,
+            size = size,
+            dark = dark,
+            priority = DecodePriority.LOW,
+            surfaceScheme = surfaceScheme.takeIf { media.kind == MediaKind.Audio },
+            generateTheme = generateTheme,
+            prepareFluidBackground = mode == SongItemTheme.Shader && media.kind == MediaKind.Audio,
+        )
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        println("PLAYER ARTWORK PREFETCH FAILED: $error")
     }
 }
 
@@ -105,15 +164,18 @@ fun PreloadAdjacentArtwork(pagerState: PagerState, controls: PlayerSession) {
 @Composable
 fun rememberPlayerArtwork(
     model: String?,
-    maxSize: Dp = MaxPlayerArtworkSize.dp,
+    maxSize: Dp = MAX_PLAYER_ARTWORK_SIZE.dp,
     surfaceScheme: ColorScheme? = null,
     generateTheme: Boolean = true,
     prepareFluidBackground: Boolean = false,
 ): PreparedPlayerArtwork? {
     val store = LocalPlaybackComponent.current.artwork
-    val dark = isSystemInDarkTheme()
+    val dark = LocalIsDarkTheme.current
     val preview = LocalInspectionMode.current
     val size = with(LocalDensity.current) { maxSize.roundToPx().coerceAtLeast(1) }
+    var retainedModel by remember(store) { mutableStateOf<String?>(null) }
+    var retainedPrepared by remember(store) { mutableStateOf<PreparedPlayerArtwork?>(null) }
+    var failedModel by remember(store) { mutableStateOf<String?>(null) }
     DisposableEffect(store, model) {
         if (model != null) store.retain(model)
         onDispose { if (model != null) store.release(model) }
@@ -126,9 +188,13 @@ fun rememberPlayerArtwork(
         preview,
         surfaceScheme,
         generateTheme,
-        prepareFluidBackground
+        prepareFluidBackground,
     ) {
-        if (model == null || preview) return@LaunchedEffect
+        if (model == null || preview) {
+            failedModel = null
+            return@LaunchedEffect
+        }
+        if (failedModel == model) failedModel = null
         try {
             store.prepare(
                 model, size, dark, surfaceScheme = surfaceScheme, generateTheme = generateTheme,
@@ -137,10 +203,52 @@ fun rememberPlayerArtwork(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            failedModel = model
             println("PLAYER ARTWORK FAILED: $error")
         }
     }
-    return model?.let { store[it] }
+    val current = model?.let { store[it] }
+    val loadFailed = model != null && failedModel == model
+    val resolved = resolveRetainedPreparedArtwork(
+        model = model,
+        current = current,
+        retainedModel = retainedModel,
+        retained = retainedPrepared,
+        loadFailed = loadFailed,
+    )
+    SideEffect {
+        when {
+            model == null || loadFailed -> {
+                retainedModel = null
+                retainedPrepared = null
+            }
+            current?.bitmap != null -> {
+                retainedModel = model
+                retainedPrepared = resolved
+            }
+        }
+    }
+    return resolved
+}
+
+private fun resolveRetainedPreparedArtwork(
+    model: String?,
+    current: PreparedPlayerArtwork?,
+    retainedModel: String?,
+    retained: PreparedPlayerArtwork?,
+    loadFailed: Boolean,
+): PreparedPlayerArtwork? {
+    if (model == null) return null
+    if (current?.bitmap == null) {
+        return if (loadFailed) null else retained
+    }
+    if (retained == null || retainedModel != model) return current
+    return current.copy(
+        palette = current.palette ?: retained.palette,
+        themes = if (current.themes.isEmpty()) retained.themes else retained.themes + current.themes,
+        fluidBitmap = current.fluidBitmap ?: retained.fluidBitmap,
+        lightFluidBitmap = current.lightFluidBitmap ?: retained.lightFluidBitmap,
+    )
 }
 
 @Composable
@@ -160,7 +268,7 @@ fun PlayerArtworkHost(
     val appTargetScheme = LocalAppTargetColorScheme.current ?: appScheme
     val useArtworkColors = LocalPlayerColorSource.current.value == PlayerColorSource.CoverArt
     val amoled = LocalAmoledEnabled.current.value
-    val dark = isSystemInDarkTheme()
+    val dark = LocalIsDarkTheme.current
     val surfaceScheme = appTargetScheme
         .takeIf { themeMode == SongItemTheme.Surface && useArtworkColors }
     val prepared = rememberPlayerArtwork(
@@ -190,6 +298,7 @@ fun PlayerArtworkHost(
         }
     val favouriteAccent = theme?.favouriteAccent ?: appScheme.tertiary
     val sheet = LocalPlayerSheet.current
+    val multiPaneAnimationTracker = LocalMultiPaneAnimationTracker.current
     // Choose motion when the palette changes, not when the sheet moves. Recreating the
     // displayed ColorScheme on every open/close invalidates all themed player controls.
     val animateArtworkColors = remember(scheme, sheet) {
@@ -199,16 +308,21 @@ fun PlayerArtworkHost(
     // for every intermediate palette color while the compact player is shown.
     // Keep the theme's animation state mounted across sheet transitions. Switching
     // between animated/raw schemes recreates every color animation as the sheet opens.
-    val animatedScheme =
+    val animatedScheme = if (useArtworkColors) {
         animateThemeChanges(scheme, animate = theme != null && animateArtworkColors)
+    } else {
+        null
+    }
     // Follow the app theme directly while artwork is missing, including live theme changes.
     val baseDisplayedScheme = when {
         theme == null && normalizeAppContainer -> remember(appScheme, dark) {
             appScheme.withPlayerPrimaryContainer(dark)
         }
 
-        theme == null -> appScheme
-        themeMode == SongItemTheme.Surface -> appScheme.withArtworkAccents(animatedScheme)
+        theme == null || animatedScheme == null -> appScheme
+        themeMode == SongItemTheme.Surface -> remember(appScheme, animatedScheme) {
+            appScheme.withArtworkAccents(animatedScheme)
+        }
         else -> animatedScheme
     }
     val displayedScheme = remember(baseDisplayedScheme, themeMode) {
@@ -233,6 +347,18 @@ fun PlayerArtworkHost(
                 pageAmount * expansion
             }
         }
+    val showShaderBackground = coloredBackground && themeMode == SongItemTheme.Shader && backgroundActive
+    val shaderBackground: (@Composable () -> Unit)? = if (showShaderBackground) {
+        {
+            PlayerArtworkShaderBackground(
+                fluidArtwork = fluidArtwork,
+                useArtworkColors = useArtworkColors,
+                sheet = sheet,
+                multiPaneAnimationTracker = multiPaneAnimationTracker,
+                backgroundTransitionActive = backgroundTransitionActive,
+            )
+        }
+    } else null
     CompositionLocalProvider(
         LocalPlayerItemTheme provides themeMode,
         LocalPlayerSurfaceContainerProgress provides surfaceContainerProgress,
@@ -245,22 +371,7 @@ fun PlayerArtworkHost(
                 outlineColor =
                     if (coloredBackground && themeMode != SongItemTheme.Surface)
                         colorScheme.primary.copy(alpha = 0.1f) else null,
-                backgroundContent = if (coloredBackground && themeMode == SongItemTheme.Shader && backgroundActive) {
-                    {
-                        ShaderBG(
-                            colorScheme,
-                            favouriteAccent,
-                            fluidArtwork,
-                            useArtworkColors = useArtworkColors
-                        ) {
-                            val progress = sheet?.progressState?.value ?: 1f
-                            sheet?.isAnimationRunning == true || (progress > 0f && progress < 1f) ||
-                                    (progress < 0f && progress > -1f) ||
-                                    (sheet?.backProgressState?.floatValue
-                                        ?: 0f) > 0f || backgroundTransitionActive()
-                        }
-                    }
-                } else null,
+                backgroundContent = shaderBackground,
             ) {
                 content()
             }
@@ -268,36 +379,57 @@ fun PlayerArtworkHost(
     }
 }
 
-const val PlayerArtworkCrossfadeDurationMs = 250
+@Composable
+private fun PlayerArtworkShaderBackground(
+    fluidArtwork: ImageBitmap?,
+    useArtworkColors: Boolean,
+    sheet: BetterSheet?,
+    multiPaneAnimationTracker: MultiPaneAnimationTracker?,
+    backgroundTransitionActive: () -> Boolean,
+) {
+    ShaderBG(
+        colorScheme = colorScheme,
+        artwork = fluidArtwork,
+        useArtworkColors = useArtworkColors,
+        lowFrameRate = { (sheet?.progressState?.value ?: 1f) <= 0.01f },
+        transitionActive = {
+            val progress = sheet?.progressState?.value ?: 1f
+            sheet?.isAnimationRunning == true ||
+                (progress > 0f && progress < 1f) ||
+                (progress < 0f && progress > -1f) ||
+                (sheet?.backProgressState?.floatValue ?: 0f) > 0f ||
+                multiPaneAnimationTracker?.isAnimating == true ||
+                backgroundTransitionActive()
+        },
+    )
+}
+
+const val PLAYER_ARTWORK_CROSSFADE_DURATION_MS = 250
 
 val LocalPlayerArtwork = staticCompositionLocalOf<ImageBitmap?> { null }
 val LocalPlayerFavouriteAccent = staticCompositionLocalOf { Color(0xFFE47796) }
 
-/** Draw the inset outline as a single stroke; cache its geometry between redraws. */
+/** Draw the inset outline as a single stroke without cache rebuilds on size changes. */
 fun Modifier.grayCoverOutline(
     outlineColor: Color,
     outlineWidth: Dp = 0.5.dp,
     outlineRadius: Dp = 8.dp,
     outlineScale: () -> Float = { 1f },
     outlineRadiusPx: (() -> Float)? = null,
-): Modifier = drawWithCache {
-    val baseStrokeWidth = outlineWidth.toPx().coerceAtLeast(0f)
-    val baseRadius = outlineRadius.toPx()
+): Modifier {
     val color = outlineColor.copy(alpha = 0.5f)
-    onDrawWithContent {
+    return drawWithContent {
         drawContent()
-        // Sheet scaling changes drawing, without recomposing the image subtree.
         val scale = outlineScale().coerceAtLeast(0.001f)
-        val strokeWidth = baseStrokeWidth / scale
+        val strokeWidth = outlineWidth.toPx().coerceAtLeast(0f) / scale
         if (strokeWidth > 0f && size.width > strokeWidth * 2 && size.height > strokeWidth * 2) {
             val inset = strokeWidth / 2f
+            val baseRadius = outlineRadiusPx?.invoke() ?: outlineRadius.toPx()
             drawRoundRect(
                 color = color,
                 topLeft = Offset(inset, inset),
                 size = Size(size.width - strokeWidth, size.height - strokeWidth),
-                cornerRadius = CornerRadius(
-                    ((outlineRadiusPx?.invoke() ?: baseRadius) / scale - inset).coerceAtLeast(0f)
-                ),
+                cornerRadius = CornerRadius((baseRadius / scale - inset).coerceAtLeast(0f)),
                 style = Stroke(width = strokeWidth),
             )
         }
@@ -308,11 +440,16 @@ fun Modifier.grayCoverOutline(
 fun PlayerArtwork(
     contentDescription: String?,
     modifier: Modifier = Modifier,
+    bitmap: ImageBitmap? = LocalPlayerArtwork.current,
     contentScale: ContentScale = ContentScale.Crop,
     outlineWidth: Dp = 0.5.dp,
     outlineRadius: Dp = 4.dp,
     outlineScale: () -> Float = { 1f },
     outlineRadiusPx: (() -> Float)? = null,
+    placeholderContainerColor: Color = playerItemContentColor.copy(alpha = 0.25f),
+    placeholderIconTint: Color = playerItemContentColor.copy(alpha = 0.7f),
+    crossfade: Boolean = true,
+    overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     Box(
         modifier.grayCoverOutline(
@@ -320,22 +457,64 @@ fun PlayerArtwork(
             outlineWidth,
             outlineRadius,
             outlineScale,
-            outlineRadiusPx
-        )
+            outlineRadiusPx,
+        ),
     ) {
-        Crossfade(
-            targetState = LocalPlayerArtwork.current,
-            modifier = Modifier.matchParentSize(),
-            animationSpec = tween(PlayerArtworkCrossfadeDurationMs),
-        ) { bitmap ->
-            if (bitmap != null)
-                Image(
-                    bitmap = bitmap,
+        if (crossfade) {
+            Crossfade(
+                targetState = bitmap,
+                modifier = Modifier.matchParentSize(),
+                animationSpec = tween(PLAYER_ARTWORK_CROSSFADE_DURATION_MS),
+            ) { currentBitmap ->
+                PlayerArtworkLayer(
+                    bitmap = currentBitmap,
                     contentDescription = contentDescription,
-                    modifier = Modifier.fillMaxSize(),
                     contentScale = contentScale,
+                    placeholderContainerColor = placeholderContainerColor,
+                    placeholderIconTint = placeholderIconTint,
                 )
-            else Box(Modifier.fillMaxSize().background(playerItemContentColor.copy(alpha = 0.25f)))
+            }
+        } else {
+            PlayerArtworkLayer(
+                bitmap = bitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                placeholderContainerColor = placeholderContainerColor,
+                placeholderIconTint = placeholderIconTint,
+            )
         }
+        overlay()
+    }
+}
+
+@Composable
+private fun PlayerArtworkLayer(
+    bitmap: ImageBitmap?,
+    contentDescription: String?,
+    contentScale: ContentScale,
+    placeholderContainerColor: Color,
+    placeholderIconTint: Color,
+) {
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = contentDescription,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = contentScale,
+        )
+        return
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(placeholderContainerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.ic_music),
+            contentDescription = contentDescription,
+            tint = placeholderIconTint,
+            modifier = Modifier.fillMaxSize(0.44f),
+        )
     }
 }

@@ -1,12 +1,13 @@
 package dev.brahmkshatriya.echo.app.ui.player.song.lyrics
 
-import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,7 +26,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,13 +41,16 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,11 +65,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -75,19 +83,30 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
+import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
+import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
-import dev.brahmkshatriya.echo.app.ui.components.BetterImage
-import dev.brahmkshatriya.echo.app.ui.components.TransparentIconButton
-import dev.brahmkshatriya.echo.app.ui.components.animatedButtonShape
+import dev.brahmkshatriya.echo.app.ui.components.EchoTopBarExpandedHeightWithSubtitle
+import dev.brahmkshatriya.echo.app.ui.components.EchoTopBarTitleBottomPadding
+import dev.brahmkshatriya.echo.app.ui.components.ExtensionIcon
 import dev.brahmkshatriya.echo.app.ui.components.ScaledTopAppBar
+import dev.brahmkshatriya.echo.app.ui.components.TransparentIconButton
 import dev.brahmkshatriya.echo.app.ui.components.animatedPolygonIconShape
+import dev.brahmkshatriya.echo.app.ui.components.hiddenFraction
+import dev.brahmkshatriya.echo.app.ui.components.isCompactListWindow
 import dev.brahmkshatriya.echo.app.ui.components.materialGroup
+import dev.brahmkshatriya.echo.app.ui.components.rememberResponsiveTopAppBarScrollBehavior
+import dev.brahmkshatriya.echo.app.ui.components.topBarWheelScroll
 import dev.brahmkshatriya.echo.app.ui.player.playerBottomBarControlSize
+import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
+import dev.brahmkshatriya.echo.manifest.EchoAdultContent
+import dev.brahmkshatriya.echo.models.Capability
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
 import echo.client.generated.resources.ic_check_circle
 import echo.client.generated.resources.ic_chevron_backward
 import echo.client.generated.resources.ic_close_small
+import echo.client.generated.resources.ic_extension
 import echo.client.generated.resources.ic_playlist_remove
 import echo.client.generated.resources.ic_search_outline
 import org.jetbrains.compose.resources.painterResource
@@ -95,6 +114,31 @@ import org.jetbrains.compose.resources.painterResource
 object LyricsSelectorPlayerInfo : NavigationEventInfo()
 
 object LyricsSelectorPageInfo : NavigationEventInfo()
+
+private fun resolveVisibleLyricsItems(
+    items: List<LyricsSelectionItem>,
+    searchItems: List<LyricsSelectionItem>?,
+    appliedQuery: String,
+    selectedExtensionId: String?,
+): List<LyricsSelectionItem> {
+    val matchesExt: (LyricsSelectionItem) -> Boolean = { item ->
+        selectedExtensionId == null || item.lyricsExtensionId == selectedExtensionId
+    }
+    val needle = appliedQuery.trim()
+    if (needle.isEmpty()) {
+        return items.filter(matchesExt)
+    }
+    if (searchItems != null) {
+        val seen = LinkedHashSet<String>()
+        return searchItems.filter { item -> matchesExt(item) && seen.add(item.selectionKey) }
+    }
+    return items.filter { item ->
+        matchesExt(item) && (
+            item.title.contains(needle, ignoreCase = true) ||
+                item.subtitle.contains(needle, ignoreCase = true)
+            )
+    }
+}
 
 val LyricsPosition.textAlign: TextAlign
     get() =
@@ -148,122 +192,342 @@ fun LyricsSelectionPage(
     timelineState: PlayerTimelineState,
     isPlaying: Boolean,
     topPadding: Dp,
+    offsetMs: Long = 0L,
+    onPlayPause: () -> Unit = {},
+    onOffsetPreview: (Long) -> Unit = {},
+    onOffsetCommit: (Long) -> Unit = {},
     interactive: Boolean = true,
+    searchItems: List<LyricsSelectionItem>? = null,
+    isSearching: Boolean = false,
+    onRemoteSearch: ((query: String, extensionId: String?) -> Unit)? = null,
+    onClearRemoteSearch: (() -> Unit)? = null,
     onSelect: (LyricsSelectionItem) -> Unit,
     onClearSelection: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val extensionComponent = LocalExtensionComponent.current
+    val allLyricsExtensions = remember(extensionComponent.lyricsExtensions, extensionComponent.showAdultExtensions) {
+        extensionComponent.lyricsExtensions.filter { ext ->
+            extensionComponent.showAdultExtensions || ext.adultContent != EchoAdultContent.Yes
+        }
+    }
+    val searchableLyricsExtensions = remember(allLyricsExtensions) {
+        allLyricsExtensions.filter { Capability.LyricsSearch in it.capabilities }
+    }
+    var selectedExtensionId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(searchableLyricsExtensions, selectedExtensionId) {
+        if (selectedExtensionId != null && searchableLyricsExtensions.none { it.id == selectedExtensionId }) {
+            selectedExtensionId = null
+        }
+    }
+    val selectedExtension = remember(searchableLyricsExtensions, selectedExtensionId) {
+        selectedExtensionId?.let { id -> searchableLyricsExtensions.firstOrNull { it.id == id } }
+    }
+
     val queryState = rememberTextFieldState()
     var appliedQuery by remember { mutableStateOf("") }
-    val filteredItems =
-        remember(items, appliedQuery) {
-            val needle = appliedQuery.trim()
-            if (needle.isEmpty()) items
-            else
-                items.filter { item ->
-                    item.title.contains(needle, ignoreCase = true) ||
-                            item.subtitle.contains(needle, ignoreCase = true) ||
-                            item.extension.contains(needle, ignoreCase = true)
-                }
+    var searchExpanded by remember { mutableStateOf(false) }
+    val extensionMenuExpanded = remember { mutableStateOf(false) }
+    val extensionMenuBackProgress = rememberLyricsExtensionMenuBackProgress(extensionMenuExpanded)
+
+    LaunchedEffect(interactive, searchExpanded) {
+        if (!interactive || searchExpanded) {
+            extensionMenuExpanded.value = false
         }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    }
+
+    val filteredItems = remember(items, searchItems, appliedQuery, selectedExtensionId) {
+        resolveVisibleLyricsItems(items, searchItems, appliedQuery, selectedExtensionId)
+    }
     val resultsListState = rememberLazyListState()
+    val compactWindow = isCompactListWindow()
+    val scrollBehavior = rememberResponsiveTopAppBarScrollBehavior(
+        listState = resultsListState,
+        hideWhenCompact = compactWindow,
+        reverseLayout = true,
+    )
+
+    val handleSelectExtension: (String?) -> Unit = { nextExtensionId ->
+        selectedExtensionId = nextExtensionId
+        if (appliedQuery.isNotEmpty()) {
+            onRemoteSearch?.invoke(appliedQuery, nextExtensionId)
+        } else if (nextExtensionId != null && items.none { it.lyricsExtensionId == nextExtensionId }) {
+            onRemoteSearch?.invoke("", nextExtensionId)
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
         Scaffold(
-            modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .topBarWheelScroll(scrollBehavior, expandOnly = true),
             containerColor = Color.Transparent,
             contentColor = colorScheme.onSurface,
             contentWindowInsets = WindowInsets(0.dp),
             topBar = {
-                Column {
-                    ScaledTopAppBar(
-                        modifier = Modifier.padding(top = topPadding),
-                        title = selectedLyrics?.title ?: "No lyrics selected",
-                        subtitle = selectedLyrics?.subtitle ?: "Choose a lyrics source",
-                        actions = {
-                            IconButton(
-                                onClick = onClearSelection,
-                                enabled = interactive && selectedLyrics != null,
-                            ) {
-                                Icon(
-                                    painter = painterResource(Res.drawable.ic_playlist_remove),
-                                    contentDescription = "Deselect lyrics",
-                                )
-                            }
-                        },
-                        windowInsets = WindowInsets(0.dp),
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
-                            scrolledContainerColor = Color.Transparent,
-                        ),
-                        scrollBehavior = scrollBehavior,
-                    )
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .height(playerBottomBarControlSize)
-                            .clip(RoundedCornerShape(playerBottomBarControlSize / 2f))
-                            .background(playerItemContentColor.copy(0.1f))
-                    ) {
-                        if (selectedLyrics != null) LyricsTicker(
-                            lyrics = selectedLyrics.lyrics,
-                            timingIndex = selectedLyrics.timingIndex,
-                            timelineState = timelineState,
-                            isPlaying = isPlaying,
-                            active = interactive,
-                        ) else NoLyricsTicker()
-                    }
-                }
+                LyricsSelectorTopBar(
+                    selectedLyrics = selectedLyrics,
+                    offsetMs = offsetMs,
+                    timelineState = timelineState,
+                    isPlaying = isPlaying,
+                    topPadding = topPadding,
+                    compactWindow = compactWindow,
+                    scrollBehavior = scrollBehavior,
+                    isContentScrolling = { resultsListState.isScrollInProgress },
+                    interactive = interactive,
+                    menuExpanded = extensionMenuExpanded.value,
+                    onPlayPause = onPlayPause,
+                    onOffsetPreview = onOffsetPreview,
+                    onOffsetCommit = onOffsetCommit,
+                    onClearSelection = onClearSelection,
+                )
             },
             bottomBar = {
-                LyricsSelectionSearchBar(
+                LyricsSelectorBottomBar(
+                    isSearching = isSearching,
                     queryState = queryState,
+                    selectedExtension = selectedExtension,
+                    searchExpanded = searchExpanded,
+                    onSearchExpandedChange = { searchExpanded = it },
                     onClear = {
                         queryState.clearText()
                         appliedQuery = ""
+                        onClearRemoteSearch?.invoke()
                     },
-                    onSearch = { appliedQuery = queryState.text.toString().trim() },
+                    onSearch = {
+                        val query = queryState.text.toString().trim()
+                        appliedQuery = query
+                        onRemoteSearch?.invoke(query, selectedExtensionId)
+                    },
                     onBack = onBack,
-                    interactive = interactive,
+                    interactive = interactive && !extensionMenuExpanded.value,
                 )
             },
         ) { contentPadding ->
-            val cardColors = CardDefaults.cardColors(containerColor = colorScheme.surface)
-            LazyColumn(
-                state = resultsListState,
-                modifier = Modifier.fillMaxSize().padding(contentPadding),
-                contentPadding = PaddingValues(horizontal = 8.dp),
-                reverseLayout = true,
-                userScrollEnabled = interactive,
-                verticalArrangement = Arrangement.Bottom,
-            ) {
-                materialGroup(lazyListState = resultsListState, gap = 3.dp, reverseLayout = true) {
-                    filteredItems.forEach { item ->
-                        card(
-                            key = "${item.extension}:${item.title}:${item.subtitle}",
-                            contentType = "lyrics-selection",
-                            colors = cardColors,
-                        ) {
-                            LyricsSelectionRow(
-                                item = item,
-                                selected = item == selectedLyrics,
-                                enabled = interactive,
-                                onClick = { onSelect(item) },
-                            )
-                        }
+            LyricsResultsList(
+                items = filteredItems,
+                selectedLyrics = selectedLyrics,
+                selectedExtension = selectedExtension,
+                appliedQuery = appliedQuery,
+                isSearching = isSearching,
+                hasLyricsExtensions = allLyricsExtensions.isNotEmpty(),
+                hasSearchableLyricsExtensions = searchableLyricsExtensions.isNotEmpty(),
+                resolveExtension = { extId ->
+                    extId.takeIf { it.isNotEmpty() }?.let(extensionComponent::get)
+                },
+                listState = resultsListState,
+                contentPadding = contentPadding,
+                interactive = interactive && !extensionMenuExpanded.value,
+                onItemClick = { item ->
+                    if (item.selectionKey == selectedLyrics?.selectionKey) {
+                        onBack()
+                    } else {
+                        onSelect(item)
+                    }
+                },
+            )
+        }
+
+        LyricsExtensionPickerScrim(
+            visible = extensionMenuExpanded.value,
+            backProgress = extensionMenuBackProgress,
+            onDismiss = { extensionMenuExpanded.value = false },
+        )
+
+        LyricsExtensionFabMenu(
+            visible = !searchExpanded,
+            expanded = extensionMenuExpanded.value,
+            onExpandedChange = { extensionMenuExpanded.value = it },
+            backProgress = extensionMenuBackProgress,
+            extensions = searchableLyricsExtensions,
+            selectedExtensionId = selectedExtensionId,
+            interactive = interactive,
+            onSelectExtension = handleSelectExtension,
+            modifier = Modifier.align(Alignment.BottomEnd),
+        )
+    }
+}
+
+@Composable
+private fun LyricsSelectorTopBar(
+    selectedLyrics: LyricsSelectionItem?,
+    offsetMs: Long,
+    timelineState: PlayerTimelineState,
+    isPlaying: Boolean,
+    topPadding: Dp,
+    compactWindow: Boolean,
+    scrollBehavior: TopAppBarScrollBehavior,
+    isContentScrolling: () -> Boolean,
+    interactive: Boolean,
+    menuExpanded: Boolean,
+    onPlayPause: () -> Unit,
+    onOffsetPreview: (Long) -> Unit,
+    onOffsetCommit: (Long) -> Unit,
+    onClearSelection: () -> Unit,
+) {
+    Column {
+        ScaledTopAppBar(
+            modifier = Modifier.padding(top = topPadding),
+            title = selectedLyrics?.title ?: "Choose Lyrics",
+            subtitle = selectedLyrics?.subtitle ?: "Search or select a lyrics source",
+            actions = {
+                IconButton(
+                    onClick = onClearSelection,
+                    enabled = interactive && selectedLyrics != null,
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.ic_playlist_remove),
+                        contentDescription = "Deselect lyrics",
+                    )
+                }
+            },
+            expandedHeight = EchoTopBarExpandedHeightWithSubtitle,
+            titleBottomPadding = EchoTopBarTitleBottomPadding,
+            hideOnScroll = compactWindow,
+            windowInsets = WindowInsets(0.dp),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = Color.Transparent,
+            ),
+            scrollBehavior = scrollBehavior,
+            isContentScrolling = isContentScrolling,
+        )
+        LyricsSyncDeck(
+            selectedLyrics = selectedLyrics,
+            offsetMs = offsetMs,
+            timelineState = timelineState,
+            isPlaying = isPlaying,
+            active = interactive && !menuExpanded,
+            onPlayPause = onPlayPause,
+            onOffsetPreview = onOffsetPreview,
+            onOffsetCommit = onOffsetCommit,
+            modifier = Modifier
+                .layout { measurable, constraints ->
+                    val topGapPx = (8.dp * scrollBehavior.hiddenFraction).roundToPx().coerceAtLeast(0)
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height + topGapPx) {
+                        placeable.placeRelative(0, topGapPx)
                     }
                 }
-                if (filteredItems.isEmpty())
-                    item {
-                        Text(
-                            text = "No lyrics found",
-                            modifier = Modifier.fillMaxWidth().padding(24.dp),
-                            style = typography.bodyLarge,
-                            color = colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
+                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun LyricsSelectorBottomBar(
+    isSearching: Boolean,
+    queryState: TextFieldState,
+    selectedExtension: ManagedExtension?,
+    searchExpanded: Boolean,
+    onSearchExpandedChange: (Boolean) -> Unit,
+    onClear: () -> Unit,
+    onSearch: () -> Unit,
+    onBack: () -> Unit,
+    interactive: Boolean,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LyricsSearchLoadingIndicator(visible = isSearching)
+        LyricsSelectionSearchBar(
+            queryState = queryState,
+            selectedExtension = selectedExtension,
+            searchExpanded = searchExpanded,
+            onSearchExpandedChange = onSearchExpandedChange,
+            onClear = onClear,
+            onSearch = onSearch,
+            onBack = onBack,
+            interactive = interactive,
+        )
+    }
+}
+
+@Composable
+private fun LyricsSearchLoadingIndicator(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(motionScheme.fastEffectsSpec()) + expandVertically(expandFrom = Alignment.Bottom),
+        exit = fadeOut(motionScheme.fastEffectsSpec()) + shrinkVertically(shrinkTowards = Alignment.Bottom),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            LoadingIndicator(
+                modifier = Modifier.size(48.dp),
+                color = playerItemContentColor,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LyricsResultsList(
+    items: List<LyricsSelectionItem>,
+    selectedLyrics: LyricsSelectionItem?,
+    selectedExtension: ManagedExtension?,
+    appliedQuery: String,
+    isSearching: Boolean,
+    hasLyricsExtensions: Boolean,
+    hasSearchableLyricsExtensions: Boolean,
+    resolveExtension: (String) -> ManagedExtension?,
+    listState: LazyListState,
+    contentPadding: PaddingValues,
+    interactive: Boolean,
+    onItemClick: (LyricsSelectionItem) -> Unit,
+) {
+    val defaultCardColors = CardDefaults.cardColors(containerColor = colorScheme.surface)
+    val selectedCardColors = CardDefaults.cardColors(
+        containerColor = colorScheme.secondaryContainer,
+        contentColor = colorScheme.onSecondaryContainer,
+    )
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().padding(contentPadding),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+        reverseLayout = true,
+        userScrollEnabled = interactive,
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        materialGroup(lazyListState = listState, gap = 3.dp, reverseLayout = true) {
+            items.forEach { item ->
+                val isSelected = item.selectionKey == selectedLyrics?.selectionKey
+                card(
+                    key = item.selectionKey,
+                    contentType = "lyrics-selection",
+                    colors = if (isSelected) selectedCardColors else defaultCardColors,
+                ) {
+                    LyricsSelectionRow(
+                        item = item,
+                        extension = resolveExtension(item.lyricsExtensionId),
+                        selected = isSelected,
+                        enabled = interactive,
+                        onClick = { onItemClick(item) },
+                    )
+                }
+            }
+        }
+        if (items.isEmpty() && !isSearching) {
+            item(key = "lyrics-empty-state") {
+                val emptyText = when {
+                    appliedQuery.isNotEmpty() && !hasSearchableLyricsExtensions -> "No lyrics search extensions installed"
+                    !hasLyricsExtensions -> "No lyrics extensions installed"
+                    appliedQuery.isNotEmpty() && selectedExtension != null ->
+                        "No lyrics in ${selectedExtension.name} for \"$appliedQuery\""
+                    appliedQuery.isNotEmpty() -> "No lyrics found for \"$appliedQuery\""
+                    selectedExtension != null -> "No lyrics for this song in ${selectedExtension.name}"
+                    else -> "No lyrics found for this song"
+                }
+                Text(
+                    text = emptyText,
+                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    style = typography.bodyLarge,
+                    color = colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
@@ -272,38 +536,87 @@ fun LyricsSelectionPage(
 @Composable
 private fun LyricsSelectionRow(
     item: LyricsSelectionItem,
+    extension: ManagedExtension?,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val titleColor = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface
+    val subtitleColor = if (selected) {
+        colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
+
     Row(
-        modifier =
-            Modifier.fillMaxWidth()
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        LyricsResultExtensionBadge(extension = extension)
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
                 text = item.title,
                 style = typography.titleMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = colorScheme.onSurface,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = item.subtitle.substringAfter(" • "),
-                style = typography.bodyMedium,
-                color = colorScheme.onSurfaceVariant,
-            )
+            if (item.subtitle.isNotBlank()) {
+                Text(
+                    text = item.subtitle,
+                    style = typography.bodySmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        if (selected)
+
+        if (selected) {
             Icon(
                 painter = painterResource(Res.drawable.ic_check_circle),
                 contentDescription = "Selected lyrics",
-                modifier = Modifier.size(24.dp),
-                tint = colorScheme.tertiary,
+                modifier = Modifier.size(22.dp),
+                tint = colorScheme.primary,
             )
+        }
+    }
+}
+
+@Composable
+private fun LyricsResultExtensionBadge(
+    extension: ManagedExtension?,
+) {
+    if (extension != null) {
+        ExtensionIcon(
+            extension = extension,
+            modifier = Modifier.size(36.dp).clip(CircleShape),
+            fallbackIconSize = 20.dp,
+        )
+        return
+    }
+    Surface(
+        modifier = Modifier.size(36.dp),
+        shape = CircleShape,
+        color = colorScheme.surfaceContainerHigh,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                painter = painterResource(Res.drawable.ic_extension),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -311,6 +624,9 @@ private fun LyricsSelectionRow(
 private fun LyricsSelectionSearchBar(
     modifier: Modifier = Modifier,
     queryState: TextFieldState,
+    selectedExtension: ManagedExtension?,
+    searchExpanded: Boolean,
+    onSearchExpandedChange: (Boolean) -> Unit,
     onClear: () -> Unit,
     onSearch: () -> Unit,
     onBack: () -> Unit,
@@ -321,41 +637,46 @@ private fun LyricsSelectionSearchBar(
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
     var fieldFocused by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
-    val extensionName = "Spotify"
+    val placeholderText = remember(selectedExtension?.name) {
+        selectedExtension?.let { "Search in ${it.name}" } ?: "Search lyrics everywhere"
+    }
     val widthMotion = motionScheme.fastSpatialSpec<IntSize>()
     val fadeMotion = motionScheme.fastEffectsSpec<Float>()
 
     fun closeSearch() {
-        val keyboardVisible = imeInsets.getBottom(density) > 0
         keyboardController?.hide()
-        // Hiding the software keyboard preserves its editor session. With a
-        // hardware keyboard, leaving search releases focus instead.
-        if (!keyboardVisible) {
-            focusManager.clearFocus(force = true)
-            searchExpanded = false
-        }
+        focusManager.clearFocus(force = true)
+        onSearchExpandedChange(false)
+    }
+
+    fun submitSearch() {
+        onSearch()
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+        onSearchExpandedChange(false)
     }
 
     LaunchedEffect(interactive) {
         if (!interactive) {
             keyboardController?.hide()
             focusManager.clearFocus(force = true)
-            searchExpanded = false
+            onSearchExpandedChange(false)
         }
     }
 
     LaunchedEffect(fieldFocused, interactive) {
-        if (fieldFocused && interactive) {
-            var imeWasVisible = false
-            snapshotFlow { imeInsets.getBottom(density) > 0 }
-                .collect { visible ->
-                    if (visible) {
-                        imeWasVisible = true
-                        searchExpanded = true
-                    } else if (imeWasVisible) searchExpanded = false
+        if (!fieldFocused || !interactive) return@LaunchedEffect
+        var imeWasVisible = false
+        snapshotFlow { imeInsets.getBottom(density) > 0 }
+            .collect { visible ->
+                if (visible) {
+                    imeWasVisible = true
+                    onSearchExpandedChange(true)
+                } else if (imeWasVisible) {
+                    focusManager.clearFocus(force = true)
+                    onSearchExpandedChange(false)
                 }
-        }
+            }
     }
 
     Row(
@@ -364,30 +685,21 @@ private fun LyricsSelectionSearchBar(
     ) {
         AnimatedVisibility(
             visible = !searchExpanded,
-            enter =
-                fadeIn(animationSpec = fadeMotion) +
-                        expandHorizontally(
-                            animationSpec = widthMotion,
-                            expandFrom = Alignment.Start
-                        ),
-            exit =
-                fadeOut(animationSpec = fadeMotion) +
-                        shrinkHorizontally(
-                            animationSpec = widthMotion,
-                            shrinkTowards = Alignment.Start
-                        ),
+            enter = fadeIn(animationSpec = fadeMotion) +
+                expandHorizontally(animationSpec = widthMotion, expandFrom = Alignment.Start),
+            exit = fadeOut(animationSpec = fadeMotion) +
+                shrinkHorizontally(animationSpec = widthMotion, shrinkTowards = Alignment.Start),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val backInteractionSource = remember { MutableInteractionSource() }
                 TransparentIconButton(
                     onClick = onBack,
                     enabled = interactive,
-                    shape =
-                        animatedPolygonIconShape(
-                            shape = MaterialShapes.Circle,
-                            pressedShape = MaterialShapes.Square,
-                            interactionSource = backInteractionSource,
-                        ),
+                    shape = animatedPolygonIconShape(
+                        shape = MaterialShapes.Circle,
+                        pressedShape = MaterialShapes.Square,
+                        interactionSource = backInteractionSource,
+                    ),
                     interactionSource = backInteractionSource,
                     contentColor = playerItemContentColor,
                     pressedContainerColor = colorScheme.secondary,
@@ -401,29 +713,22 @@ private fun LyricsSelectionSearchBar(
                 Spacer(Modifier.size(4.dp))
             }
         }
+
         Row(
-            modifier =
-                Modifier.height(playerBottomBarControlSize)
-                    .weight(1f)
-                    .clip(RoundedCornerShape(playerBottomBarControlSize / 2))
-                    .background(colorScheme.onSurface.copy(alpha = 0.08f))
-                    .padding(horizontal = 4.dp),
+            modifier = Modifier
+                .height(playerBottomBarControlSize)
+                .weight(1f)
+                .clip(RoundedCornerShape(playerBottomBarControlSize / 2))
+                .background(colorScheme.onSurface.copy(alpha = 0.08f))
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AnimatedVisibility(
                 visible = searchExpanded,
-                enter =
-                    fadeIn(animationSpec = fadeMotion) +
-                            expandHorizontally(
-                                animationSpec = widthMotion,
-                                expandFrom = Alignment.Start,
-                            ),
-                exit =
-                    fadeOut(animationSpec = fadeMotion) +
-                            shrinkHorizontally(
-                                animationSpec = widthMotion,
-                                shrinkTowards = Alignment.Start,
-                            ),
+                enter = fadeIn(animationSpec = fadeMotion) +
+                    expandHorizontally(animationSpec = widthMotion, expandFrom = Alignment.Start),
+                exit = fadeOut(animationSpec = fadeMotion) +
+                    shrinkHorizontally(animationSpec = widthMotion, shrinkTowards = Alignment.Start),
             ) {
                 IconButton(
                     onClick = ::closeSearch,
@@ -437,66 +742,28 @@ private fun LyricsSelectionSearchBar(
                 }
             }
 
-            Box(
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 4.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (queryState.text.isEmpty())
-                    Crossfade(
-                        targetState = searchExpanded,
-                        animationSpec = fadeMotion,
-                        label = "LyricsSearchPlaceholder",
-                    ) { focused ->
-                        Text(
-                            text = if (focused) "Search lyrics" else extensionName,
-                            modifier = Modifier.padding(start = if (focused) 0.dp else 8.dp),
-                            style = typography.bodyLarge,
-                            color =
-                                if (focused) colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                else colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            LyricsSearchInputBox(
+                queryState = queryState,
+                placeholderText = placeholderText,
+                searchExpanded = searchExpanded,
+                interactive = interactive,
+                onFocusChanged = { focused ->
+                    fieldFocused = focused
+                    onSearchExpandedChange(focused)
+                },
+                onCloseSearch = ::closeSearch,
+                onSubmitSearch = ::submitSearch,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(
+                        start = if (searchExpanded) 4.dp else 12.dp,
+                        end = 4.dp,
+                        top = 4.dp,
+                        bottom = 4.dp,
+                    ),
+            )
 
-                BasicTextField(
-                    state = queryState,
-                    enabled = interactive,
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .onFocusChanged {
-                                fieldFocused = it.isFocused
-                                searchExpanded = it.isFocused
-                            }
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown)
-                                    return@onPreviewKeyEvent false
-                                when (event.key) {
-                                    Key.Escape -> {
-                                        closeSearch()
-                                        true
-                                    }
-
-                                    Key.Enter -> {
-                                        onSearch()
-                                        true
-                                    }
-
-                                    else -> false
-                                }
-                            },
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    onKeyboardAction = { onSearch() },
-                    textStyle = typography.bodyLarge.copy(color = colorScheme.onSurface),
-                    cursorBrush =
-                        SolidColor(
-                            if (searchExpanded) colorScheme.onSurface else Color.Transparent
-                        ),
-                )
-            }
-
-            if (queryState.text.isNotEmpty())
+            if (queryState.text.isNotEmpty()) {
                 IconButton(
                     onClick = onClear,
                     enabled = interactive,
@@ -507,9 +774,10 @@ private fun LyricsSelectionSearchBar(
                         contentDescription = "Clear search",
                     )
                 }
+            }
 
             TransparentIconButton(
-                onClick = onSearch,
+                onClick = ::submitSearch,
                 enabled = interactive,
                 modifier = Modifier.size(40.dp),
                 contentColor = colorScheme.onSurface,
@@ -526,28 +794,90 @@ private fun LyricsSelectionSearchBar(
         AnimatedVisibility(
             visible = !searchExpanded,
             enter = fadeIn(animationSpec = fadeMotion) +
-                    expandHorizontally(animationSpec = widthMotion, expandFrom = Alignment.End),
+                expandHorizontally(animationSpec = widthMotion, expandFrom = Alignment.End),
             exit = fadeOut(animationSpec = fadeMotion) +
-                    shrinkHorizontally(animationSpec = widthMotion, shrinkTowards = Alignment.End),
+                shrinkHorizontally(animationSpec = widthMotion, shrinkTowards = Alignment.End),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.size(4.dp))
-                val extensionInteraction = remember { MutableInteractionSource() }
-                IconButton(
-                    onClick = {},
-                    enabled = interactive,
-                    shape = animatedButtonShape(extensionInteraction),
-                    interactionSource = extensionInteraction,
-                ) {
-                    BetterImage(
-                        model = {
-                            "https://play-lh.googleusercontent.com/7ynvVIRdhJNAngCg_GI7i8TtH8BqkJYmffeUHsG-mJOdzt1XLvGmbsKuc5Q1SInBjDKN"
-                        },
-                        contentDescription = extensionName,
-                        modifier = Modifier.padding(4.dp).clip(CircleShape),
-                    )
-                }
+            Spacer(Modifier.width(playerBottomBarControlSize + 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun LyricsSearchInputBox(
+    queryState: TextFieldState,
+    placeholderText: String,
+    searchExpanded: Boolean,
+    interactive: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    onCloseSearch: () -> Unit,
+    onSubmitSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fadeMotion = motionScheme.fastEffectsSpec<Float>()
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (queryState.text.isEmpty()) {
+            Crossfade(
+                targetState = placeholderText,
+                animationSpec = fadeMotion,
+                label = "LyricsSearchPlaceholder",
+            ) { label ->
+                Text(
+                    text = label,
+                    style = typography.bodyLarge,
+                    color = colorScheme.onSurfaceVariant.copy(
+                        alpha = if (searchExpanded) 0.65f else 0.9f,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
+
+        BasicTextField(
+            state = queryState,
+            enabled = interactive,
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { onFocusChanged(it.isFocused) }
+                .onPreviewKeyEvent { event ->
+                    handleLyricsSearchKeyEvent(
+                        event = event,
+                        onCloseSearch = onCloseSearch,
+                        onSubmitSearch = onSubmitSearch,
+                    )
+                },
+            lineLimits = TextFieldLineLimits.SingleLine,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            onKeyboardAction = { onSubmitSearch() },
+            textStyle = typography.bodyLarge.copy(color = colorScheme.onSurface),
+            cursorBrush = SolidColor(
+                if (searchExpanded) colorScheme.onSurface else Color.Transparent,
+            ),
+        )
+    }
+}
+
+private fun handleLyricsSearchKeyEvent(
+    event: KeyEvent,
+    onCloseSearch: () -> Unit,
+    onSubmitSearch: () -> Unit,
+): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    return when (event.key) {
+        Key.Escape -> {
+            onCloseSearch()
+            true
+        }
+
+        Key.Enter -> {
+            onSubmitSearch()
+            true
+        }
+
+        else -> false
     }
 }

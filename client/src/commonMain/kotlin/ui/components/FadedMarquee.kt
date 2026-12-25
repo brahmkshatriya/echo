@@ -1,0 +1,340 @@
+package dev.brahmkshatriya.echo.app.ui.components
+
+import androidx.compose.animation.core.AnimationConstants
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+
+private val DefaultMarqueeStartFade: Dp = 6.dp
+private val DefaultMarqueeEndFade: Dp = 10.dp
+private val DefaultMarqueeVelocity: Dp = 30.dp
+private val MinMarqueeSpacing: Dp = 24.dp
+private const val DefaultMarqueeDelayMillis: Long = 1_200L
+private const val MaxMarqueeFrameDeltaNanos: Long = 100_000_000L
+private const val NanosPerSecond: Double = 1_000_000_000.0
+private val MarqueeFadeInColors: List<Color> = listOf(Color.Transparent, Color.Black)
+private val MarqueeFadeOutColors: List<Color> = listOf(Color.Black, Color.Transparent)
+
+private class MarqueeMeasuredWidths {
+    var availableWidthPx: Int = 0
+    var contentWidthPx: Int = 0
+}
+
+/**
+ * Single-line marquee container with soft fading edges that activate only when [content] overflows
+ * the available width. Uses a frame-driven offset that always resets synchronously to zero when
+ * inactive or cancelled, avoiding stuck mid-scroll offsets.
+ */
+@Composable
+internal fun FadedMarqueeBox(
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+    resetKey: Any? = null,
+    startFade: Dp = DefaultMarqueeStartFade,
+    endFade: Dp = DefaultMarqueeEndFade,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    val measured = remember { MarqueeMeasuredWidths() }
+    val availableWidthState = remember { mutableIntStateOf(0) }
+    val contentWidthState = remember { mutableIntStateOf(0) }
+    val offsetPxState = remember { mutableFloatStateOf(0f) }
+
+    val availableWidthPx = availableWidthState.intValue
+    val contentWidthPx = contentWidthState.intValue
+    val overflowing = availableWidthPx > 0 && contentWidthPx > availableWidthPx
+    val spacingPx = remember(availableWidthPx, density) {
+        with(density) { maxOf(availableWidthPx / 3f, MinMarqueeSpacing.toPx()) }
+    }
+    val cyclePx = contentWidthPx + spacingPx
+
+    LaunchedEffect(active, overflowing, resetKey, contentWidthPx, availableWidthPx, density) {
+        offsetPxState.floatValue = 0f
+        if (!active || !overflowing) return@LaunchedEffect
+        val velocityPxPerSec = with(density) { DefaultMarqueeVelocity.toPx() }.coerceAtLeast(1f)
+        runMarqueeScrollLoop(
+            cyclePx = cyclePx,
+            velocityPxPerSec = velocityPxPerSec,
+            onOffsetChanged = { offsetPxState.floatValue = it },
+        )
+    }
+
+    Layout(
+        modifier = modifier
+            .onPlaced {
+                if (availableWidthState.intValue != measured.availableWidthPx) {
+                    availableWidthState.intValue = measured.availableWidthPx
+                }
+                if (contentWidthState.intValue != measured.contentWidthPx) {
+                    contentWidthState.intValue = measured.contentWidthPx
+                }
+            }
+            .fadedMarqueeScrollDraw(
+                overflowing = overflowing,
+                contentWidthPx = contentWidthPx,
+                cyclePx = cyclePx,
+                offsetPx = { offsetPxState.floatValue },
+                startFade = startFade,
+                endFade = endFade,
+            ),
+        content = content,
+    ) { measurables, constraints ->
+        val childConstraints = constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity)
+        val placeable = measurables.single().measure(childConstraints)
+        val availWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else placeable.width
+        measured.availableWidthPx = availWidth
+        measured.contentWidthPx = placeable.width
+        val layoutWidth = if (constraints.hasBoundedWidth && placeable.width > availWidth) {
+            availWidth
+        } else {
+            placeable.width.coerceIn(constraints.minWidth, constraints.maxWidth)
+        }
+        layout(layoutWidth, placeable.height) {
+            placeable.place(0, 0)
+        }
+    }
+}
+
+private suspend fun runMarqueeScrollLoop(
+    cyclePx: Float,
+    velocityPxPerSec: Float,
+    onOffsetChanged: (Float) -> Unit,
+) {
+    val delayNanos = DefaultMarqueeDelayMillis * 1_000_000L
+    val scrollDurationNanos = ((cyclePx / velocityPxPerSec) * NanosPerSecond)
+        .toLong()
+        .coerceAtLeast(1L)
+    val periodNanos = delayNanos + scrollDurationNanos
+    var elapsedNanos = 0L
+    var lastFrameNanos = AnimationConstants.UnspecifiedTime
+    try {
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastFrameNanos == AnimationConstants.UnspecifiedTime) {
+                    lastFrameNanos = frameNanos
+                    return@withFrameNanos
+                }
+                val deltaNanos = (frameNanos - lastFrameNanos).coerceIn(0L, MaxMarqueeFrameDeltaNanos)
+                lastFrameNanos = frameNanos
+                elapsedNanos = (elapsedNanos + deltaNanos) % periodNanos
+                val nextOffset = if (elapsedNanos < delayNanos) {
+                    0f
+                } else {
+                    val scrollElapsed = elapsedNanos - delayNanos
+                    (scrollElapsed.toDouble() / scrollDurationNanos.toDouble()).toFloat() * cyclePx
+                }
+                onOffsetChanged(nextOffset)
+            }
+        }
+    } finally {
+        onOffsetChanged(0f)
+    }
+}
+
+private fun Modifier.fadedMarqueeScrollDraw(
+    overflowing: Boolean,
+    contentWidthPx: Int,
+    cyclePx: Float,
+    offsetPx: () -> Float,
+    startFade: Dp,
+    endFade: Dp,
+): Modifier = graphicsLayer {
+    compositingStrategy = if (overflowing) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+}.drawWithCache {
+    val isRtl = layoutDirection == LayoutDirection.Rtl
+    val leftFade = if (isRtl) endFade else startFade
+    val rightFade = if (isRtl) startFade else endFade
+    val leftPx = leftFade.toPx().coerceIn(0f, size.width / 4f)
+    val rightPx = rightFade.toPx().coerceIn(0f, size.width / 4f)
+    val leftBrush = if (leftPx > 0f) {
+        Brush.horizontalGradient(
+            colors = MarqueeFadeInColors,
+            startX = 0f,
+            endX = leftPx,
+        )
+    } else {
+        null
+    }
+    val rightBrush = if (rightPx > 0f) {
+        Brush.horizontalGradient(
+            colors = MarqueeFadeOutColors,
+            startX = size.width - rightPx,
+            endX = size.width,
+        )
+    } else {
+        null
+    }
+    val leftSize = Size(leftPx, size.height)
+    val rightTopLeft = Offset(size.width - rightPx, 0f)
+    val rightSize = Size(rightPx, size.height)
+
+    onDrawWithContent {
+        if (!overflowing) {
+            drawContent()
+            return@onDrawWithContent
+        }
+        val offset = offsetPx().coerceIn(0f, cyclePx)
+        drawMarqueeCopies(
+            isRtl = isRtl,
+            contentWidthPx = contentWidthPx,
+            cyclePx = cyclePx,
+            offset = offset,
+        )
+        drawMarqueeEdgeFades(
+            isRtl = isRtl,
+            offset = offset,
+            leftPx = leftPx,
+            rightPx = rightPx,
+            leftBrush = leftBrush,
+            rightBrush = rightBrush,
+            leftSize = leftSize,
+            rightTopLeft = rightTopLeft,
+            rightSize = rightSize,
+        )
+    }
+}
+
+private fun ContentDrawScope.drawMarqueeCopies(
+    isRtl: Boolean,
+    contentWidthPx: Int,
+    cyclePx: Float,
+    offset: Float,
+) {
+    clipRect(left = 0f, top = 0f, right = size.width, bottom = size.height) {
+        if (!isRtl) {
+            if (offset < contentWidthPx) {
+                translate(left = -offset) { this@drawMarqueeCopies.drawContent() }
+            }
+            val secondX = cyclePx - offset
+            if (secondX < size.width) {
+                translate(left = secondX) { this@drawMarqueeCopies.drawContent() }
+            }
+        } else {
+            val firstX = size.width - contentWidthPx + offset
+            if (firstX < size.width) {
+                translate(left = firstX) { this@drawMarqueeCopies.drawContent() }
+            }
+            val secondX = firstX - cyclePx
+            if (secondX + contentWidthPx > 0f) {
+                translate(left = secondX) { this@drawMarqueeCopies.drawContent() }
+            }
+        }
+    }
+}
+
+private fun ContentDrawScope.drawMarqueeEdgeFades(
+    isRtl: Boolean,
+    offset: Float,
+    leftPx: Float,
+    rightPx: Float,
+    leftBrush: Brush?,
+    rightBrush: Brush?,
+    leftSize: Size,
+    rightTopLeft: Offset,
+    rightSize: Size,
+) {
+    val leadingPx = if (isRtl) rightPx else leftPx
+    val leadingAlpha = if (leadingPx > 0f) (offset / leadingPx).coerceIn(0f, 1f) else 0f
+    if (!isRtl) {
+        if (leftBrush != null && leadingAlpha > 0.001f) {
+            val shift = leftPx * (1f - leadingAlpha)
+            clipRect(left = 0f, top = 0f, right = (leftPx - shift).coerceAtLeast(0f), bottom = size.height) {
+                translate(left = -shift) {
+                    drawRect(brush = leftBrush, size = leftSize, blendMode = BlendMode.DstIn)
+                }
+            }
+        }
+        if (rightBrush != null) {
+            drawRect(brush = rightBrush, topLeft = rightTopLeft, size = rightSize, blendMode = BlendMode.DstIn)
+        }
+    } else {
+        if (leftBrush != null) {
+            drawRect(brush = leftBrush, size = leftSize, blendMode = BlendMode.DstIn)
+        }
+        if (rightBrush != null && leadingAlpha > 0.001f) {
+            val shift = rightPx * (1f - leadingAlpha)
+            clipRect(left = (size.width - rightPx + shift).coerceAtMost(size.width), top = 0f, right = size.width, bottom = size.height) {
+                translate(left = shift) {
+                    drawRect(brush = rightBrush, topLeft = rightTopLeft, size = rightSize, blendMode = BlendMode.DstIn)
+                }
+            }
+        }
+    }
+}
+
+internal fun Modifier.fadedMarqueeEdge(
+    isEnabled: () -> Boolean,
+    startFade: Dp,
+    endFade: Dp,
+): Modifier = graphicsLayer {
+    compositingStrategy = if (isEnabled()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+}.drawWithCache {
+    val isRtl = layoutDirection == LayoutDirection.Rtl
+    val leftFade = if (isRtl) endFade else startFade
+    val rightFade = if (isRtl) startFade else endFade
+    val leftPx = leftFade.toPx().coerceIn(0f, size.width / 4f)
+    val rightPx = rightFade.toPx().coerceIn(0f, size.width / 4f)
+    val leftBrush = if (leftPx > 0f) {
+        Brush.horizontalGradient(
+            colors = MarqueeFadeInColors,
+            startX = 0f,
+            endX = leftPx,
+        )
+    } else {
+        null
+    }
+    val rightBrush = if (rightPx > 0f) {
+        Brush.horizontalGradient(
+            colors = MarqueeFadeOutColors,
+            startX = size.width - rightPx,
+            endX = size.width,
+        )
+    } else {
+        null
+    }
+    val leftSize = Size(leftPx, size.height)
+    val rightTopLeft = Offset(size.width - rightPx, 0f)
+    val rightSize = Size(rightPx, size.height)
+
+    onDrawWithContent {
+        drawContent()
+        if (!isEnabled()) return@onDrawWithContent
+        if (leftBrush != null) {
+            drawRect(
+                brush = leftBrush,
+                size = leftSize,
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        if (rightBrush != null) {
+            drawRect(
+                brush = rightBrush,
+                topLeft = rightTopLeft,
+                size = rightSize,
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }
+}

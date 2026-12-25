@@ -16,6 +16,8 @@ kotlin {
     sourceSets {
         iosArm64Main.dependencies {
             implementation(projects.client)
+            implementation(projects.exts.kmplayer)
+            implementation(projects.exts.offline)
             implementation(libs.ui)
         }
     }

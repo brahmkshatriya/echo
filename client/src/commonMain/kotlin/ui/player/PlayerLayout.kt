@@ -1,15 +1,15 @@
 package dev.brahmkshatriya.echo.app.ui.player
 
-import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.relocation.BringIntoViewModifierNode
-
 
 private data object BlockBringIntoViewElement : ModifierNodeElement<BlockBringIntoViewNode>() {
     override fun create() = BlockBringIntoViewNode()
@@ -40,14 +40,19 @@ fun Modifier.playerScrollFade(opacity: () -> Float): Modifier = layout { measura
 }
 
 internal fun Modifier.expandedListItemTransform(
-    offset: State<Int>,
-    opacity: State<Float>?,
-): Modifier {
-    val layer: GraphicsLayerScope.() -> Unit = { alpha = opacity?.value ?: 0f }
-    return layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints)
-        layout(placeable.width, placeable.height) {
-            placeable.placeRelativeWithLayer(0, offset.value, layerBlock = layer)
-        }
+    offset: () -> Int,
+    opacity: () -> Float,
+): Modifier = graphicsLayer {
+    translationY = offset().toFloat()
+    val resolvedAlpha = opacity()
+    alpha = resolvedAlpha
+    compositingStrategy = if (resolvedAlpha < 0.999f) {
+        CompositingStrategy.ModulateAlpha
+    } else {
+        CompositingStrategy.Auto
+    }
+}.drawWithContent {
+    if (opacity() > 0.001f) {
+        drawContent()
     }
 }

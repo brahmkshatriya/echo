@@ -14,10 +14,11 @@ fun rememberTimelineLabels(
     showRemainingTime: Boolean,
 ): State<Pair<String, String>> {
     fun seconds(): Pair<Int, Int> {
-        val position = timeline.positionMs
-        val end = if (showRemainingTime) timeline.durationMs - position else timeline.durationMs
-        return (position / 1_000).toInt().coerceAtLeast(0) to
-            (end / 1_000).toInt().coerceAtLeast(0)
+        val durationSec = (timeline.durationMs / 1_000f).toInt().coerceAtLeast(0)
+        val rawElapsedSec = (timeline.positionMs / 1_000f).toInt().coerceAtLeast(0)
+        val elapsedSec = if (durationSec > 0) rawElapsedSec.coerceAtMost(durationSec) else rawElapsedSec
+        val endSec = if (showRemainingTime) (durationSec - elapsedSec).coerceAtLeast(0) else durationSec
+        return elapsedSec to endSec
     }
     fun labels(value: Pair<Int, Int>): Pair<String, String> =
         formatTime(value.first * 1_000f) to

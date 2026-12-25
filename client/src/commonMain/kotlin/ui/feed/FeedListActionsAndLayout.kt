@@ -1,0 +1,938 @@
+package dev.brahmkshatriya.echo.app.ui.feed
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.CardColors
+import androidx.compose.material3.CardDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
+import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
+import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
+import dev.brahmkshatriya.echo.app.playback.QueueSource
+import dev.brahmkshatriya.echo.app.ui.ExtensionDetail
+import dev.brahmkshatriya.echo.app.ui.Feed
+import dev.brahmkshatriya.echo.app.ui.Media
+import dev.brahmkshatriya.echo.app.ui.components.CompactListHeaders
+import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshBox
+import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshDefaults
+import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshState
+import dev.brahmkshatriya.echo.app.ui.components.LazyListFastScrollbar
+import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
+import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
+import dev.brahmkshatriya.echo.app.ui.components.LocalPaneInfo
+import dev.brahmkshatriya.echo.app.ui.components.LocalPaneTransitionTargetWidthPx
+import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
+import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
+import dev.brahmkshatriya.echo.app.ui.components.isCompactListWindow
+import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
+import dev.brahmkshatriya.echo.app.ui.components.rememberCompactListHeaders
+import dev.brahmkshatriya.echo.app.ui.components.reportErrorOrFallback
+import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
+import dev.brahmkshatriya.echo.app.ui.errors.ErrorDetailsRequest
+import dev.brahmkshatriya.echo.app.ui.errors.LocalAppErrorReporter
+import dev.brahmkshatriya.echo.app.ui.errors.LocalOpenErrorDetails
+import dev.brahmkshatriya.echo.app.ui.errors.formatExtensionSubtitle
+import dev.brahmkshatriya.echo.app.ui.extensions.LocalExtensionAuthController
+import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
+import dev.brahmkshatriya.echo.models.FeedQuery
+import dev.brahmkshatriya.echo.models.FeedRef
+import dev.brahmkshatriya.echo.models.ImageSource
+import dev.brahmkshatriya.echo.models.MediaItem
+import dev.brahmkshatriya.echo.models.Playability
+import dev.brahmkshatriya.echo.models.Radio
+import dev.brahmkshatriya.echo.models.StandardFeedItem
+import dev.brahmkshatriya.echo.models.Track
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+internal const val FEED_HEADER_CONTENT_TYPE = "feed-header"
+internal val FeedCardHorizontalPadding: Dp = MaterialGroupDefaults.HorizontalPadding
+internal val FeedCardCornerRadius: Dp = MaterialGroupDefaults.OuterRadius
+internal val FeedGroupEndSpacerHeight: Dp = 4.dp
+internal val WideMediaGridGap: Dp = 8.dp
+internal val WideVideoGridGap: Dp = 12.dp
+internal val SectionGridGap: Dp = 6.dp
+private val WideMediaGridBreakpoint: Dp = 520.dp
+private val WideTrackTableBreakpoint: Dp = 720.dp
+private val WideMediaGridMinCellWidth: Dp = 152.dp
+private val WideVideoGridMinCellWidth: Dp = 260.dp
+private val WideCategoryGridMinCellWidth: Dp = 156.dp
+private val SectionGridMinCellWidth: Dp = 168.dp
+private val TrackGridTwoColBreakpoint: Dp = 600.dp
+private val TrackGridThreeColBreakpoint: Dp = 1040.dp
+
+/**
+ * Applies `Scaffold` top inset and bottom safe-drawing + extra padding in the layout phase
+ * so collapsing/expanding top bars or animating miniplayer insets never recompose the feed body.
+ */
+internal fun Modifier.feedScaffoldBodyPadding(
+    innerPadding: PaddingValues,
+    bottomInsets: WindowInsets,
+    extraTop: () -> Dp = { 0.dp },
+    extraBottom: Dp = 8.dp,
+): Modifier = layout { measurable, constraints ->
+    val topPx = (innerPadding.calculateTopPadding() + extraTop()).roundToPx().coerceAtLeast(0)
+    val bottomPx = (bottomInsets.getBottom(this) + extraBottom.roundToPx()).coerceAtLeast(0)
+    val verticalPad = topPx + bottomPx
+    val childConstraints = constraints.offset(vertical = -verticalPad)
+    val placeable = measurable.measure(childConstraints)
+    val width = constraints.constrainWidth(placeable.width)
+    val height = constraints.constrainHeight(placeable.height + verticalPad)
+    layout(width, height) {
+        placeable.placeRelative(0, topPx)
+    }
+}
+
+@Immutable
+internal data class FeedActions(
+    val onItemClick: (
+        item: MediaItem,
+        queueTracks: List<Track>?,
+        trackIndex: Int?,
+        queueTitle: String?,
+        shelfMore: FeedRef?,
+        sourceOverride: QueueSource?,
+    ) -> Unit,
+    val onOpenMedia: (item: MediaItem) -> Unit,
+    val onInlinePlay: (item: MediaItem) -> Unit,
+    val onPlayTracks: (
+        tracks: List<Track>,
+        startIndex: Int,
+        title: String,
+        shuffle: Boolean,
+        shelfMore: FeedRef?,
+    ) -> Unit,
+    val onPlayFeedTracks: (feed: FeedRef, title: String, shuffle: Boolean, activeQuery: FeedQuery?) -> Unit,
+    val onOpenMore: (target: MoreSheetTarget) -> Unit,
+    val onOpenFeed: (
+        ref: FeedRef,
+        title: String,
+        subtitle: String?,
+        accentImage: ImageSource?,
+        accentHexColor: String?,
+        accentSeedKey: String?,
+    ) -> Unit,
+    val onOpenLogin: () -> Unit,
+    val onOpenPermissions: () -> Unit,
+    val onViewError: (title: String, details: String) -> Unit,
+) {
+    fun onItemMore(item: MediaItem) = onOpenMore(MoreSheetTarget.Media(item))
+
+    fun onCategoryMore(category: StandardFeedItem.Category) = onOpenMore(MoreSheetTarget.Category(category))
+
+    fun openCategory(category: StandardFeedItem.Category) {
+        val feedRef = category.feed ?: return
+        onOpenFeed(
+            feedRef,
+            category.title,
+            category.subtitle,
+            category.image,
+            category.backgroundColor,
+            "${category.id}:${category.title}",
+        )
+    }
+
+    fun openFeed(
+        ref: FeedRef,
+        title: String = ref.title.orEmpty(),
+        subtitle: String? = ref.subtitle,
+    ) = onOpenFeed(ref, title, subtitle, null, null, null)
+
+    fun onFeedMore(
+        ref: FeedRef,
+        title: String = ref.title.orEmpty(),
+        subtitle: String? = ref.subtitle,
+        accentImage: ImageSource? = ref.cover,
+        accentHexColor: String? = null,
+        accentSeedKey: String? = null,
+    ) = onOpenMore(
+        MoreSheetTarget.Feed(
+            ref = ref,
+            title = title,
+            subtitle = subtitle,
+            accentImage = accentImage,
+            accentHexColor = accentHexColor,
+            accentSeedKey = accentSeedKey,
+        ),
+    )
+
+    fun clickItem(
+        item: MediaItem,
+        queueTracks: List<Track>? = null,
+        trackIndex: Int? = null,
+        queueTitle: String? = null,
+        shelfMore: FeedRef? = null,
+        sourceOverride: QueueSource? = null,
+    ) = onItemClick(item, queueTracks, trackIndex, queueTitle, shelfMore, sourceOverride)
+
+    fun playTracks(
+        tracks: List<Track>,
+        startIndex: Int,
+        title: String,
+        shuffle: Boolean,
+        shelfMore: FeedRef? = null,
+    ) = onPlayTracks(tracks, startIndex, title, shuffle, shelfMore)
+}
+
+internal fun playFeedSectionTracks(
+    state: FeedUiState,
+    title: String,
+    shuffle: Boolean,
+    actions: FeedActions,
+) {
+    val custom = state.buttons.customTracks
+    if (custom != null) {
+        actions.onPlayFeedTracks(custom, title, shuffle, state.activeCustomQuery)
+        return
+    }
+    val tracks = state.extractedTracks
+    if (tracks.isNotEmpty()) {
+        actions.playTracks(tracks, 0, title, shuffle)
+    }
+}
+
+internal class FeedListLayoutContext(
+    val listState: LazyListState,
+    val headerPinning: CompactListHeaders?,
+    cardColors: CardColors,
+    density: Density,
+    val pullToRefreshState: EchoPullToRefreshState? = null,
+    val hasLeadingPullToRefreshItem: Boolean = true,
+    initialViewportWidthPx: Int = 0,
+) {
+    var cardColors: CardColors by mutableStateOf(cardColors)
+        internal set
+
+    private val entranceTrackers = HashMap<Any, FeedItemEntranceTracker>()
+    private val tabsTransitionStates = HashMap<Any, FeedTabsTransitionState>()
+
+    fun entranceTracker(scopeKey: Any): FeedItemEntranceTracker =
+        entranceTrackers.getOrPut(scopeKey) { FeedItemEntranceTracker() }
+
+    fun tabsTransitionState(slotKey: Any): FeedTabsTransitionState =
+        tabsTransitionStates.getOrPut(slotKey) { FeedTabsTransitionState() }
+
+    val layoutConfigKey: Any
+        get() = FeedLayoutConfigKey(
+            useWideTrackTable = useWideTrackTable,
+            mediaGridColumns = mediaGridColumns,
+            videoGridColumns = videoGridColumns,
+            categoryGridColumns = categoryGridColumns,
+            sectionGridColumns = sectionGridColumns,
+            shelfCategoryGridColumns = shelfCategoryGridColumns,
+            trackListGridColumns = trackListGridColumns,
+        )
+
+    val pinHeaders: Boolean get() = headerPinning?.pinned ?: true
+    val headerOffset: ((LazyListItemInfo) -> Int)?
+        get() {
+            val pinning = headerPinning ?: return null
+            return pinning::offset
+        }
+
+    /** Latest `LazyColumn` viewport height captured synchronously before its items measure. */
+    var viewportHeightPx: Int by mutableIntStateOf(0)
+        internal set
+
+    private val wideMediaThresholdPx = with(density) { WideMediaGridBreakpoint.roundToPx() }
+    private val wideTrackTableThresholdPx = with(density) { WideTrackTableBreakpoint.roundToPx() }
+    private val mediaMinCellPx = with(density) { WideMediaGridMinCellWidth.roundToPx() }
+    private val mediaGridGapPx = with(density) { WideMediaGridGap.roundToPx() }
+    private val videoMinCellPx = with(density) { WideVideoGridMinCellWidth.roundToPx() }
+    private val videoGridGapPx = with(density) { WideVideoGridGap.roundToPx() }
+    private val categoryMinCellPx = with(density) { WideCategoryGridMinCellWidth.roundToPx() }
+    private val sectionGridMinCellPx = with(density) { SectionGridMinCellWidth.roundToPx() }
+    private val sectionGridGapPx = with(density) { SectionGridGap.roundToPx() }
+    private val trackGridTwoColPx = with(density) { TrackGridTwoColBreakpoint.roundToPx() }
+    private val trackGridThreeColPx = with(density) { TrackGridThreeColBreakpoint.roundToPx() }
+    private val gridOuterPadPx = with(density) { (FeedCardHorizontalPadding * 2 + 24.dp).roundToPx() }
+    private var lastViewportWidthPx: Int = initialViewportWidthPx
+    private var transitionTargetWidthPx: Int = 0
+
+    /** Responsive column counts updated only at discrete width breakpoints (zero snapshot writes per pixel). */
+    var useWideTrackTable: Boolean by mutableStateOf(initialViewportWidthPx >= wideTrackTableThresholdPx)
+        private set
+
+    var mediaGridColumns: Int by mutableIntStateOf(computeMediaColumns(initialViewportWidthPx))
+        private set
+
+    var videoGridColumns: Int by mutableIntStateOf(computeVideoColumns(initialViewportWidthPx))
+        private set
+
+    var categoryGridColumns: Int by mutableIntStateOf(computeCategoryColumns(initialViewportWidthPx))
+        private set
+
+    var sectionGridColumns: Int by mutableIntStateOf(computeSectionColumns(initialViewportWidthPx))
+        private set
+
+    var shelfCategoryGridColumns: Int by mutableIntStateOf(computeShelfCategoryColumns(initialViewportWidthPx))
+        private set
+
+    var trackListGridColumns: Int by mutableIntStateOf(
+        computeTrackGridColumns(initialViewportWidthPx, trackGridTwoColPx, trackGridThreeColPx),
+    )
+        private set
+
+    /**
+     * Locks grid column counts to [targetWidthPx] while a multi-pane transition is animating,
+     * preventing multiple mid-spring `LazyColumn` grid teardowns; pass `0` once settled.
+     */
+    fun updateTransitionTargetWidth(targetWidthPx: Int) {
+        if (transitionTargetWidthPx == targetWidthPx) return
+        transitionTargetWidthPx = targetWidthPx
+        val effectiveWidth = if (targetWidthPx > 0) targetWidthPx else lastViewportWidthPx
+        if (effectiveWidth > 0) {
+            applyColumnsForWidth(effectiveWidth)
+        }
+    }
+
+    private fun computeMediaColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = wideMediaThresholdPx,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = mediaMinCellPx,
+        gapPx = mediaGridGapPx,
+        maxColumns = 6,
+    )
+
+    private fun computeVideoColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = wideMediaThresholdPx,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = videoMinCellPx,
+        gapPx = videoGridGapPx,
+        maxColumns = 5,
+    )
+
+    private fun computeCategoryColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = wideMediaThresholdPx,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = categoryMinCellPx,
+        gapPx = mediaGridGapPx,
+        maxColumns = 4,
+    )
+
+    private fun computeSectionColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = 0,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = sectionGridMinCellPx,
+        gapPx = sectionGridGapPx,
+        maxColumns = 4,
+        minColumnsWhenActive = 1,
+    )
+
+    private fun computeShelfCategoryColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = 0,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = categoryMinCellPx,
+        gapPx = mediaGridGapPx,
+        maxColumns = 5,
+        minColumnsWhenActive = 1,
+    )
+
+    private fun applyColumnsForWidth(width: Int) {
+        val nextWideTrack = width >= wideTrackTableThresholdPx
+        if (useWideTrackTable != nextWideTrack) useWideTrackTable = nextWideTrack
+        val nextMedia = computeMediaColumns(width)
+        if (mediaGridColumns != nextMedia) mediaGridColumns = nextMedia
+        val nextVideo = computeVideoColumns(width)
+        if (videoGridColumns != nextVideo) videoGridColumns = nextVideo
+        val nextCategory = computeCategoryColumns(width)
+        if (categoryGridColumns != nextCategory) categoryGridColumns = nextCategory
+        val nextSectionGrid = computeSectionColumns(width)
+        if (sectionGridColumns != nextSectionGrid) sectionGridColumns = nextSectionGrid
+        val nextShelfCategory = computeShelfCategoryColumns(width)
+        if (shelfCategoryGridColumns != nextShelfCategory) shelfCategoryGridColumns = nextShelfCategory
+        val nextTrackGrid = computeTrackGridColumns(width, trackGridTwoColPx, trackGridThreeColPx)
+        if (trackListGridColumns != nextTrackGrid) trackListGridColumns = nextTrackGrid
+    }
+
+    /** Modifier applied to the host `LazyColumn` to publish its viewport size outside measure. */
+    val viewportTrackerModifier: Modifier = Modifier.onSizeChanged { size ->
+        if (size.width > 0 && lastViewportWidthPx != size.width) {
+            lastViewportWidthPx = size.width
+            if (transitionTargetWidthPx <= 0) {
+                applyColumnsForWidth(lastViewportWidthPx)
+            }
+        }
+        if (size.height > 0 && viewportHeightPx != size.height) {
+            viewportHeightPx = size.height
+        }
+    }
+}
+
+private data class FeedLayoutConfigKey(
+    val useWideTrackTable: Boolean,
+    val mediaGridColumns: Int,
+    val videoGridColumns: Int,
+    val categoryGridColumns: Int,
+    val sectionGridColumns: Int,
+    val shelfCategoryGridColumns: Int,
+    val trackListGridColumns: Int,
+)
+
+@Composable
+internal fun rememberFeedListLayoutContext(
+    listState: LazyListState,
+    headerPinning: CompactListHeaders?,
+    cardColors: CardColors,
+    density: Density,
+    pullToRefreshState: EchoPullToRefreshState? = null,
+    hasLeadingPullToRefreshItem: Boolean = true,
+    initialViewportWidthPx: Int = 0,
+): FeedListLayoutContext {
+    val layout = remember(listState, headerPinning, density, pullToRefreshState, hasLeadingPullToRefreshItem) {
+        FeedListLayoutContext(
+            listState = listState,
+            headerPinning = headerPinning,
+            cardColors = cardColors,
+            density = density,
+            pullToRefreshState = pullToRefreshState,
+            hasLeadingPullToRefreshItem = hasLeadingPullToRefreshItem,
+            initialViewportWidthPx = initialViewportWidthPx,
+        )
+    }
+    SideEffect {
+        if (layout.cardColors != cardColors) {
+            layout.cardColors = cardColors
+        }
+    }
+    return layout
+}
+
+private fun computeResponsiveColumns(
+    viewportWidthPx: Int,
+    thresholdPx: Int,
+    outerPadPx: Int,
+    minCellPx: Int,
+    gapPx: Int,
+    maxColumns: Int,
+    minColumnsWhenActive: Int = 2,
+): Int {
+    if (viewportWidthPx < thresholdPx) return 1
+    val inner = (viewportWidthPx - outerPadPx).coerceAtLeast(1)
+    return ((inner + gapPx) / (minCellPx + gapPx)).coerceIn(minColumnsWhenActive, maxColumns)
+}
+
+private fun computeTrackGridColumns(
+    viewportWidthPx: Int,
+    twoColPx: Int,
+    threeColPx: Int,
+): Int = when {
+    viewportWidthPx >= threeColPx -> 3
+    viewportWidthPx >= twoColPx -> 2
+    else -> 1
+}
+
+@Composable
+internal fun rememberFeedActions(
+    extensionId: String,
+    queueTitleFallback: String,
+    onOpenMoreSheet: (MoreSheetTarget) -> Unit,
+    baseSource: QueueSource? = null,
+    onBeforeNavigate: (() -> Unit)? = null,
+): FeedActions {
+    val backStack = LocalMainBackStack.current
+    val currentNavKey = LocalCurrentNavKey.current
+    val extensionComponent = LocalExtensionComponent.current
+    val authController = LocalExtensionAuthController.current
+    val playbackBridge = LocalExtensionPlaybackBridge.current
+    val snackbarHostState = LocalSnackbarHostState.current
+    val errorReporter = LocalAppErrorReporter.current
+    val openErrorDetails = LocalOpenErrorDetails.current
+    val scope = rememberCoroutineScope()
+    val latestOnOpenMoreSheet by rememberUpdatedState(onOpenMoreSheet)
+    val latestOnBeforeNavigate by rememberUpdatedState(onBeforeNavigate)
+
+    return remember(
+        extensionId,
+        queueTitleFallback,
+        baseSource,
+        backStack,
+        currentNavKey,
+        extensionComponent,
+        authController,
+        playbackBridge,
+        snackbarHostState,
+        errorReporter,
+        openErrorDetails,
+    ) {
+        fun openMedia(item: MediaItem) {
+            latestOnBeforeNavigate?.invoke()
+            val stack = backStack ?: return
+            val target = Media(extensionId = extensionId, item = item, loaded = false)
+            stack.navigateFrom(
+                sourceKey = currentNavKey,
+                target = target,
+                isSameDestination = ::isSameAppDestination,
+            )
+        }
+
+        fun openFeed(
+            ref: FeedRef,
+            title: String,
+            subtitle: String?,
+            accentImage: ImageSource?,
+            accentHexColor: String?,
+            accentSeedKey: String?,
+        ) {
+            latestOnBeforeNavigate?.invoke()
+            val stack = backStack ?: return
+            val resolvedTitle = ref.title?.takeIf { it.isNotBlank() } ?: title.ifBlank { "Feed" }
+            val resolvedSubtitle = ref.subtitle?.takeIf { it.isNotBlank() }
+                ?: subtitle?.takeIf { it.isNotBlank() }
+            val target = Feed(
+                extensionId = extensionId,
+                ref = ref,
+                title = resolvedTitle,
+                subtitle = resolvedSubtitle,
+                accentImage = accentImage,
+                accentHexColor = accentHexColor,
+                accentSeedKey = accentSeedKey,
+            )
+            stack.navigateFrom(
+                sourceKey = currentNavKey,
+                target = target,
+                isSameDestination = ::isSameAppDestination,
+            )
+        }
+
+        fun reportActionFailure(
+            err: Throwable,
+            fallback: String,
+            subtitle: String?,
+            retry: () -> Unit,
+        ) {
+            reportErrorOrFallback(
+                errorReporter = errorReporter,
+                onFallbackMessage = { msg ->
+                    scope.launch {
+                        snackbarHostState?.currentSnackbarData?.dismiss()
+                        snackbarHostState?.showSnackbar(msg)
+                    }
+                },
+                error = err,
+                fallbackMessage = fallback,
+                header = "Extension Error",
+                extensionId = extensionId,
+                subtitle = subtitle,
+                onRetry = retry,
+            )
+        }
+
+        fun playMedia(item: MediaItem) {
+            scope.launch {
+                val err = playbackBridge.playMediaItem(extensionId, item).exceptionOrNull() ?: return@launch
+                reportActionFailure(
+                    err = err,
+                    fallback = "Could not play '${item.title}'",
+                    subtitle = item.title,
+                    retry = { playMedia(item) },
+                )
+            }
+        }
+
+        fun resolveSource(
+            shelfTitle: String?,
+            shelfMore: FeedRef?,
+            trackFallback: Track? = null,
+            sourceOverride: QueueSource? = null,
+        ): QueueSource {
+            if (sourceOverride != null) return sourceOverride
+            val cleanShelfTitle = shelfTitle?.takeIf { it.isNotBlank() }
+            if (shelfMore != null && baseSource !is QueueSource.Media) {
+                return QueueSource.Feed(
+                    extensionId = extensionId,
+                    ref = shelfMore,
+                    title = shelfMore.title?.takeIf { it.isNotBlank() }
+                        ?: cleanShelfTitle
+                        ?: queueTitleFallback.ifBlank { "Feed" },
+                    subtitle = shelfMore.subtitle?.takeIf { it.isNotBlank() },
+                )
+            }
+            return resolveFeedQueueSource(
+                extensionId = extensionId,
+                baseSource = baseSource,
+                shelfTitle = cleanShelfTitle,
+                queueTitleFallback = queueTitleFallback,
+                trackFallback = trackFallback,
+            )
+        }
+
+        fun handleTrackClick(
+            track: Track,
+            queueTracks: List<Track>?,
+            trackIndex: Int?,
+            queueTitle: String?,
+            shelfMore: FeedRef?,
+            sourceOverride: QueueSource?,
+        ) {
+            if (track.playability != Playability.Playable) {
+                openMedia(track)
+                return
+            }
+            val resolvedSource = resolveSource(
+                shelfTitle = queueTitle,
+                shelfMore = shelfMore,
+                trackFallback = track,
+                sourceOverride = sourceOverride,
+            )
+            if (!queueTracks.isNullOrEmpty() && trackIndex != null) {
+                playbackBridge.playTracks(
+                    extensionId = extensionId,
+                    tracks = queueTracks,
+                    startIndex = trackIndex,
+                    queueTitle = resolvedSource.title,
+                    source = resolvedSource,
+                )
+            } else {
+                playbackBridge.playTrack(
+                    extensionId = extensionId,
+                    track = track,
+                    queueTitle = resolvedSource.title,
+                    source = resolvedSource,
+                )
+            }
+        }
+
+        fun handleItemClick(
+            item: MediaItem,
+            queueTracks: List<Track>?,
+            trackIndex: Int?,
+            queueTitle: String?,
+            shelfMore: FeedRef?,
+            sourceOverride: QueueSource?,
+        ) {
+            when (item) {
+                is Track -> handleTrackClick(item, queueTracks, trackIndex, queueTitle, shelfMore, sourceOverride)
+                is Radio -> playMedia(item)
+                else -> openMedia(item)
+            }
+        }
+
+        fun launchFeedTracks(
+            feedRef: FeedRef,
+            title: String,
+            shuffle: Boolean,
+            activeQuery: FeedQuery?,
+        ) {
+            val resolvedSource = resolveSource(shelfTitle = title, shelfMore = feedRef)
+            scope.launch {
+                val err = playbackBridge.playFeedTracks(
+                    extensionId = extensionId,
+                    feed = feedRef,
+                    queueTitle = title.ifBlank { queueTitleFallback },
+                    shuffle = shuffle,
+                    activeQuery = activeQuery,
+                    source = resolvedSource,
+                ).exceptionOrNull() ?: return@launch
+                reportActionFailure(
+                    err = err,
+                    fallback = "Could not start playback",
+                    subtitle = title.takeIf { it.isNotBlank() },
+                    retry = { launchFeedTracks(feedRef, title, shuffle, activeQuery) },
+                )
+            }
+        }
+
+        FeedActions(
+            onItemClick = ::handleItemClick,
+            onOpenMedia = ::openMedia,
+            onInlinePlay = ::playMedia,
+            onPlayTracks = { tracks, startIndex, title, shuffle, shelfMore ->
+                val resolvedSource = resolveSource(shelfTitle = title, shelfMore = shelfMore)
+                playbackBridge.playTracks(
+                    extensionId = extensionId,
+                    tracks = tracks,
+                    startIndex = startIndex,
+                    queueTitle = resolvedSource.title,
+                    shuffle = shuffle,
+                    source = resolvedSource,
+                )
+            },
+            onPlayFeedTracks = ::launchFeedTracks,
+            onOpenMore = { target -> latestOnOpenMoreSheet(target) },
+            onOpenFeed = ::openFeed,
+            onOpenLogin = {
+                val activeAccount = extensionComponent.get(extensionId)?.activeAccount
+                if (activeAccount != null) {
+                    authController?.signOutAndOpenLogin(extensionId, activeAccount.id)
+                } else {
+                    authController?.openLogin(extensionId)
+                }
+            },
+            onOpenPermissions = {
+                latestOnBeforeNavigate?.invoke()
+                backStack?.navigateFrom(
+                    sourceKey = currentNavKey ?: backStack.lastOrNull(),
+                    target = ExtensionDetail(extensionId),
+                    isSameDestination = ::isSameAppDestination,
+                )
+            },
+            onViewError = { title, details ->
+                openErrorDetails(
+                    ErrorDetailsRequest(
+                        header = "Extension Error",
+                        title = title,
+                        details = details,
+                        subtitle = formatExtensionSubtitle(extensionComponent.get(extensionId)),
+                    ),
+                )
+            },
+        )
+    }
+}
+
+private fun resolveFeedQueueSource(
+    extensionId: String,
+    baseSource: QueueSource?,
+    shelfTitle: String?,
+    queueTitleFallback: String,
+    trackFallback: Track?,
+): QueueSource = when (baseSource) {
+    is QueueSource.Media -> baseSource
+    is QueueSource.Feed -> baseSource
+    is QueueSource.Search -> if (shelfTitle != null && baseSource.query.isBlank()) {
+        baseSource.copy(shelfTitle = shelfTitle)
+    } else {
+        baseSource
+    }
+    is QueueSource.MainTab -> if (shelfTitle != null) {
+        baseSource.copy(shelfTitle = shelfTitle)
+    } else {
+        baseSource
+    }
+    is QueueSource.SingleTrack -> if (shelfTitle != null) {
+        QueueSource.ManualQueue(title = shelfTitle)
+    } else {
+        baseSource
+    }
+    is QueueSource.ManualQueue -> shelfTitle?.let { QueueSource.ManualQueue(title = it) } ?: baseSource
+    null -> if (trackFallback != null && shelfTitle == null) {
+        QueueSource.SingleTrack(
+            extensionId = extensionId,
+            track = trackFallback,
+            extensionName = queueTitleFallback.takeIf { it.isNotBlank() },
+        )
+    } else {
+        QueueSource.ManualQueue(title = shelfTitle ?: queueTitleFallback.ifBlank { "Queue" })
+    }
+}
+
+@Composable
+internal fun FeedAutoLoadMoreEffect(
+    listState: LazyListState,
+    canLoadMore: Boolean,
+    onLoadMore: () -> Unit,
+    bufferItems: Int = 4,
+) {
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(listState, canLoadMore) {
+        if (!canLoadMore) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            total > 0 && lastVisible >= total - 1 - bufferItems
+        }
+            .distinctUntilChanged()
+            .collect { nearEnd ->
+                if (nearEnd) currentOnLoadMore()
+            }
+    }
+}
+
+/**
+ * Measures the final card in the last `materialGroup` synchronously during layout so that when
+ * total feed content is shorter than the viewport, the group fills down to the viewport bottom
+ * without a 1-frame lag during top bar transitions or pull-to-refresh gestures.
+ */
+internal fun Modifier.fillFeedRemainingViewport(
+    layout: FeedListLayoutContext,
+    targetKey: Any,
+    minHeight: Dp = 8.dp,
+): Modifier = layout { measurable, constraints ->
+    val minHeightPx = minHeight.roundToPx()
+    val viewportHeightOverridePx = layout.viewportHeightPx
+    val pullToRefreshState = layout.pullToRefreshState
+    val inlineSlotActive =
+        layout.hasLeadingPullToRefreshItem && pullToRefreshState?.isInlineSlotActive == true
+    val pullToRefreshHeightPx = if (inlineSlotActive) {
+        pullToRefreshState.currentInlineHeightPx.roundToInt().coerceAtLeast(1)
+    } else {
+        0
+    }
+    val fillHeightPx = computeFeedViewportFillHeightPx(
+        info = layout.listState.layoutInfo,
+        viewportHeightOverridePx = viewportHeightOverridePx,
+        pullToRefreshHeightPx = pullToRefreshHeightPx,
+        targetKey = targetKey,
+        minHeightPx = minHeightPx,
+        hasLeadingPullToRefreshItem = inlineSlotActive,
+    )
+    val targetMinHeight = if (constraints.hasBoundedHeight) {
+        fillHeightPx.coerceAtMost(constraints.maxHeight)
+    } else {
+        fillHeightPx
+    }
+    val childConstraints = constraints.copy(minHeight = maxOf(constraints.minHeight, targetMinHeight))
+    val placeable = measurable.measure(childConstraints)
+    layout(placeable.width, placeable.height) {
+        placeable.placeRelative(0, 0)
+    }
+}
+
+private fun computeFeedViewportFillHeightPx(
+    info: LazyListLayoutInfo,
+    viewportHeightOverridePx: Int,
+    pullToRefreshHeightPx: Int,
+    targetKey: Any,
+    minHeightPx: Int,
+    hasLeadingPullToRefreshItem: Boolean,
+): Int {
+    val visible = info.visibleItemsInfo
+    val totalCount = info.totalItemsCount
+    if (visible.isEmpty() || totalCount <= 0) return minHeightPx
+
+    val rawViewportHeight = if (viewportHeightOverridePx > 0) viewportHeightOverridePx else info.viewportSize.height
+    val usableViewport =
+        (rawViewportHeight - info.beforeContentPadding - info.afterContentPadding)
+            .coerceAtLeast(0)
+    if (usableViewport == 0) return minHeightPx
+
+    val targetItem = visible.firstOrNull { it.key == targetKey }
+    val targetIndex = targetItem?.index ?: (totalCount - 1)
+    val firstContentIndex = if (hasLeadingPullToRefreshItem) 1 else 0
+    if (targetIndex != totalCount - 1 || targetIndex < firstContentIndex) return minHeightPx
+
+    var expectedIndex = firstContentIndex
+    val spacing = info.mainAxisItemSpacing
+    var precedingHeight = if (hasLeadingPullToRefreshItem && targetIndex > 0) {
+        pullToRefreshHeightPx + spacing
+    } else {
+        0
+    }
+    for (item in visible) {
+        val index = item.index
+        if (index >= targetIndex) break
+        if (index < expectedIndex) continue
+        if (index != expectedIndex) return minHeightPx
+        if (item.key != EchoPullToRefreshDefaults.INLINE_ITEM_KEY) {
+            precedingHeight += item.size + spacing
+        }
+        expectedIndex++
+    }
+    if (expectedIndex != targetIndex) return minHeightPx
+
+    // Leave 1px spare space below maxOffset so LazyListMeasure keeps a 0px leading
+    // pull-to-refresh spacer anchored at index 0 instead of advancing firstVisibleItemIndex.
+    val remaining = usableViewport - precedingHeight - 1
+    return remaining.coerceAtLeast(minHeightPx)
+}
+
+/**
+ * Shared feed list host wrapping pull-to-refresh, responsive [FeedListLayoutContext] column
+ * tracking, compact sticky-header pinning, the host `LazyColumn`, and [LazyListFastScrollbar].
+ * Reused across Home, Library, Search, FeedPage, and MediaPage.
+ */
+@Composable
+internal fun EchoFeedListHost(
+    listState: LazyListState,
+    pullToRefreshState: EchoPullToRefreshState,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    canPullToRefresh: () -> Boolean,
+    scrollbarResetKey: Any?,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.(layout: FeedListLayoutContext) -> Unit,
+) {
+    val density = LocalDensity.current
+    val windowInfo = LocalWindowInfo.current
+    val paneInfo = LocalPaneInfo.current
+    val compactWindow = isCompactListWindow()
+    val headerPinning = rememberCompactListHeaders(listState, compactWindow)
+    val cardColors = CardDefaults.cardColors(containerColor = LocalSurfaceColor.current)
+    val initialViewportWidthPx = remember {
+        Snapshot.withoutReadObservation {
+            windowInfo.containerSize.width / paneInfo.count.coerceAtLeast(1)
+        }
+    }
+    val layout = rememberFeedListLayoutContext(
+        listState = listState,
+        headerPinning = headerPinning,
+        cardColors = cardColors,
+        density = density,
+        pullToRefreshState = pullToRefreshState,
+        initialViewportWidthPx = initialViewportWidthPx,
+    )
+    val transitionTargetWidthPx = LocalPaneTransitionTargetWidthPx.current
+    SideEffect {
+        layout.updateTransitionTargetWidth(transitionTargetWidthPx)
+    }
+
+    EchoPullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        state = pullToRefreshState,
+        listState = listState,
+        canPull = canPullToRefresh,
+        modifier = modifier,
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(layout.viewportTrackerModifier)
+                    .then(headerPinning?.scrollModifier ?: Modifier),
+            ) {
+                pullToRefreshIndicatorItem()
+                content(layout)
+            }
+            LazyListFastScrollbar(
+                listState = listState,
+                resetKey = scrollbarResetKey,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+            )
+        }
+    }
+}

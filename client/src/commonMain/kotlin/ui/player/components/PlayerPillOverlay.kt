@@ -16,6 +16,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -34,7 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -50,6 +54,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+private const val SHAPE_CHANGE_END = 0.5f
+
 class PlayerPillTransition(openState: MutableState<Boolean>) {
     var open by openState
         private set
@@ -59,8 +65,6 @@ class PlayerPillTransition(openState: MutableState<Boolean>) {
     var source by mutableStateOf<Rect?>(null)
         private set
 
-    var alternateSource by mutableStateOf<Rect?>(null)
-    var onAlternateClick: (() -> Unit)? = null
     // Rotation can settle bottom-bar placement over multiple layout passes.
     private var trackingRestoredAnchor = openState.value
     var backGestureActive by mutableStateOf(false)
@@ -111,8 +115,6 @@ fun PlayerPillOverlay(
     openInfo: NavigationEventInfo,
     closedInfo: NavigationEventInfo,
     currentSource: (() -> Rect?)? = null,
-    alternateSource: Rect? = null,
-    onAlternateClick: () -> Unit = {},
     pillContent: @Composable () -> Unit,
     pageContent: @Composable (Boolean) -> Unit,
 ) {
@@ -137,22 +139,21 @@ fun PlayerPillOverlay(
     val currentAnchorSource by rememberUpdatedState(currentSource)
     LaunchedEffect(navigationState, transition) {
         snapshotFlow {
-                when (val state = navigationState.transitionState) {
-                    NavigationEventTransitionState.Idle -> null
-                    is NavigationEventTransitionState.InProgress -> state.latestEvent.progress
-                }
+            when (val state = navigationState.transitionState) {
+                NavigationEventTransitionState.Idle -> null
+                is NavigationEventTransitionState.InProgress -> state.latestEvent.progress
             }
-            .collectLatest { progress ->
-                if (progress != null && currentIsCurrentPage) {
-                    transition.backGestureActive = true
-                    transition.backProgress.snapTo(progress.coerceIn(0f, 1f))
-                }
+        }.collectLatest { progress ->
+            if (progress != null && currentIsCurrentPage) {
+                transition.backGestureActive = true
+                transition.backProgress.snapTo(progress.coerceIn(0f, 1f))
             }
+        }
     }
     if (LocalNavigationEventDispatcherOwner.current != null) {
         NavigationBackHandler(
             state = navigationState,
-            isBackEnabled = isCurrentPage && transition.open,
+            isBackEnabled = isCurrentPage && transition.open && transition.mounted,
             onBackCompleted = {
                 transition.close()
                 if (transition.backGestureActive) {
@@ -172,9 +173,12 @@ fun PlayerPillOverlay(
     }
 
     val viewportChanged = previousViewport != viewport
+    // Key on source while awaiting mount so opening before anchor measurement never stalls invisible.
+    val pendingOpenSource = if (transition.open && !transition.mounted) transition.source else null
     LaunchedEffect(
         transition,
         transition.open,
+        pendingOpenSource,
         viewport,
         collapsedRadiusPx,
         spatial,
@@ -183,15 +187,7 @@ fun PlayerPillOverlay(
         fadeSpec,
     ) {
         if (viewportChanged && transition.open && transition.mounted) {
-            coroutineScope {
-                launch {
-                    transition.center.snapTo(Offset(viewport.width / 2f, viewport.height / 2f))
-                }
-                launch { transition.size.snapTo(viewport) }
-                launch { transition.radius.snapTo(0f) }
-                launch { transition.reveal.snapTo(1f) }
-                launch { transition.contentScale.snapTo(1f) }
-            }
+            transition.snapExpanded(viewport)
             previousViewport = viewport
             transition.restoring = false
             return@LaunchedEffect
@@ -202,30 +198,19 @@ fun PlayerPillOverlay(
                 (currentAnchorSource?.invoke() ?: transition.source).also { bounds ->
                     if (bounds != null) transition.updateAnchor(bounds)
                 }
-            } else transition.source
+            } else {
+                transition.source
+            }
         if (transition.open) {
             if (transition.restoring) {
-                coroutineScope {
-                    launch {
-                        transition.center.snapTo(Offset(viewport.width / 2f, viewport.height / 2f))
-                    }
-                    launch { transition.size.snapTo(viewport) }
-                    launch { transition.radius.snapTo(0f) }
-                    launch { transition.reveal.snapTo(1f) }
-                    launch { transition.contentScale.snapTo(1f) }
-                }
+                transition.snapExpanded(viewport)
                 transition.mounted = true
                 transition.restoring = false
             } else if (!transition.mounted) {
-                if (source == null) return@LaunchedEffect
+                val openBounds = source ?: currentAnchorSource?.invoke() ?: return@LaunchedEffect
+                transition.updateAnchor(openBounds)
                 transition.mounted = true
-                coroutineScope {
-                    launch { transition.center.snapTo(source.center) }
-                    launch { transition.size.snapTo(source.size) }
-                    launch { transition.radius.snapTo(collapsedRadiusPx ?: (source.height / 2f)) }
-                    launch { transition.reveal.snapTo(0f) }
-                    launch { transition.contentScale.snapTo(0.66f) }
-                }
+                transition.snapCollapsed(openBounds, collapsedRadiusPx)
             }
             coroutineScope {
                 launch {
@@ -241,13 +226,12 @@ fun PlayerPillOverlay(
             }
         } else if (transition.mounted) {
             val exitSource =
-                source
-                    ?: Rect(
-                        viewport.width / 2f - 24f,
-                        viewport.height - 64f,
-                        viewport.width / 2f + 24f,
-                        viewport.height - 16f,
-                    )
+                source ?: Rect(
+                    viewport.width / 2f - 24f,
+                    viewport.height - 64f,
+                    viewport.width / 2f + 24f,
+                    viewport.height - 16f,
+                )
             coroutineScope {
                 launch { transition.center.animateTo(exitSource.center, spatial) }
                 launch { transition.size.animateTo(exitSource.size, sizeSpec) }
@@ -269,145 +253,190 @@ fun PlayerPillOverlay(
     // on a resize, rather than drawing one frame at the previous animation
     // bounds and waiting for its snapTo calls.
     val resizeSnap = viewportChanged && transition.open
-    val progress = if (resizeSnap) 1f else transition.reveal.value.coerceIn(0f, 1f)
-    val back =
-        if (transition.backGestureActive) {
-            transition.backProgress.value.coerceIn(0f, 1f)
-        } else 0f
-    val center =
-        if (resizeSnap) Offset(viewport.width / 2f, viewport.height / 2f)
-        else transition.center.value
-    val size = if (resizeSnap) viewport else transition.size.value
-    val left = center.x - size.width / 2f
-    val top = center.y - size.height / 2f
-    val pillAlpha = (1f - progress / 0.5f).coerceIn(0f, 1f)
-    val pageAlpha = ((progress - 0.5f) / 0.5f).coerceIn(0f, 1f)
-    val source = transition.source ?: Rect(left, top, left + size.width, top + size.height)
-    val shapeChangeEnd = 0.5f
-    val silhouetteBlend = (progress / shapeChangeEnd).coerceIn(0f, 1f)
-    val pageCornerProgress = ((progress - shapeChangeEnd) / (1f - shapeChangeEnd)).coerceIn(0f, 1f)
-    val roundedShape =
-        RoundedCornerShape(
-            if (collapsedShape != null) {
-                (collapsedCornerRadius ?: 12.dp) * (1f - pageCornerProgress)
-            } else {
-                with(density) { transition.radius.value.coerceAtLeast(0f).toDp() }
-            }
-        )
-    val fadingSilhouettes = collapsedShape != null && progress < shapeChangeEnd
-    val backgroundColor =
+    val surfaceContainerColor = colorScheme.surfaceContainer
+    val showSilhouettes by remember(transition, collapsedShape, resizeSnap) {
+        derivedStateOf { collapsedShape != null && !resizeSnap && transition.reveal.value < SHAPE_CHANGE_END }
+    }
+    val showPill by remember(transition, resizeSnap) {
+        derivedStateOf { !resizeSnap && transition.reveal.value < 0.5f }
+    }
+    val showPage by remember(transition, resizeSnap) {
+        derivedStateOf { resizeSnap || transition.reveal.value > 0.5f }
+    }
+    val showReopenTarget by remember(transition, resizeSnap) {
+        derivedStateOf { !transition.open || (!resizeSnap && transition.reveal.value < 0.5f) }
+    }
+
+    fun currentProgress(): Float =
+        if (resizeSnap) 1f else transition.reveal.value.coerceIn(0f, 1f)
+
+    fun resolveBackgroundColor(progress: Float): Color =
         if (collapsedShape != null) {
-            lerp(pillColor, colorScheme.surfaceContainer, silhouetteBlend)
+            lerp(pillColor, surfaceContainerColor, (progress / SHAPE_CHANGE_END).coerceIn(0f, 1f))
         } else {
-            lerp(pillColor, colorScheme.surfaceContainer, progress)
+            lerp(pillColor, surfaceContainerColor, progress)
         }
+
+    fun resolveCornerRadiusPx(progress: Float): Float =
+        if (collapsedShape != null) {
+            val pageCornerProgress = ((progress - SHAPE_CHANGE_END) / (1f - SHAPE_CHANGE_END)).coerceIn(0f, 1f)
+            with(density) { ((collapsedCornerRadius ?: 12.dp) * (1f - pageCornerProgress)).toPx() }
+        } else {
+            transition.radius.value.coerceAtLeast(0f)
+        }
+
+    val anchorSource = transition.source ?: Rect(0f, 0f, viewport.width, viewport.height)
 
     Box(
         Modifier.fillMaxSize().zIndex(if (transition.open) 2f else 1f).graphicsLayer {
+            val back = if (transition.backGestureActive) {
+                transition.backProgress.value.coerceIn(0f, 1f)
+            } else {
+                0f
+            }
             val scale = 1f - 0.1f * back
             scaleX = scale
             scaleY = scale
             transformOrigin = TransformOrigin.Center
             shape = RoundedCornerShape(28.dp * back)
             clip = back > 0f
-        }
+        },
     ) {
         if (transition.backGestureActive && transition.open) {
-            Box(Modifier.matchParentSize().background(colorScheme.surfaceContainer))
+            Box(Modifier.matchParentSize().background(surfaceContainerColor))
         }
         Box(
-            Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
-                .size(
-                    with(density) { size.width.coerceAtLeast(1f).toDp() },
-                    with(density) { size.height.coerceAtLeast(1f).toDp() },
-                )
-                .then(
-                    if (fadingSilhouettes) Modifier
-                    else Modifier.clip(roundedShape).background(backgroundColor)
-                )
+            Modifier
+                .layout { measurable, _ ->
+                    val currentSize = if (resizeSnap) viewport else transition.size.value
+                    val currentCenter = if (resizeSnap) {
+                        Offset(viewport.width / 2f, viewport.height / 2f)
+                    } else {
+                        transition.center.value
+                    }
+                    val widthPx = currentSize.width.roundToInt().coerceAtLeast(1)
+                    val heightPx = currentSize.height.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(widthPx, heightPx))
+                    val leftPx = (currentCenter.x - currentSize.width / 2f).roundToInt()
+                    val topPx = (currentCenter.y - currentSize.height / 2f).roundToInt()
+                    layout(widthPx, heightPx) {
+                        placeable.place(leftPx, topPx)
+                    }
+                }
+                .graphicsLayer {
+                    if (!showSilhouettes) {
+                        shape = RoundedCornerShape(resolveCornerRadiusPx(currentProgress()))
+                        clip = true
+                    } else {
+                        clip = false
+                    }
+                }
+                .drawBehind {
+                    if (!showSilhouettes) {
+                        drawRect(resolveBackgroundColor(currentProgress()))
+                    }
+                }
                 .clickable(interactionSource = null, indication = null) {
                     // Consume background taps without dismissing the expanded page.
-                    if (!transition.open) transition.openFrom(source)
-                }
+                    if (!transition.open) transition.openFrom(anchorSource)
+                },
         ) {
-            if (collapsedShape != null && progress < shapeChangeEnd) {
+            if (showSilhouettes && collapsedShape != null) {
                 Box(
-                    Modifier.align(Alignment.Center)
-                        .size(
-                            with(density) {
-                                minOf(size.width, size.height).coerceAtLeast(1f).toDp()
-                            }
-                        )
-                        .graphicsLayer { alpha = 1f - silhouetteBlend }
+                    Modifier
+                        .align(Alignment.Center)
+                        .layout { measurable, _ ->
+                            val currentSize = if (resizeSnap) viewport else transition.size.value
+                            val diameter = minOf(currentSize.width, currentSize.height).roundToInt().coerceAtLeast(1)
+                            val placeable = measurable.measure(Constraints.fixed(diameter, diameter))
+                            layout(diameter, diameter) { placeable.place(0, 0) }
+                        }
+                        .graphicsLayer {
+                            val blend = (currentProgress() / SHAPE_CHANGE_END).coerceIn(0f, 1f)
+                            alpha = 1f - blend
+                        }
                         .clip(collapsedShape)
-                        .background(backgroundColor)
+                        .drawBehind { drawRect(resolveBackgroundColor(currentProgress())) },
                 )
                 Box(
-                    Modifier.matchParentSize()
-                        .graphicsLayer { alpha = silhouetteBlend }
-                        .clip(roundedShape)
-                        .background(backgroundColor)
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            val progress = currentProgress()
+                            alpha = (progress / SHAPE_CHANGE_END).coerceIn(0f, 1f)
+                            shape = RoundedCornerShape(resolveCornerRadiusPx(progress))
+                            clip = true
+                        }
+                        .drawBehind { drawRect(resolveBackgroundColor(currentProgress())) },
                 )
             }
-            if (pillAlpha > 0f) {
+            if (showPill) {
                 Box(
-                    Modifier.align(Alignment.Center)
+                    Modifier
+                        .align(Alignment.Center)
                         .requiredSize(
-                            with(density) { source.width.coerceAtLeast(1f).toDp() },
-                            with(density) { source.height.coerceAtLeast(1f).toDp() },
+                            with(density) { anchorSource.width.coerceAtLeast(1f).toDp() },
+                            with(density) { anchorSource.height.coerceAtLeast(1f).toDp() },
                         )
-                        .graphicsLayer { alpha = pillAlpha }
+                        .graphicsLayer {
+                            alpha = (1f - currentProgress() / 0.5f).coerceIn(0f, 1f)
+                        },
                 ) {
                     pillContent()
                 }
             }
-            if (pageAlpha > 0f) {
+            if (showPage) {
                 Box(
-                    Modifier.align(Alignment.Center)
+                    Modifier
+                        .align(Alignment.Center)
                         .requiredSize(
                             with(density) { viewport.width.coerceAtLeast(1f).toDp() },
                             with(density) { viewport.height.coerceAtLeast(1f).toDp() },
                         )
                         .graphicsLayer {
-                            alpha = pageAlpha
-                            scaleX = if (resizeSnap) 1f else transition.contentScale.value
-                            scaleY = if (resizeSnap) 1f else transition.contentScale.value
-                        }
+                            val progress = currentProgress()
+                            alpha = ((progress - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                            val scale = if (resizeSnap) 1f else transition.contentScale.value
+                            scaleX = scale
+                            scaleY = scale
+                        },
                 ) {
                     pageContent(transition.open)
                 }
             }
         }
-        if (!transition.open || progress < 0.5f) {
+        if (showReopenTarget) {
             Box(
-                Modifier.offset { IntOffset(source.left.roundToInt(), source.top.roundToInt()) }
+                Modifier
+                    .offset { IntOffset(anchorSource.left.roundToInt(), anchorSource.top.roundToInt()) }
                     .size(
-                        with(density) { source.width.coerceAtLeast(1f).toDp() },
-                        with(density) { source.height.coerceAtLeast(1f).toDp() },
+                        with(density) { anchorSource.width.coerceAtLeast(1f).toDp() },
+                        with(density) { anchorSource.height.coerceAtLeast(1f).toDp() },
                     )
                     .clickable(interactionSource = null, indication = null) {
-                        if (!transition.open) transition.openFrom(source)
-                    }
+                        if (!transition.open) transition.openFrom(anchorSource)
+                    },
             )
         }
-        if (!transition.open && alternateSource != null) {
-            Box(
-                Modifier.offset {
-                        IntOffset(
-                            alternateSource.left.roundToInt(),
-                            alternateSource.top.roundToInt(),
-                        )
-                    }
-                    .size(
-                        with(density) { alternateSource.width.coerceAtLeast(1f).toDp() },
-                        with(density) { alternateSource.height.coerceAtLeast(1f).toDp() },
-                    )
-                    .clickable(
-                        interactionSource = null,
-                        indication = null,
-                        onClick = onAlternateClick,
-                    )
-            )
-        }
+    }
+}
+
+private suspend fun PlayerPillTransition.snapExpanded(viewport: Size) {
+    coroutineScope {
+        launch { center.snapTo(Offset(viewport.width / 2f, viewport.height / 2f)) }
+        launch { size.snapTo(viewport) }
+        launch { radius.snapTo(0f) }
+        launch { reveal.snapTo(1f) }
+        launch { contentScale.snapTo(1f) }
+    }
+}
+
+private suspend fun PlayerPillTransition.snapCollapsed(source: Rect, collapsedRadiusPx: Float?) {
+    coroutineScope {
+        launch { center.snapTo(source.center) }
+        launch { size.snapTo(source.size) }
+        launch { radius.snapTo(collapsedRadiusPx ?: (source.height / 2f)) }
+        launch { reveal.snapTo(0f) }
+        launch { contentScale.snapTo(0.66f) }
     }
 }

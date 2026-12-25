@@ -1,32 +1,15 @@
 package dev.brahmkshatriya.echo.app.playback
 
 import androidx.compose.runtime.snapshotFlow
-import dev.brahmkshatriya.kmplayer.KMPlayer
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-
-internal data class BassPlayhead(
-    val uri: String,
-    val positionUs: Long,
-    val playing: Boolean,
-    val speed: Double,
-)
-
-internal interface TimedBeatSource {
-    fun playhead(player: KMPlayer): BassPlayhead?
-    fun observeSeeks(player: KMPlayer, onSeek: (Long) -> Unit): AutoCloseable?
-    fun analyze(uri: String, positionUs: Long): Flow<BassSamples>
-}
-
-internal expect val platformTimedBeatSource: TimedBeatSource?
 
 /** Shares a playback-timed Beat sample between the visual effects on each display frame. */
 internal class PlayerBeatPlayback(
@@ -35,10 +18,9 @@ internal class PlayerBeatPlayback(
     private val entryId: Int,
     private val interpolationEnabled: () -> Boolean,
 ) {
-    private class Request(val uri: String, val positionUs: Long)
+    private class Request(val probe: PlayerBeatProbe, val uri: String, val positionUs: Long)
     private data class PendingSeek(val uri: String, val positionUs: Long, val requestedAt: TimeMark)
 
-    private val source = platformTimedBeatSource
     private val request = MutableStateFlow<Request?>(null)
     private val positionUs = MutableStateFlow(0L)
     private val batches = ArrayDeque<BassSamples>()
@@ -54,27 +36,15 @@ internal class PlayerBeatPlayback(
     private var sampledBeat = 0f
 
     init {
-        if (source != null) scope.launch {
-            request.collectLatest { current ->
-                if (current == null) return@collectLatest
-                var decoded = false
-                source.analyze(current.uri, current.positionUs)
-                    .catch { unavailable = current }
-                    .collect { batch ->
-                        if (request.value !== current) return@collect
-                        decoded = true
-                        batches.addLast(batch)
-                        positionUs.first { it + 2_000_000 >= batch.endUs }
-                    }
-                if (!decoded) unavailable = current
-            }
+        scope.launch {
+            observeRequests()
         }
-        if (source != null) scope.launch {
-            snapshotFlow { session.nativePlayer }.collectLatest { player ->
-                if (player == null) return@collectLatest
-                val observer = source.observeSeeks(player) { targetUs ->
-                    if (session.nativePlayer === player && session.currentEntryId == entryId) {
-                        source.playhead(player)?.let { seek(it.uri, targetUs) }
+        scope.launch {
+            snapshotFlow { session.activeDeck }.collectLatest { deck ->
+                val probe = deck?.beatProbe ?: return@collectLatest
+                val observer = probe.observeSeeks { targetUs ->
+                    if (session.activeDeck === deck && session.currentEntryId == entryId) {
+                        probe.playhead()?.let { seek(probe, it.uri, targetUs) }
                     }
                 } ?: return@collectLatest
                 try {
@@ -86,8 +56,24 @@ internal class PlayerBeatPlayback(
         }
     }
 
+    private suspend fun observeRequests() {
+        request.collectLatest { current ->
+            if (current == null) return@collectLatest
+            var decoded = false
+            current.probe.analyze(current.uri, current.positionUs)
+                .catch { unavailable = current }
+                .collect { batch ->
+                    if (request.value !== current) return@collect
+                    decoded = true
+                    batches.addLast(batch)
+                    positionUs.first { it + 2_000_000 >= batch.endUs }
+                }
+            if (!decoded) unavailable = current
+        }
+    }
+
     fun level(frameTimeNanos: Long): Float {
-        if (session.currentEntryId != entryId) return 0f
+        if (session.currentEntryId != entryId || !session.isPlaying) return 0f
         if (sampledFrameNanos != frameTimeNanos) {
             sampledBeat = readLevel(frameTimeNanos)
             sampledFrameNanos = frameTimeNanos
@@ -106,28 +92,29 @@ internal class PlayerBeatPlayback(
             ?: if (unavailable === request.value) session.engine.liveBeatLevel(interpolate) else 0f
     }
 
-    private fun seek(uri: String, targetUs: Long) {
+    private fun seek(probe: PlayerBeatProbe, uri: String, targetUs: Long) {
         val current = request.value
         val preparingTarget =
             pendingSeek?.uri == uri && current?.uri == uri && unavailable !== current &&
-                    targetUs in (current.positionUs - 25_000)..(current.positionUs + 25_000)
+                targetUs in (current.positionUs - 25_000)..(current.positionUs + 25_000)
         pendingSeek = PendingSeek(uri, targetUs, TimeSource.Monotonic.markNow())
         clock.reset()
         if (uri != current?.uri || (!preparingTarget && batches.timedBeatAt(targetUs) == null)) {
-            restartAnalysis(uri, targetUs)
+            restartAnalysis(probe, uri, targetUs)
         }
         positionUs.value = targetUs
     }
 
-    private fun restartAnalysis(uri: String, startUs: Long) {
+    private fun restartAnalysis(probe: PlayerBeatProbe, uri: String, startUs: Long) {
         batches.clear()
         unavailable = null
-        request.value = Request(uri, startUs)
+        request.value = Request(probe, uri, startUs)
     }
 
     private fun readPlayhead(frameTimeNanos: Long): BassPlayhead? {
         if (session.engine.isCrossfading) return null
-        val playhead = session.nativePlayer?.let { source?.playhead(it) } ?: return null
+        val probe = session.activeDeck?.beatProbe ?: return null
+        val playhead = probe.playhead() ?: return null
         val reportedUs = playhead.positionUs
         val seek = pendingSeek
         if (seek != null) {
@@ -138,10 +125,9 @@ internal class PlayerBeatPlayback(
                 val nearTarget =
                     deltaUs >= -50_000 && deltaUs <= elapsedUs * playhead.speed + 75_000
                 if (!nearTarget && elapsedUs < 1_100_000) return playhead.copy(playing = false)
-                if (!nearTarget && batches.timedBeatAt(reportedUs) == null) restartAnalysis(
-                    playhead.uri,
-                    reportedUs
-                )
+                if (!nearTarget && batches.timedBeatAt(reportedUs) == null) {
+                    restartAnalysis(probe, playhead.uri, reportedUs)
+                }
                 lastReportedUs = reportedUs
                 lastReportFrameNanos = frameTimeNanos
             }
@@ -150,8 +136,8 @@ internal class PlayerBeatPlayback(
         val elapsedUs = (frameTimeNanos - lastReportFrameNanos) / 1_000.0 * playhead.speed
         val reportDeltaUs = reportedUs - lastReportedUs
         val newPosition = request.value?.uri != playhead.uri ||
-                reportDeltaUs < -50_000 || reportDeltaUs > elapsedUs + 400_000
-        if (newPosition) restartAnalysis(playhead.uri, reportedUs)
+            reportDeltaUs < -50_000 || reportDeltaUs > elapsedUs + 400_000
+        if (newPosition) restartAnalysis(probe, playhead.uri, reportedUs)
         if (newPosition || wasPlaying != playhead.playing) clock.reset()
         if (newPosition || reportDeltaUs != 0L || !playhead.playing) {
             lastReportedUs = reportedUs

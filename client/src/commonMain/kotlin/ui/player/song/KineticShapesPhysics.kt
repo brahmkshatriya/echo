@@ -5,6 +5,7 @@ import androidx.graphics.shapes.RoundedPolygon
 import dev.brahmkshatriya.echo.app.ui.components.playbackClover6Sided
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -12,10 +13,10 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 class KineticShapeContour(polygon: RoundedPolygon) {
-    val vertices: FloatArray
-    val boundRadius: Float
+    val vertices: FloatArray = computeContourVertices(polygon)
+    val boundRadius: Float = computeBoundRadius(vertices)
 
-    init {
+    private fun samplePolygonCubics(polygon: RoundedPolygon): ArrayList<Float> {
         val samples = ArrayList<Float>(polygon.cubics.size * 8)
         polygon.cubics.forEach { cubic ->
             val x0 = cubic.anchor0X
@@ -26,7 +27,8 @@ class KineticShapeContour(polygon: RoundedPolygon) {
             val y2 = cubic.control1Y
             val x3 = cubic.anchor1X
             val y3 = cubic.anchor1Y
-            fun sample(t: Float) {
+            for (step in 0..6) {
+                val t = step / 6f
                 val u = 1f - t
                 val x = u * u * u * x0 + 3f * u * u * t * x1 + 3f * u * t * t * x2 + t * t * t * x3
                 val y = u * u * u * y0 + 3f * u * u * t * y1 + 3f * u * t * t * y2 + t * t * t * y3
@@ -37,54 +39,73 @@ class KineticShapeContour(polygon: RoundedPolygon) {
                     n >= 2 &&
                     (px - samples[n - 2]) * (px - samples[n - 2]) +
                     (py - samples[n - 1]) * (py - samples[n - 1]) < 0.00001f
-                )
-                    return
+                ) {
+                    continue
+                }
                 samples.add(px)
                 samples.add(py)
             }
-            for (step in 0..6) sample(step / 6f)
         }
-        var hull =
-            listOf(
-                floatArrayOf(-2f, -2f),
-                floatArrayOf(2f, -2f),
-                floatArrayOf(2f, 2f),
-                floatArrayOf(-2f, 2f),
-            )
+        return samples
+    }
+
+    private fun clipHullByAxis(
+        hull: List<FloatArray>,
+        samples: List<Float>,
+        nx: Float,
+        ny: Float,
+    ): List<FloatArray> {
+        var support = Float.NEGATIVE_INFINITY
+        for (i in samples.indices step 2) {
+            support = max(support, samples[i] * nx + samples[i + 1] * ny)
+        }
+        support += 0.016f
+        val clipped = ArrayList<FloatArray>(hull.size + 2)
+        var previous = hull.last()
+        var previousDistance = support - previous[0] * nx - previous[1] * ny
+        for (current in hull) {
+            val distance = support - current[0] * nx - current[1] * ny
+            if ((previousDistance >= 0f) != (distance >= 0f)) {
+                val t = previousDistance / (previousDistance - distance)
+                clipped.add(
+                    floatArrayOf(
+                        previous[0] + (current[0] - previous[0]) * t,
+                        previous[1] + (current[1] - previous[1]) * t,
+                    ),
+                )
+            }
+            if (distance >= 0f) clipped.add(current)
+            previous = current
+            previousDistance = distance
+        }
+        return clipped
+    }
+
+    private fun computeContourVertices(polygon: RoundedPolygon): FloatArray {
+        val samples = samplePolygonCubics(polygon)
+        var hull = listOf(
+            floatArrayOf(-2f, -2f),
+            floatArrayOf(2f, -2f),
+            floatArrayOf(2f, 2f),
+            floatArrayOf(-2f, 2f),
+        )
         val axisCount = 20
         for (axis in 0 until axisCount) {
             val angle = 2f * PI.toFloat() * axis / axisCount
-            val nx = cos(angle)
-            val ny = sin(angle)
-            var support = Float.NEGATIVE_INFINITY
-            for (i in samples.indices step 2) support =
-                max(support, samples[i] * nx + samples[i + 1] * ny)
-            support += 0.016f
-            val clipped = ArrayList<FloatArray>(hull.size + 2)
-            var previous = hull.last()
-            var previousDistance = support - previous[0] * nx - previous[1] * ny
-            for (current in hull) {
-                val distance = support - current[0] * nx - current[1] * ny
-                if ((previousDistance >= 0f) != (distance >= 0f)) {
-                    val t = previousDistance / (previousDistance - distance)
-                    clipped.add(
-                        floatArrayOf(
-                            previous[0] + (current[0] - previous[0]) * t,
-                            previous[1] + (current[1] - previous[1]) * t,
-                        )
-                    )
-                }
-                if (distance >= 0f) clipped.add(current)
-                previous = current
-                previousDistance = distance
-            }
-            hull = clipped
+            hull = clipHullByAxis(hull, samples, cos(angle), sin(angle))
         }
-        vertices = FloatArray(hull.size * 2) { i -> hull[i / 2][i % 2] }
+        return FloatArray(hull.size * 2) { i -> hull[i / 2][i % 2] }
+    }
+
+    private fun computeBoundRadius(vertices: FloatArray): Float {
         var maxDistanceSquared = 0f
-        for (i in vertices.indices step 2) maxDistanceSquared =
-            max(maxDistanceSquared, vertices[i] * vertices[i] + vertices[i + 1] * vertices[i + 1])
-        boundRadius = sqrt(maxDistanceSquared)
+        for (i in vertices.indices step 2) {
+            maxDistanceSquared = max(
+                maxDistanceSquared,
+                vertices[i] * vertices[i] + vertices[i + 1] * vertices[i + 1],
+            )
+        }
+        return sqrt(maxDistanceSquared)
     }
 }
 
@@ -386,14 +407,18 @@ private fun resolve(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact,
 }
 
 /** Endless weightless field: the camera climbs while shapes drift and collide. */
-private const val ShapeSizeMultiplier = 2f
-private const val PrimaryScrollSpeedDp = 19f
-private const val TertiaryScrollSpeedMultiplier = 1.6f
-private const val MaxVisibleFieldBodies = 9
-private const val InitialPrimaryBodies = 3
-private const val InitialTertiaryBodies = 1
-private const val PrimarySpawnIntervalSeconds = 5.2f
-private const val TertiarySpawnIntervalSeconds = 9f
+private const val SHAPE_SIZE_MULTIPLIER = 2f
+private const val PRIMARY_SCROLL_SPEED_DP = 19f
+private const val TERTIARY_SCROLL_SPEED_MULTIPLIER = 1.6f
+private const val MAX_VISIBLE_FIELD_BODIES = 9
+private const val INITIAL_PRIMARY_BODIES = 3
+private const val INITIAL_TERTIARY_BODIES = 1
+private const val PRIMARY_SPAWN_INTERVAL_SECONDS = 5.2f
+private const val TERTIARY_SPAWN_INTERVAL_SECONDS = 9f
+private const val MAX_BASS_SENSITIVITY = 1.25f
+private const val MAX_BASS_SCALE = 1f + 2f * (0.15f / 0.41f) * MAX_BASS_SENSITIVITY
+private const val PARALLAX_MARGIN_DP = 48f
+private const val BASS_RELEASE_TAU_SECONDS = 0.11f
 
 class KineticShapesSimulation(
     var width: Float,
@@ -405,7 +430,7 @@ class KineticShapesSimulation(
     private val rareShapeIndex: Int? = null,
 ) {
     private val random = Random(seed)
-    val bodies = ArrayList<KineticShapeBody>(MaxVisibleFieldBodies)
+    val bodies = ArrayList<KineticShapeBody>(MAX_VISIBLE_FIELD_BODIES)
     var cameraOffset = 0f
         private set
 
@@ -414,6 +439,7 @@ class KineticShapesSimulation(
 
     private val hit = ShapeContact()
     private var elapsed = 0f
+    private var smoothedBass = 0f
     private var primarySpawnTimer = 0f
     private var tertiarySpawnTimer = 0f
     private var nextShape = 0
@@ -444,9 +470,9 @@ class KineticShapesSimulation(
 
     init {
         // Start with a sparse field and one tertiary shape.
-        repeat(InitialPrimaryBodies + InitialTertiaryBodies) { attemptIndex ->
+        repeat(INITIAL_PRIMARY_BODIES + INITIAL_TERTIARY_BODIES) { attemptIndex ->
             val layer =
-                if (attemptIndex < InitialPrimaryBodies) KineticShapeLayer.PrimarySecondary
+                if (attemptIndex < INITIAL_PRIMARY_BODIES) KineticShapeLayer.PrimarySecondary
                 else KineticShapeLayer.Tertiary
             val shapeIndex = shapes[nextShape]
             val radius = nextRadius(shapeIndex, layer)
@@ -455,8 +481,7 @@ class KineticShapesSimulation(
             val top = visibleTop(layer)
             val worldHeight = height / zoom
             if (worldWidth <= 0f || worldHeight <= 0f) return@repeat
-            var attemptsRemaining = 35
-            while (attemptsRemaining-- > 0) {
+            for (attempt in 0 until 35) {
                 // Include partially offscreen shapes for a continuous, unbounded field.
                 val x =
                     visibleLeft - bound * 0.7f + random.nextFloat() * (worldWidth + bound * 1.4f)
@@ -495,14 +520,18 @@ class KineticShapesSimulation(
                 KineticShapeSize.Medium -> 16f + random.nextFloat() * 12f
                 KineticShapeSize.Large -> 30f + random.nextFloat() * 20f
             } * dp
-        val radius =
-            min(raw, (visibleRight - visibleLeft) * 0.34f / contours[shapeIndex].boundRadius) *
-                    ShapeSizeMultiplier
-        return radius
+        return min(raw, (visibleRight - visibleLeft) * 0.34f / contours[shapeIndex].boundRadius) *
+            SHAPE_SIZE_MULTIPLIER
     }
 
-    private fun place(x: Float, y: Float, radius: Float, layer: KineticShapeLayer): Boolean {
-        if (bodies.size >= MaxVisibleFieldBodies) return false
+    private fun place(
+        x: Float,
+        y: Float,
+        radius: Float,
+        layer: KineticShapeLayer,
+        bassStrength: Float = 0f,
+    ): Boolean {
+        if (bodies.size >= MAX_VISIBLE_FIELD_BODIES) return false
         val shapeIndex = shapes[nextShape]
         val bound = radius * contours[shapeIndex].boundRadius
         for (other in bodies) {
@@ -527,6 +556,7 @@ class KineticShapesSimulation(
                 contours[shapeIndex],
                 0.75f + random.nextFloat() * 0.5f,
             )
+        body.scaleWithBass(bassStrength)
         body.rebuild()
         bodies.add(body)
         nextShape++
@@ -537,8 +567,8 @@ class KineticShapesSimulation(
         return true
     }
 
-    private fun spawnAbove(layer: KineticShapeLayer) {
-        if (bodies.size >= MaxVisibleFieldBodies) return
+    private fun spawnAbove(layer: KineticShapeLayer, bassStrength: Float) {
+        if (bodies.size >= MAX_VISIBLE_FIELD_BODIES) return
         repeat(12) {
             val shapeIndex = shapes[nextShape]
             val radius = nextRadius(shapeIndex, layer)
@@ -546,29 +576,37 @@ class KineticShapesSimulation(
             val worldWidth = visibleRight - visibleLeft
             if (worldWidth <= 0f) return
             val x = visibleLeft - bound * 0.7f + random.nextFloat() * (worldWidth + bound * 1.4f)
-            // Let the leading edge of a shape enter the view instead of
-            // waiting for its entire bounding circle to cross the top.
-            val y = visibleTop(layer) - bound * (0.65f + random.nextFloat() * 0.5f)
-            if (place(x, y, radius, layer)) return
+            // Keep the spawned shape fully above the top edge even at peak beat scale and tilt parallax.
+            val maxBound = bound * MAX_BASS_SCALE
+            val parallaxMargin = PARALLAX_MARGIN_DP * dp / zoom
+            val y = visibleTop(layer) - maxBound - parallaxMargin - random.nextFloat() * (bound * 0.5f)
+            if (place(x, y, radius, layer, bassStrength)) return
         }
     }
 
     fun step(dt: Float, bassLevel: Float = 0f) {
         if (dt <= 0f) return
-        val strength = bassLevel.coerceIn(0f, 2f)
+        val targetStrength = if (bassLevel.isFinite()) bassLevel.coerceIn(0f, 2f) else 0f
+        smoothedBass = if (targetStrength >= smoothedBass) {
+            targetStrength
+        } else {
+            val decayed = smoothedBass + (targetStrength - smoothedBass) * (1f - exp(-dt / BASS_RELEASE_TAU_SECONDS))
+            if (decayed < 0.0005f && targetStrength == 0f) 0f else decayed
+        }
+        val strength = smoothedBass
         for (body in bodies) body.scaleWithBass(strength)
         elapsed += dt
-        cameraOffset += PrimaryScrollSpeedDp * dp * dt
-        tertiaryCameraOffset += PrimaryScrollSpeedDp * TertiaryScrollSpeedMultiplier * dp * dt
+        cameraOffset += PRIMARY_SCROLL_SPEED_DP * dp * dt
+        tertiaryCameraOffset += PRIMARY_SCROLL_SPEED_DP * TERTIARY_SCROLL_SPEED_MULTIPLIER * dp * dt
         primarySpawnTimer += dt
         tertiarySpawnTimer += dt
-        if (primarySpawnTimer >= PrimarySpawnIntervalSeconds) {
-            primarySpawnTimer -= PrimarySpawnIntervalSeconds
-            spawnAbove(KineticShapeLayer.PrimarySecondary)
+        if (primarySpawnTimer >= PRIMARY_SPAWN_INTERVAL_SECONDS) {
+            primarySpawnTimer -= PRIMARY_SPAWN_INTERVAL_SECONDS
+            spawnAbove(KineticShapeLayer.PrimarySecondary, strength)
         }
-        if (tertiarySpawnTimer >= TertiarySpawnIntervalSeconds) {
-            tertiarySpawnTimer -= TertiarySpawnIntervalSeconds
-            spawnAbove(KineticShapeLayer.Tertiary)
+        if (tertiarySpawnTimer >= TERTIARY_SPAWN_INTERVAL_SECONDS) {
+            tertiarySpawnTimer -= TERTIARY_SPAWN_INTERVAL_SECONDS
+            spawnAbove(KineticShapeLayer.Tertiary, strength)
         }
         val h = dt / 3f
         repeat(3) {
@@ -590,9 +628,8 @@ class KineticShapesSimulation(
                 body.spin *= (1f - 0.12f * h)
                 body.rebuild()
             }
-            for ([i, element] in bodies.withIndex()) {
+            for ([i, a] in bodies.withIndex()) {
                 for (j in i + 1 until bodies.size) {
-                    val a = element
                     val b = bodies[j]
                     if (a.layer != b.layer) continue
                     if (contact(a, b, hit)) resolve(a, b, hit, dp)
@@ -601,8 +638,9 @@ class KineticShapesSimulation(
         }
         // The upward camera eventually leaves the oldest shapes below the view.
         bodies.removeAll {
+            val topCullMargin = max(height / zoom * 0.7f, it.broadRadius * 2.5f + 80f * dp)
             it.minY > visibleBottom(it.layer) + 80f * dp ||
-                    it.maxY < visibleTop(it.layer) - height / zoom * 0.7f
+                it.maxY < visibleTop(it.layer) - topCullMargin
         }
     }
 }

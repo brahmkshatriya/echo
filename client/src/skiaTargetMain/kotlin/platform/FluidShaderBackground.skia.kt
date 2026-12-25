@@ -3,6 +3,7 @@ package dev.brahmkshatriya.echo.app.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RenderEffect
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.skiaShader
 import com.mikepenz.hypnoticcanvas.RuntimeEffect
+import dev.brahmkshatriya.echo.app.ui.theme.LocalIsDarkTheme
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.Matrix33
@@ -30,11 +32,28 @@ internal actual val upscaleFluidInLayout = false
 
 @Composable
 internal actual fun Modifier.fluidGrain(tile: ImageBitmap, intensity: Float): Modifier {
-    val grain = remember(tile, intensity) { FluidGrainEffect(tile, intensity) }
-    return graphicsLayer { renderEffect = grain.forSize(size) }
+    val upscale = remember { FluidUpscaleEffect() }
+    val grain = remember(tile) {
+        ShaderBrush(
+            tile.asSkiaBitmap().makeShader(
+                FilterTileMode.REPEAT,
+                FilterTileMode.REPEAT,
+                SamplingMode.DEFAULT,
+            ).asComposeShader()
+        )
+    }
+    // Draw pixel-sized grain directly onto the display surface after the 1/5-res
+    // matrix upscale blit, avoiding full-screen intermediate RuntimeShader FBO passes.
+    val opacity = fluidGrainOpacity(LocalIsDarkTheme.current, intensity)
+    return drawWithContent {
+        drawContent()
+        drawRect(grain, alpha = opacity)
+    }.graphicsLayer {
+        renderEffect = upscale.forSize(size)
+    }
 }
 
-private class FluidGrainEffect(private val tile: ImageBitmap, private val intensity: Float) {
+private class FluidUpscaleEffect {
     private var lastSize = Size.Zero
     private var effect: RenderEffect? = null
 
@@ -52,32 +71,15 @@ private class FluidGrainEffect(private val tile: ImageBitmap, private val intens
                 0f, scaleY, (1f - scaleY) / 2f,
                 0f, 0f, 1f,
             )
-            val material = ImageFilter.makeMatrixTransform(matrix, SamplingMode.LINEAR, null)
-            val builder = RuntimeShaderBuilder(grainShader)
-            val texture = tile.asSkiaBitmap().makeShader(
-                FilterTileMode.REPEAT, FilterTileMode.REPEAT, SamplingMode.DEFAULT,
-            )
-            try {
-                builder.child("uGrain", texture)
-                builder.uniform("uIntensity", intensity)
-                effect = ImageFilter.makeRuntimeShader(builder, "uMaterial", material)
-                    .asComposeRenderEffect()
-                lastSize = size
-            } finally {
-                builder.close()
-                texture.close()
-                material.close()
-            }
+            effect = ImageFilter.makeMatrixTransform(matrix, SamplingMode.LINEAR, null)
+                .asComposeRenderEffect()
+            lastSize = size
         }
         return effect
     }
 
     private fun texelScale(output: Float, input: Int): Float =
         if (input > 1) (output - 1f) / (input - 1) else output
-
-    private companion object {
-        val grainShader by lazy { SkiaRuntimeEffect.makeForShader(FluidGrainEffectSource) }
-    }
 }
 
 internal actual fun createFluidRuntimeEffect(sksl: String): RuntimeEffect? {
@@ -129,14 +131,3 @@ private fun TileMode.fluidTileMode(): FilterTileMode = when (this) {
     TileMode.Decal -> FilterTileMode.DECAL
     else -> FilterTileMode.CLAMP
 }
-
-private val FluidGrainEffectSource = """
-    uniform shader uMaterial;
-    uniform shader uGrain;
-    uniform float uIntensity;
-    half4 main(float2 position) {
-        half4 material = uMaterial.eval(position);
-        float grain = uGrain.eval(position).a * (1.41421356 * uIntensity);
-        return half4(material.rgb - grain * material.a, material.a);
-    }
-""".trimIndent()

@@ -4,6 +4,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -22,6 +23,10 @@ fun ProvidePlaybackSession(
     pagerState: PagerState,
     content: @Composable () -> Unit,
 ) {
+    DisposableEffect(session) {
+        session.attachUi()
+        onDispose { session.detachUi() }
+    }
     LaunchedEffect(session, pagerState) {
         var initial = true
         snapshotFlow { session.selection }

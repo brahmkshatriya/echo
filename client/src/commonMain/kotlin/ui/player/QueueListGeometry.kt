@@ -11,6 +11,14 @@ internal class QueueListGeometry(
     private val offsets = IntArray(groupSizes.sum() + groupSizes.size + 1)
 
     init {
+        populateOffsets(groupSizes, headerHeightPx, rowSpacingPx)
+    }
+
+    private fun populateOffsets(
+        groupSizes: List<Int>,
+        headerHeightPx: Int,
+        rowSpacingPx: Int,
+    ) {
         var index = 0
         groupSizes.forEachIndexed { group, size ->
             headerIndices[group] = index
@@ -43,8 +51,8 @@ internal class QueueListGeometry(
     }
 
     fun thumbSize(viewportHeight: Int): Float =
-        if (contentHeightPx <= 0) 1f
-        else (viewportHeight.toFloat() / contentHeightPx).coerceIn(0f, 1f)
+        if (contentHeightPx <= viewportHeight) 1f
+        else PLAYER_SCROLLBAR_THUMB_SIZE_PERCENT
 
     fun scrollOffsetForThumb(position: Float, viewportHeight: Int): Int {
         val travel = 1f - thumbSize(viewportHeight)

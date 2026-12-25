@@ -1,5 +1,7 @@
 package dev.brahmkshatriya.echo.app.platform
 
+import android.content.res.AssetManager
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
@@ -20,22 +22,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-private const val GoogleSansFlexAssetPath =
+private const val GOOGLE_SANS_FLEX_ASSET_PATH =
     "composeResources/echo.client.generated.resources/font/GoogleSansFlex.ttf"
 
 private var variableLyricsAndroidBaseTypeface: Typeface? = null
 private var variableLyricsAndroidBaseFont: AndroidFont? = null
-private val variableLyricsAndroidTypefaces = mutableMapOf<Int, Typeface>()
-private val variableTextAndroidUniformTypefaces = mutableMapOf<Int, Typeface>()
-
-private fun variableLyricsFontKey(weight: Int, roundness: Int): Int = (weight shl 8) or roundness
-
-private fun variableTextUniformFontKey(weight: Int, width: Int): Int = (weight shl 9) or width
+private val variableLyricsAndroidTypefaces = LinkedHashMap<Int, Typeface>()
+private val variableTextAndroidUniformTypefaces = LinkedHashMap<Int, Typeface>()
 
 @Composable
 actual fun VariableText(
@@ -60,6 +55,8 @@ actual fun VariableText(
     scaleFromBottom: Boolean,
     uniformLines: (() -> List<String>)?,
     lineHeight: TextUnit,
+    uniformAccentStart: Int,
+    uniformAccentColor: Color,
 ) {
     if (remember(text) { requiresShapedVariableText(text) }) {
         ShapedVariableText(
@@ -82,6 +79,8 @@ actual fun VariableText(
             uniformLines,
             lineHeight,
             modifier,
+            uniformAccentStart,
+            uniformAccentColor,
         )
         return
     }
@@ -98,216 +97,422 @@ actual fun VariableText(
 
         val lastPosition = glyphTexts.lastIndex.toFloat()
         val resolvedScale = fontScale().coerceAtLeast(0f)
+        val nativeCanvas = drawContext.canvas.nativeCanvas
         cache.drawPaint.color = color.toArgb()
         cache.drawPaint.textSize = fontSizePx * resolvedScale
         cache.drawPaint.textScaleX = 1f
 
         if (uniformWeight != null || uniformWidth != null) {
-            val weight =
-                (((uniformWeight?.invoke() ?: 400f) / 8f).roundToInt() * 8).coerceIn(1, 1000)
-            val width = (uniformWidth?.invoke() ?: 100f).roundToInt().coerceIn(25, 200)
-            cache.drawPaint.typeface = cache.uniformTypeface(weight, width)
-            if (Build.VERSION.SDK_INT < 31) cache.drawPaint.textScaleX = width / 100f
-            cache.drawPaint.alpha = 255
-            val baseline = glyphBaselines.firstOrNull() ?: 0f
-            val baselineY =
-                if (scaleFromBottom)
-                    size.height - (size.height - offsetY - baseline) * resolvedScale
-                else offsetY + baseline * resolvedScale
-            val firstX = glyphXPositions.firstOrNull() ?: 0f
-            val drawX = offsetX + firstX
-            val lines = uniformLines?.invoke() ?: listOf(text)
-            lines.forEachIndexed { index, line ->
-                drawContext.canvas.nativeCanvas.drawText(
-                    line,
-                    drawX,
-                    baselineY + index * lineHeightPx * resolvedScale,
-                    cache.drawPaint,
-                )
-            }
+            drawUniformAndroidText(
+                canvas = nativeCanvas,
+                cache = cache,
+                text = text,
+                canvasHeight = size.height,
+                lineHeightPx = lineHeightPx,
+                resolvedScale = resolvedScale,
+                scaleFromBottom = scaleFromBottom,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                glyphXPositions = glyphXPositions,
+                glyphBaselines = glyphBaselines,
+                color = color,
+                uniformWeight = uniformWeight,
+                uniformWidth = uniformWidth,
+                uniformLines = uniformLines,
+                uniformAccentStart = uniformAccentStart,
+                uniformAccentColor = uniformAccentColor,
+            )
             return@Canvas
         }
 
-        val peakPosition = peakPosition()
+        val resolvedPeak = peakPosition()
         val revealPosition = horizontalRevealPosition?.invoke()
-        if (peakPosition != null && revealPosition != null) {
-            frameFonts.fill(null)
-            fun peakPositionFor(index: Int) =
-                glyphPeakPositions?.getOrNull(index) ?: index.toFloat()
-
-            // The base, reveal and halo all draw the same glyph shape. Resolve
-            // its animated font once per frame, including every halo ring.
-            fun fontFor(index: Int) =
-                frameFonts[index]
-                    ?: cache
-                        .fontFor(
-                            position = peakPositionFor(index),
-                            peakPosition = peakPosition,
-                            lastPosition = lastPosition,
-                        )
-                        .also { frameFonts[index] = it }
-
-            fun drawGlyph(index: Int, alpha: Float) {
-                cache.drawPaint.typeface = fontFor(index).typeface
-                cache.drawPaint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
-                drawContext.canvas.nativeCanvas.drawText(
-                    glyphTexts[index],
-                    offsetX + glyphXPositions.getOrElse(index) { 0f },
-                    offsetY + glyphBaselines.getOrElse(index) { 0f },
-                    cache.drawPaint,
-                )
-            }
-
-            fun drawBloom() {
-                val state = bloom?.invoke() ?: return
-                val strength = state.strength.coerceIn(0f, 1f)
-                if (strength <= 0.001f) return
-
-                val start = state.startPosition.coerceIn(0, glyphTexts.size)
-                val end = state.endPositionExclusive.coerceIn(start, glyphTexts.size)
-                if (start >= end) return
-
-                cache.drawPaint.shader = null
-                cache.drawPaint.color = state.color.takeOrElse { Color.White }.toArgb()
-
-                fun drawRing(radius: Float, alpha: Float) {
-                    cache.drawPaint.alpha = (alpha * strength * 255f).roundToInt().coerceIn(0, 255)
-                    repeat(8) { step ->
-                        val angle = step * (2f * PI.toFloat() / 8f)
-                        val dx = cos(angle) * radius
-                        val dy = sin(angle) * radius
-                        for (index in start until end) {
-                            cache.drawPaint.typeface = fontFor(index).typeface
-                            drawContext.canvas.nativeCanvas.drawText(
-                                glyphTexts[index],
-                                offsetX + glyphXPositions.getOrElse(index) { 0f } + dx,
-                                offsetY + glyphBaselines.getOrElse(index) { 0f } + dy,
-                                cache.drawPaint,
-                            )
-                        }
-                    }
-                }
-
-                drawRing(fontSizePx * 0.11f, 0.025f)
-                drawRing(fontSizePx * 0.055f, 0.045f)
-                cache.drawPaint.alpha = (0.08f * strength * 255f).roundToInt().coerceIn(0, 255)
-                for (index in start until end) {
-                    cache.drawPaint.typeface = fontFor(index).typeface
-                    drawContext.canvas.nativeCanvas.drawText(
-                        glyphTexts[index],
-                        offsetX + glyphXPositions.getOrElse(index) { 0f },
-                        offsetY + glyphBaselines.getOrElse(index) { 0f },
-                        cache.drawPaint,
-                    )
-                }
-                cache.drawPaint.color = color.toArgb()
-            }
-
-            drawBloom()
-            cache.drawPaint.shader = null
-            val baseAlpha = unrevealedAlpha().coerceIn(0f, 1f)
-            glyphTexts.indices.forEach { index -> drawGlyph(index, baseAlpha) }
-
-            val clampedReveal = revealPosition.coerceIn(0f, glyphTexts.size.toFloat())
-            if (clampedReveal >= glyphTexts.size.toFloat()) {
-                glyphTexts.indices.forEach { index -> drawGlyph(index, 1f) }
-                return@Canvas
-            }
-
-            val currentIndex = clampedReveal.toInt().coerceIn(0, glyphTexts.lastIndex)
-            val fraction = (clampedReveal - currentIndex).coerceIn(0f, 1f)
-            val currentBaseline = glyphBaselines.getOrElse(currentIndex) { 0f }
-
-            glyphTexts.indices.forEach { index ->
-                if (
-                    index < currentIndex &&
-                        glyphBaselines.getOrElse(index) { 0f } != currentBaseline
-                )
-                    drawGlyph(index, 1f)
-            }
-
-            val left = offsetX + glyphXPositions.getOrElse(currentIndex) { 0f }
-            val right =
-                offsetX +
-                    (glyphRightPositions?.getOrNull(currentIndex)
-                        ?: glyphXPositions.getOrNull(currentIndex + 1)
-                        ?: (glyphXPositions.getOrElse(currentIndex) { 0f } + fontSizePx * 0.55f))
-            val revealX = left + (right - left).coerceAtLeast(0f) * fraction
-            val feather = fontSizePx * horizontalRevealFeather.coerceAtLeast(0f)
-            cache.drawPaint.shader =
-                LinearGradient(
-                    revealX - feather * 0.5f,
-                    0f,
-                    revealX + feather * 0.5f,
-                    0f,
-                    color.toArgb(),
-                    color.copy(alpha = 0f).toArgb(),
-                    Shader.TileMode.CLAMP,
-                )
-            cache.drawPaint.alpha = 255
-            glyphTexts.indices.forEach { index ->
-                if (glyphBaselines.getOrElse(index) { 0f } == currentBaseline) {
-                    cache.drawPaint.typeface = fontFor(index).typeface
-                    drawContext.canvas.nativeCanvas.drawText(
-                        glyphTexts[index],
-                        offsetX + glyphXPositions.getOrElse(index) { 0f },
-                        offsetY + glyphBaselines.getOrElse(index) { 0f },
-                        cache.drawPaint,
-                    )
-                }
-            }
-            cache.drawPaint.shader = null
+        if (resolvedPeak != null && revealPosition != null) {
+            drawRevealAndroidText(
+                canvas = nativeCanvas,
+                cache = cache,
+                frameFonts = frameFonts,
+                glyphTexts = glyphTexts,
+                glyphXPositions = glyphXPositions,
+                glyphBaselines = glyphBaselines,
+                glyphPeakPositions = glyphPeakPositions,
+                glyphRightPositions = glyphRightPositions,
+                peakPosition = resolvedPeak,
+                lastPosition = lastPosition,
+                revealPosition = revealPosition,
+                bloom = bloom?.invoke(),
+                horizontalRevealFeather = horizontalRevealFeather,
+                baseAlpha = unrevealedAlpha().coerceIn(0f, 1f),
+                offsetX = offsetX,
+                offsetY = offsetY,
+                color = color,
+                fontSizePx = fontSizePx,
+            )
             return@Canvas
         }
 
-        if (peakPosition == null) {
-            cache.drawPaint.typeface = cache.staticFont.typeface
-            cache.drawPaint.alpha = 255
-            glyphTexts.forEachIndexed { index, glyph ->
-                drawContext.canvas.nativeCanvas.drawText(
-                    glyph,
-                    offsetX + glyphXPositions.getOrElse(index) { 0f },
-                    offsetY + glyphBaselines.getOrElse(index) { 0f },
-                    cache.drawPaint,
-                )
-            }
+        if (resolvedPeak == null) {
+            drawStaticAndroidText(
+                canvas = nativeCanvas,
+                cache = cache,
+                glyphTexts = glyphTexts,
+                glyphXPositions = glyphXPositions,
+                glyphBaselines = glyphBaselines,
+                offsetX = offsetX,
+                offsetY = offsetY,
+            )
             return@Canvas
         }
 
-        glyphTexts.forEachIndexed { index, glyph ->
-            val position = glyphPeakPositions?.getOrNull(index) ?: index.toFloat()
-            val font =
-                cache.fontFor(
-                    position = position,
-                    peakPosition = peakPosition,
-                    lastPosition = lastPosition,
-                )
-            cache.drawPaint.typeface = font.typeface
-            val alpha =
-                lyricsAlphaAt(
-                    position = position,
-                    peakPosition = peakPosition,
-                    quantizedWeight = font.weight,
-                )
-            cache.drawPaint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
-            drawContext.canvas.nativeCanvas.drawText(
-                glyph,
+        drawAnimatedAndroidText(
+            canvas = nativeCanvas,
+            cache = cache,
+            glyphTexts = glyphTexts,
+            glyphXPositions = glyphXPositions,
+            glyphBaselines = glyphBaselines,
+            glyphPeakPositions = glyphPeakPositions,
+            peakPosition = resolvedPeak,
+            lastPosition = lastPosition,
+            offsetX = offsetX,
+            offsetY = offsetY,
+        )
+    }
+}
+
+private fun drawUniformAndroidText(
+    canvas: AndroidCanvas,
+    cache: VariableLyricsAndroidFontCache,
+    text: String,
+    canvasHeight: Float,
+    lineHeightPx: Float,
+    resolvedScale: Float,
+    scaleFromBottom: Boolean,
+    offsetX: Float,
+    offsetY: Float,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    color: Color,
+    uniformWeight: (() -> Float)?,
+    uniformWidth: (() -> Float)?,
+    uniformLines: (() -> List<String>)?,
+    uniformAccentStart: Int,
+    uniformAccentColor: Color,
+) {
+    val weight = quantizeUniformWeight(uniformWeight?.invoke() ?: 400f)
+    val width = clampUniformWidth(uniformWidth?.invoke() ?: 100f)
+    cache.drawPaint.typeface = cache.uniformTypeface(weight, width)
+    if (Build.VERSION.SDK_INT < 31) cache.drawPaint.textScaleX = width / 100f
+    cache.drawPaint.alpha = 255
+    val baseline = glyphBaselines.firstOrNull() ?: 0f
+    val baselineY = resolveUniformBaselineY(canvasHeight, offsetY, baseline, resolvedScale, scaleFromBottom)
+    val drawX = offsetX + (glyphXPositions.firstOrNull() ?: 0f)
+    val lines = uniformLines?.invoke() ?: listOf(text)
+    val baseArgb = color.toArgb()
+    val accentArgb = if (uniformAccentColor != Color.Unspecified) uniformAccentColor.toArgb() else baseArgb
+    lines.forEachIndexed { index, line ->
+        val splitAt = splitLineForAccent(text, lines, index, uniformAccentStart)
+        drawUniformAndroidLine(
+            canvas = canvas,
+            paint = cache.drawPaint,
+            line = line,
+            drawX = drawX,
+            y = baselineY + index * lineHeightPx * resolvedScale,
+            splitAt = splitAt,
+            baseArgb = baseArgb,
+            accentArgb = accentArgb,
+        )
+    }
+    cache.drawPaint.color = baseArgb
+}
+
+private fun drawRevealAndroidText(
+    canvas: AndroidCanvas,
+    cache: VariableLyricsAndroidFontCache,
+    frameFonts: Array<VariableLyricsAndroidFont?>,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    glyphPeakPositions: FloatArray?,
+    glyphRightPositions: FloatArray?,
+    peakPosition: Float,
+    lastPosition: Float,
+    revealPosition: Float,
+    bloom: LyricsBloom?,
+    horizontalRevealFeather: Float,
+    baseAlpha: Float,
+    offsetX: Float,
+    offsetY: Float,
+    color: Color,
+    fontSizePx: Float,
+) {
+    frameFonts.fill(null)
+    fun typefaceFor(index: Int): Typeface {
+        val resolved = frameFonts[index] ?: cache.fontFor(
+            position = glyphPeakPositions?.getOrNull(index) ?: index.toFloat(),
+            peakPosition = peakPosition,
+            lastPosition = lastPosition,
+        ).also { frameFonts[index] = it }
+        return resolved.typeface
+    }
+
+    if (bloom != null) {
+        drawAndroidBloom(
+            canvas = canvas,
+            paint = cache.drawPaint,
+            bloom = bloom,
+            glyphTexts = glyphTexts,
+            glyphXPositions = glyphXPositions,
+            glyphBaselines = glyphBaselines,
+            offsetX = offsetX,
+            offsetY = offsetY,
+            fontSizePx = fontSizePx,
+            restoreColor = color,
+            typefaceFor = ::typefaceFor,
+        )
+    }
+
+    cache.drawPaint.shader = null
+    drawAndroidGlyphRange(canvas, cache.drawPaint, glyphTexts, glyphXPositions, glyphBaselines, offsetX, offsetY, baseAlpha, ::typefaceFor)
+
+    val clampedReveal = revealPosition.coerceIn(0f, glyphTexts.size.toFloat())
+    if (clampedReveal >= glyphTexts.size.toFloat()) {
+        drawAndroidGlyphRange(canvas, cache.drawPaint, glyphTexts, glyphXPositions, glyphBaselines, offsetX, offsetY, 1f, ::typefaceFor)
+        return
+    }
+
+    val geom = computeHorizontalRevealGeometry(
+        clampedReveal = clampedReveal,
+        glyphCount = glyphTexts.size,
+        glyphXPositions = glyphXPositions,
+        glyphBaselines = glyphBaselines,
+        glyphRightPositions = glyphRightPositions,
+        offsetX = offsetX,
+        fontSizePx = fontSizePx,
+        horizontalRevealFeather = horizontalRevealFeather,
+    )
+
+    cache.drawPaint.alpha = 255
+    for (index in 0 until geom.currentIndex) {
+        if (glyphBaselines.getOrElse(index) { 0f } != geom.currentBaseline) {
+            cache.drawPaint.typeface = typefaceFor(index)
+            canvas.drawText(
+                glyphTexts[index],
                 offsetX + glyphXPositions.getOrElse(index) { 0f },
                 offsetY + glyphBaselines.getOrElse(index) { 0f },
                 cache.drawPaint,
             )
         }
     }
+
+    cache.drawPaint.shader = LinearGradient(
+        geom.revealX - geom.feather * 0.5f,
+        0f,
+        geom.revealX + geom.feather * 0.5f,
+        0f,
+        color.toArgb(),
+        color.copy(alpha = 0f).toArgb(),
+        Shader.TileMode.CLAMP,
+    )
+    try {
+        cache.drawPaint.alpha = 255
+        for (index in glyphTexts.indices) {
+            if (glyphBaselines.getOrElse(index) { 0f } == geom.currentBaseline) {
+                cache.drawPaint.typeface = typefaceFor(index)
+                canvas.drawText(
+                    glyphTexts[index],
+                    offsetX + glyphXPositions.getOrElse(index) { 0f },
+                    offsetY + glyphBaselines.getOrElse(index) { 0f },
+                    cache.drawPaint,
+                )
+            }
+        }
+    } finally {
+        cache.drawPaint.shader = null
+    }
+}
+
+private fun drawAndroidGlyphRange(
+    canvas: AndroidCanvas,
+    paint: Paint,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    offsetX: Float,
+    offsetY: Float,
+    alpha: Float,
+    typefaceFor: (Int) -> Typeface,
+) {
+    paint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+    for (index in glyphTexts.indices) {
+        paint.typeface = typefaceFor(index)
+        canvas.drawText(
+            glyphTexts[index],
+            offsetX + glyphXPositions.getOrElse(index) { 0f },
+            offsetY + glyphBaselines.getOrElse(index) { 0f },
+            paint,
+        )
+    }
+}
+
+private fun drawAndroidBloom(
+    canvas: AndroidCanvas,
+    paint: Paint,
+    bloom: LyricsBloom,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    offsetX: Float,
+    offsetY: Float,
+    fontSizePx: Float,
+    restoreColor: Color,
+    typefaceFor: (Int) -> Typeface,
+) {
+    val strength = bloom.strength.coerceIn(0f, 1f)
+    if (strength <= 0.001f) return
+    val start = bloom.startPosition.coerceIn(0, glyphTexts.size)
+    val end = bloom.endPositionExclusive.coerceIn(start, glyphTexts.size)
+    if (start >= end) return
+
+    paint.shader = null
+    paint.color = bloom.color.takeOrElse { Color.White }.toArgb()
+    drawAndroidBloomRing(canvas, paint, glyphTexts, glyphXPositions, glyphBaselines, start, end, offsetX, offsetY, fontSizePx * 0.11f, 0.025f * strength, typefaceFor)
+    drawAndroidBloomRing(canvas, paint, glyphTexts, glyphXPositions, glyphBaselines, start, end, offsetX, offsetY, fontSizePx * 0.055f, 0.045f * strength, typefaceFor)
+    paint.alpha = (0.08f * strength * 255f).roundToInt().coerceIn(0, 255)
+    for (index in start until end) {
+        paint.typeface = typefaceFor(index)
+        canvas.drawText(
+            glyphTexts[index],
+            offsetX + glyphXPositions.getOrElse(index) { 0f },
+            offsetY + glyphBaselines.getOrElse(index) { 0f },
+            paint,
+        )
+    }
+    paint.color = restoreColor.toArgb()
+}
+
+private fun drawAndroidBloomRing(
+    canvas: AndroidCanvas,
+    paint: Paint,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    start: Int,
+    end: Int,
+    offsetX: Float,
+    offsetY: Float,
+    radius: Float,
+    alpha: Float,
+    typefaceFor: (Int) -> Typeface,
+) {
+    paint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+    for (step in 0 until BLOOM_RING_STEPS) {
+        val dx = BLOOM_RING_COS[step] * radius
+        val dy = BLOOM_RING_SIN[step] * radius
+        for (index in start until end) {
+            paint.typeface = typefaceFor(index)
+            canvas.drawText(
+                glyphTexts[index],
+                offsetX + glyphXPositions.getOrElse(index) { 0f } + dx,
+                offsetY + glyphBaselines.getOrElse(index) { 0f } + dy,
+                paint,
+            )
+        }
+    }
+}
+
+private fun drawStaticAndroidText(
+    canvas: AndroidCanvas,
+    cache: VariableLyricsAndroidFontCache,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    offsetX: Float,
+    offsetY: Float,
+) {
+    cache.drawPaint.typeface = cache.staticFont.typeface
+    cache.drawPaint.alpha = 255
+    glyphTexts.forEachIndexed { index, glyph ->
+        canvas.drawText(
+            glyph,
+            offsetX + glyphXPositions.getOrElse(index) { 0f },
+            offsetY + glyphBaselines.getOrElse(index) { 0f },
+            cache.drawPaint,
+        )
+    }
+}
+
+private fun drawAnimatedAndroidText(
+    canvas: AndroidCanvas,
+    cache: VariableLyricsAndroidFontCache,
+    glyphTexts: List<String>,
+    glyphXPositions: FloatArray,
+    glyphBaselines: FloatArray,
+    glyphPeakPositions: FloatArray?,
+    peakPosition: Float,
+    lastPosition: Float,
+    offsetX: Float,
+    offsetY: Float,
+) {
+    glyphTexts.forEachIndexed { index, glyph ->
+        val position = glyphPeakPositions?.getOrNull(index) ?: index.toFloat()
+        val font = cache.fontFor(
+            position = position,
+            peakPosition = peakPosition,
+            lastPosition = lastPosition,
+        )
+        cache.drawPaint.typeface = font.typeface
+        val alpha = lyricsAlphaAt(
+            position = position,
+            peakPosition = peakPosition,
+            quantizedWeight = font.weight,
+        )
+        cache.drawPaint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        canvas.drawText(
+            glyph,
+            offsetX + glyphXPositions.getOrElse(index) { 0f },
+            offsetY + glyphBaselines.getOrElse(index) { 0f },
+            cache.drawPaint,
+        )
+    }
+}
+
+private fun drawUniformAndroidLine(
+    canvas: AndroidCanvas,
+    paint: Paint,
+    line: String,
+    drawX: Float,
+    y: Float,
+    splitAt: Int,
+    baseArgb: Int,
+    accentArgb: Int,
+) {
+    if (splitAt >= line.length || accentArgb == baseArgb) {
+        paint.color = baseArgb
+        canvas.drawText(line, drawX, y, paint)
+        return
+    }
+    if (splitAt <= 0) {
+        paint.color = accentArgb
+        canvas.drawText(line, drawX, y, paint)
+        return
+    }
+    val prefix = line.substring(0, splitAt)
+    val suffix = line.substring(splitAt)
+    paint.color = baseArgb
+    canvas.drawText(prefix, drawX, y, paint)
+    val prefixWidth = paint.measureText(prefix)
+    paint.color = accentArgb
+    canvas.drawText(suffix, drawX + prefixWidth, y, paint)
 }
 
 private class VariableLyricsAndroidFontCache(
-    private val assets: android.content.res.AssetManager,
+    private val assets: AssetManager,
     fontSize: Float,
 ) {
     private val fonts = mutableMapOf<Int, VariableLyricsAndroidFont>()
     val staticFont by
         lazy(LazyThreadSafetyMode.NONE) {
-            fontFor(weight = LyricsMinWeight.toInt(), roundness = LyricsMaxRoundness.toInt())
+            fontFor(weight = LYRICS_MIN_WEIGHT.toInt(), roundness = LYRICS_MAX_ROUNDNESS.toInt())
         }
     val drawPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -334,7 +539,7 @@ private class VariableLyricsAndroidFontCache(
         val roundness =
             lyricsRoundnessAt(position, peakPosition, weight)
                 .roundToInt()
-                .coerceIn(0, LyricsMaxRoundness.toInt())
+                .coerceIn(0, LYRICS_MAX_ROUNDNESS.toInt())
         return fontFor(weight, roundness)
     }
 
@@ -358,91 +563,69 @@ private class VariableLyricsAndroidFontCache(
 private data class VariableLyricsAndroidFont(val weight: Int, val typeface: Typeface)
 
 private fun variableLyricsAndroidTypeface(
-    assets: android.content.res.AssetManager,
+    assets: AssetManager,
     key: Int,
     weight: Int,
     roundness: Int,
-): Typeface =
-    variableLyricsAndroidTypefaces.getOrPut(key) {
-        when {
-            Build.VERSION.SDK_INT >= 31 -> {
-                val baseFont =
-                    variableLyricsAndroidBaseFont
-                        ?: AndroidFont.Builder(assets, GoogleSansFlexAssetPath).build().also {
-                            variableLyricsAndroidBaseFont = it
-                        }
-                val variableFont =
-                    AndroidFont.Builder(baseFont)
-                        .setWeight(weight)
-                        .setFontVariationSettings(
-                            arrayOf(
-                                FontVariationAxis("wght", weight.toFloat()),
-                                FontVariationAxis("ROND", roundness.toFloat()),
-                            )
-                        )
-                        .build()
-                val family = AndroidFontFamily.Builder(variableFont).build()
-                Typeface.CustomFallbackBuilder(family).build()
-            }
-
-            Build.VERSION.SDK_INT >= 28 -> {
-                val baseTypeface =
-                    variableLyricsAndroidBaseTypeface
-                        ?: Typeface.createFromAsset(assets, GoogleSansFlexAssetPath).also {
-                            variableLyricsAndroidBaseTypeface = it
-                        }
-                Typeface.create(baseTypeface, weight, false)
-            }
-
-            else ->
-                variableLyricsAndroidBaseTypeface
-                    ?: Typeface.createFromAsset(assets, GoogleSansFlexAssetPath).also {
-                        variableLyricsAndroidBaseTypeface = it
-                    }
-        }
-    }
+): Typeface = variableLyricsAndroidTypefaces.getOrPutBounded(key) {
+    buildAndroidVariableTypeface(
+        assets = assets,
+        weight = weight,
+        axes = if (Build.VERSION.SDK_INT >= 31) {
+            arrayOf(
+                FontVariationAxis("wght", weight.toFloat()),
+                FontVariationAxis("ROND", roundness.toFloat()),
+            )
+        } else {
+            emptyArray()
+        },
+    )
+}
 
 private fun variableTextAndroidUniformTypeface(
-    assets: android.content.res.AssetManager,
+    assets: AssetManager,
     key: Int,
     weight: Int,
     width: Int,
-): Typeface =
-    variableTextAndroidUniformTypefaces.getOrPut(key) {
-        when {
-            Build.VERSION.SDK_INT >= 31 -> {
-                val baseFont =
-                    variableLyricsAndroidBaseFont
-                        ?: AndroidFont.Builder(assets, GoogleSansFlexAssetPath).build().also {
-                            variableLyricsAndroidBaseFont = it
-                        }
-                val variableFont =
-                    AndroidFont.Builder(baseFont)
-                        .setWeight(weight)
-                        .setFontVariationSettings(
-                            arrayOf(
-                                FontVariationAxis("wght", weight.toFloat()),
-                                FontVariationAxis("wdth", width.toFloat()),
-                            )
-                        )
-                        .build()
-                val family = AndroidFontFamily.Builder(variableFont).build()
-                Typeface.CustomFallbackBuilder(family).build()
-            }
+): Typeface = variableTextAndroidUniformTypefaces.getOrPutBounded(key) {
+    buildAndroidVariableTypeface(
+        assets = assets,
+        weight = weight,
+        axes = if (Build.VERSION.SDK_INT >= 31) {
+            arrayOf(
+                FontVariationAxis("wght", weight.toFloat()),
+                FontVariationAxis("wdth", width.toFloat()),
+                FontVariationAxis("ROND", 100f),
+            )
+        } else {
+            emptyArray()
+        },
+    )
+}
 
-            Build.VERSION.SDK_INT >= 28 -> {
-                val baseTypeface =
-                    variableLyricsAndroidBaseTypeface
-                        ?: Typeface.createFromAsset(assets, GoogleSansFlexAssetPath).also {
-                            variableLyricsAndroidBaseTypeface = it
-                        }
-                Typeface.create(baseTypeface, weight, false)
+private fun buildAndroidVariableTypeface(
+    assets: AssetManager,
+    weight: Int,
+    axes: Array<FontVariationAxis>,
+): Typeface {
+    if (Build.VERSION.SDK_INT >= 31) {
+        val baseFont = variableLyricsAndroidBaseFont
+            ?: AndroidFont.Builder(assets, GOOGLE_SANS_FLEX_ASSET_PATH).build().also {
+                variableLyricsAndroidBaseFont = it
             }
-
-            else ->
-                variableLyricsAndroidBaseTypeface
-                    ?: Typeface.createFromAsset(assets, GoogleSansFlexAssetPath).also {
-                        variableLyricsAndroidBaseTypeface = it
-                    }
-        }
+        val variableFont = AndroidFont.Builder(baseFont)
+            .setWeight(weight)
+            .setFontVariationSettings(axes)
+            .build()
+        return Typeface.CustomFallbackBuilder(AndroidFontFamily.Builder(variableFont).build()).build()
     }
+    val baseTypeface = variableLyricsAndroidBaseTypeface
+        ?: Typeface.createFromAsset(assets, GOOGLE_SANS_FLEX_ASSET_PATH).also {
+            variableLyricsAndroidBaseTypeface = it
+        }
+    return if (Build.VERSION.SDK_INT >= 28) {
+        Typeface.create(baseTypeface, weight, false)
+    } else {
+        baseTypeface
+    }
+}

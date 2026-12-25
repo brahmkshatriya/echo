@@ -5,13 +5,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import kotlin.math.pow
 
-private const val FluidTextContrast = 4.6f // Leave a little room for framebuffer quantization.
-private const val DarkFluidMaxLuminance = 0.095f
-private const val LightFluidMinLuminance = 0.52f
+private const val FLUID_TEXT_CONTRAST = 4.6f // Leave a little room for framebuffer quantization.
+private const val DARK_FLUID_MAX_LUMINANCE = 0.115f
+private const val LIGHT_FLUID_MIN_LUMINANCE = 0.48f
 
 // Keep the same visible grain amplitude as when it was under the 25% surface scrim.
-internal const val FluidShaderGrainIntensity = FilmGrainIntensity * 0.75f
-internal const val LightFluidSaturation = 2.5f
+internal const val FLUID_SHADER_GRAIN_INTENSITY = FILM_GRAIN_INTENSITY * 0.75f
+internal const val DARK_FLUID_SATURATION = 1.45f
+internal const val LIGHT_FLUID_SATURATION = 2.65f
 
 internal data class FluidColorBounds(val darkest: Color, val brightest: Color)
 internal data class FluidToneRange(val shadow: Float, val highlight: Float)
@@ -19,15 +20,15 @@ internal data class FluidToneRange(val shadow: Float, val highlight: Float)
 internal fun fluidToneRange(text: Color, dark: Boolean): FluidToneRange {
     val textLuminance = text.luminance()
     if (dark) {
-        val highlight = ((textLuminance + 0.05f) / FluidTextContrast - 0.05f)
-            .coerceIn(0f, DarkFluidMaxLuminance)
-        return FluidToneRange(highlight * 0.15f, highlight)
+        val highlight = ((textLuminance + 0.05f) / FLUID_TEXT_CONTRAST - 0.05f)
+            .coerceIn(0f, DARK_FLUID_MAX_LUMINANCE)
+        return FluidToneRange(highlight * 0.10f, highlight)
     }
-    val afterGrain = ((textLuminance + 0.05f) * FluidTextContrast - 0.05f).coerceIn(0f, 1f)
+    val afterGrain = ((textLuminance + 0.05f) * FLUID_TEXT_CONTRAST - 0.05f).coerceIn(0f, 1f)
     val encoded = if (afterGrain <= 0.0031308f) afterGrain * 12.92f
     else 1.055f * afterGrain.pow(1f / 2.4f) - 0.055f
-    val withGrain = (encoded + 1.414214f * FluidShaderGrainIntensity).coerceAtMost(1f)
-    val shadow = maxOf(LightFluidMinLuminance, Color(withGrain, withGrain, withGrain).luminance())
+    val withGrain = (encoded + 1.414214f * FLUID_SHADER_GRAIN_INTENSITY).coerceAtMost(1f)
+    val shadow = maxOf(LIGHT_FLUID_MIN_LUMINANCE, Color(withGrain, withGrain, withGrain).luminance())
     return FluidToneRange(shadow, maxOf(shadow, 0.91f))
 }
 
@@ -65,7 +66,10 @@ internal fun fluidArtworkBounds(image: ImageBitmap?): FluidColorBounds? {
 }
 
 /** Lift the luma and boost channel separation together, preserving hue at the gamut limit. */
-internal fun Color.vibrantFluidColor(saturation: Float = 1.28f, shadowLift: Float = 0f): Color {
+internal fun Color.vibrantFluidColor(
+    saturation: Float = DARK_FLUID_SATURATION,
+    shadowLift: Float = 0f,
+): Color {
     val luma = 0.2126f * red + 0.7152f * green + 0.0722f * blue
     val lifted = luma + (1f - luma) * shadowLift
     fun channelLimit(channel: Float): Float = when {
@@ -83,13 +87,13 @@ internal fun fluidColorGrade(
     bounds: FluidColorBounds?,
     primaryContainer: Color,
     mainColor: Color,
-    accentColor: Color,
-    favouriteColor: Color,
+    secondaryColor: Color,
+    tertiaryColor: Color,
     text: Color,
     dark: Boolean,
     artworkInfluence: Float = 1f,
 ): FluidColorGrade {
-    val palette = listOf(mainColor, accentColor, favouriteColor)
+    val palette = listOf(mainColor, secondaryColor, tertiaryColor)
     val artwork = if (dark) bounds?.brightest else bounds?.darkest
 
     // Include the palette on its own and the most the cover can move each channel.
@@ -105,16 +109,17 @@ internal fun fluidColorGrade(
         bound { it.green },
         bound { it.blue },
     )
-    // Treat the primary hue as a white balance for the source colors.
+    // Treat the primary hue as a gentle white balance without washing out secondary hues.
     val peak = maxOf(primaryContainer.red, primaryContainer.green, primaryContainer.blue)
-    val strength = if (dark) 0.35f else 0.75f
+    val strength = if (dark) 0.18f else 0.50f
     fun channelGain(channel: Float) = (1f - (peak - channel) * strength)
         .coerceAtLeast(if (dark) 0.86f else 0.81f)
 
     val red = channelGain(primaryContainer.red)
     val green = channelGain(primaryContainer.green)
     val blue = channelGain(primaryContainer.blue)
-    val neutral = if (dark) 0.12f else 1f
+    // Keep dark exposure nearly pure without washing colors to gray, leaving a tiny floor for stability.
+    val neutral = if (dark) 0.015f else 1f
     fun grade(amount: Float): FluidColorGrade {
         val range = 1f - amount
         val floor = neutral * amount
@@ -129,18 +134,18 @@ internal fun fluidColorGrade(
         val color = grade(amount).apply(worst)
         val luminance = color.luminance()
         if (dark) {
-            return luminance <= DarkFluidMaxLuminance &&
-                    (textLuminance + 0.05f) / (luminance + 0.05f) >= FluidTextContrast
+            return luminance <= DARK_FLUID_MAX_LUMINANCE &&
+                    (textLuminance + 0.05f) / (luminance + 0.05f) >= FLUID_TEXT_CONTRAST
         }
-        if (luminance < LightFluidMinLuminance) return false
+        if (luminance < LIGHT_FLUID_MIN_LUMINANCE) return false
         // Dark-mode text has the least contrast before grain, light-mode text after it.
-        val grain = 1.414214f * FluidShaderGrainIntensity
+        val grain = 1.414214f * FLUID_SHADER_GRAIN_INTENSITY
         val grained = Color(
             (color.red - grain).coerceAtLeast(0f),
             (color.green - grain).coerceAtLeast(0f),
             (color.blue - grain).coerceAtLeast(0f),
         )
-        return (grained.luminance() + 0.05f) / (textLuminance + 0.05f) >= FluidTextContrast
+        return (grained.luminance() + 0.05f) / (textLuminance + 0.05f) >= FLUID_TEXT_CONTRAST
     }
 
     var low = 0f

@@ -35,9 +35,9 @@ import dev.brahmkshatriya.echo.app.ui.components.SCALE
 import dev.brahmkshatriya.echo.app.ui.components.tweenIn
 import dev.brahmkshatriya.echo.app.ui.components.tweenOut
 
-private const val KineticPage = "kineticPage"
+private const val KINETIC_PAGE = "kineticPage"
 
-private fun Scene<*>.isKineticPage() = entries.lastOrNull()?.metadata?.get(KineticPage) == true
+private fun Scene<*>.isKineticPage() = entries.lastOrNull()?.metadata?.get(KINETIC_PAGE) == true
 
 private fun AnimatedContentTransitionScope<Scene<PlayerPresentationMode>>.playerPageTransition(
     blendKineticShapes: Boolean,
@@ -67,7 +67,7 @@ internal fun PlayerPageNavDisplay(
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
         entryProvider = entryProvider {
             entry<PlayerPresentationMode>(
-                metadata = { page -> mapOf(KineticPage to (page == PlayerPresentationMode.Kinetic)) },
+                metadata = { page -> mapOf(KINETIC_PAGE to (page == PlayerPresentationMode.Kinetic)) },
             ) { page ->
                 // A scene-wide fade would isolate the shapes from the shader underneath.
                 val opacity =

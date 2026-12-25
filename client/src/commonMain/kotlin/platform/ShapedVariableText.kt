@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import dev.brahmkshatriya.echo.app.ui.theme.googleSansFont
@@ -49,25 +50,30 @@ fun ShapedVariableText(
     uniformLines: (() -> List<String>)?,
     lineHeight: TextUnit,
     modifier: Modifier,
+    uniformAccentStart: Int = -1,
+    uniformAccentColor: Color = Color.Unspecified,
 ) {
     val weights = remember(uniformWeight != null) {
         if (uniformWeight != null) listOf(1) + (8..1000 step 8).toList()
-        else (LyricsMinWeight.toInt()..LyricsMaxWeight.toInt() step LyricsWeightStep).toList() + LyricsMaxWeight.toInt()
+        else (LYRICS_MIN_WEIGHT.toInt()..LYRICS_MAX_WEIGHT.toInt() step LYRICS_WEIGHT_STEP).toList() + LYRICS_MAX_WEIGHT.toInt()
     }
-    val fontFamily = FontFamily(weights.map { weight ->
+    val fonts = weights.map { weight ->
         googleSansFont(
             weight = FontWeight(weight),
             variationSettings = FontVariation.Settings(
                 FontVariation.weight(weight),
-                FontVariation.Setting("ROND", LyricsMaxRoundness)
+                FontVariation.Setting("ROND", LYRICS_MAX_ROUNDNESS)
             )
         )
-    })
+    }
+    val fontFamily = remember(fonts) { FontFamily(fonts) }
     val measurer = rememberTextMeasurer(cacheSize = 64)
-    val baseStyle = TextStyle(
-        fontFamily = fontFamily, fontWeight = FontWeight.Normal,
-        fontSize = fontSize, lineHeight = lineHeight
-    )
+    val baseStyle = remember(fontFamily, fontSize, lineHeight) {
+        TextStyle(
+            fontFamily = fontFamily, fontWeight = FontWeight.Normal,
+            fontSize = fontSize, lineHeight = lineHeight
+        )
+    }
     val lines = remember(text, glyphXPositions, glyphBaselines) {
         buildList {
             var start = 0
@@ -97,9 +103,17 @@ fun ShapedVariableText(
                 else offsetY + baseline * resolvedScale
             )
             var y = 0f
-            for (line in renderedLines) {
+            val hasAccent = uniformAccentStart >= 0 && uniformAccentColor != Color.Unspecified
+            renderedLines.forEachIndexed { index, line ->
+                val splitAt = if (hasAccent) splitLineForAccent(text, renderedLines, index, uniformAccentStart) else line.length
+                val styledLine = buildAnnotatedString {
+                    append(line)
+                    if (splitAt < line.length) {
+                        addStyle(SpanStyle(color = uniformAccentColor), splitAt, line.length)
+                    }
+                }
                 val layout = measurer.measure(
-                    line, baseStyle.copy(fontWeight = FontWeight(weight)), softWrap = false,
+                    styledLine, baseStyle.copy(fontWeight = FontWeight(weight)), softWrap = false,
                     constraints = Constraints(maxWidth = Constraints.Infinity)
                 )
                 scale(width * resolvedScale, resolvedScale, pivot = origin) {
@@ -116,7 +130,7 @@ fun ShapedVariableText(
         val peak = peakPosition()
         val reveal = horizontalRevealPosition?.invoke()
         val halo = bloom?.invoke()
-        for ((start, end, baseline, x) in lines) {
+        for ([start, end, baseline, x] in lines) {
             val value = text.substring(start, end)
             val base = measurer.measure(
                 value, baseStyle, softWrap = false,
@@ -167,8 +181,7 @@ fun ShapedVariableText(
                     if (end < value.length && visible > end) {
                         val box = layout.getBoundingBox(end)
                         val fraction = visible - end
-                        val rtl =
-                            layout.getBidiRunDirection(end) == androidx.compose.ui.text.style.ResolvedTextDirection.Rtl
+                        val rtl = layout.getBidiRunDirection(end) == ResolvedTextDirection.Rtl
                         val left = if (rtl) box.right - box.width * fraction else box.left
                         val right = if (rtl) box.right else box.left + box.width * fraction
                         clipRect(

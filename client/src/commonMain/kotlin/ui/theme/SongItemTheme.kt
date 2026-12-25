@@ -7,7 +7,9 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.serialization.Serializable
 
+@Serializable
 enum class SongItemTheme { Colorful, Surface, Shader }
 
 val LocalSongItemTheme = staticCompositionLocalOf<MutableState<SongItemTheme>> {

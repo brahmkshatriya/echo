@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.platform.VariableText
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
-import dev.brahmkshatriya.echo.app.ui.player.song.LyricsTransitionDurationMs
+import dev.brahmkshatriya.echo.app.ui.player.song.LYRICS_TRANSITION_DURATION_MS
 import dev.brahmkshatriya.echo.app.ui.theme.googleSansFontFamily
 import kotlin.math.PI
 import kotlin.math.cos
@@ -102,46 +102,51 @@ fun LyricsTicker(
     isPlaying: Boolean,
     active: Boolean = true,
     timingIndex: LyricsTimingIndex? = null,
+    offsetMs: Long = 0L,
 ) {
-    val positionMs = rememberLyricsVisualPosition(timelineState, active)
+    val positionMs = rememberLyricsVisualPosition(timelineState, active, offsetMs)
     when (lyrics) {
-        is Lyrics.Word -> TimedLyricsTicker(
-            timingIndex ?: remember(lyrics.lines) { LyricsTimingIndex.word(lyrics.lines) },
-            timelineState, positionMs, active && isPlaying,
-        )
-
-        is Lyrics.Line -> LineLyricsTicker(
-            timingIndex ?: remember(lyrics.lines) { LyricsTimingIndex.line(lyrics.lines) },
-            positionMs, active && isPlaying,
-        )
-
-        is Lyrics.Simple ->
-            Box(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "Lyrics",
-                    style = typography.titleMedium,
-                    color = playerItemContentColor,
-                    maxLines = 1,
-                )
+        is Lyrics.Word -> {
+            val resolvedIndex = timingIndex ?: remember(lyrics.lines) { LyricsTimingIndex.word(lyrics.lines) }
+            AnimatedLyricsTicker(
+                timingIndex = resolvedIndex,
+                positionMs = positionMs,
+                isPlaying = active && isPlaying,
+            ) { lineTiming ->
+                if (lineTiming is WordLineTiming) {
+                    TimedLyricsLine(resolvedIndex, lineTiming, timelineState, positionMs)
+                }
             }
+        }
+
+        is Lyrics.Line -> {
+            val resolvedIndex = timingIndex ?: remember(lyrics.lines) { LyricsTimingIndex.line(lyrics.lines) }
+            AnimatedLyricsTicker(
+                timingIndex = resolvedIndex,
+                positionMs = positionMs,
+                isPlaying = active && isPlaying,
+            ) { lineTiming ->
+                if (lineTiming is LineTiming) {
+                    LineLyricsMarquee(lineTiming = lineTiming, positionMs = { positionMs.value })
+                }
+            }
+        }
+
+        is Lyrics.Simple -> NoLyricsTicker()
     }
 }
 
 @Composable
-private fun LineLyricsTicker(
+private fun AnimatedLyricsTicker(
     timingIndex: LyricsTimingIndex,
     positionMs: State<Long>,
-    isPlaying: Boolean
+    isPlaying: Boolean,
+    lineContent: @Composable (FullLyricsLineTiming) -> Unit,
 ) {
-    val waitingGapActive by
-    rememberLyricsStructure(timingIndex, positionMs) {
+    val waitingGapActive by rememberLyricsStructure(timingIndex, positionMs) {
         timingIndex.waitingGapAt(positionMs.value) != null
     }
-    val content by
-    rememberLyricsStructure(timingIndex, positionMs) {
+    val content by rememberLyricsStructure(timingIndex, positionMs) {
         lyricsTickerContent(timingIndex, positionMs.value)
     }
     AnimatedContent(
@@ -150,29 +155,28 @@ private fun LineLyricsTicker(
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val direction = if (targetState.order >= initialState.order) 1 else -1
-            val animation =
-                tween<IntOffset>(
-                    durationMillis = LyricsTransitionDurationMs,
-                    easing = FastOutSlowInEasing,
-                )
-            val enter =
-                slideInVertically(animation) { direction * it } +
-                        fadeIn(tween(LyricsTransitionDurationMs))
-            val exit =
-                slideOutVertically(animation) { -direction * it } +
-                        fadeOut(tween(LyricsTransitionDurationMs))
+            val animation = tween<IntOffset>(
+                durationMillis = LYRICS_TRANSITION_DURATION_MS,
+                easing = FastOutSlowInEasing,
+            )
+            val enter = slideInVertically(animation) { direction * it } +
+                fadeIn(tween(LYRICS_TRANSITION_DURATION_MS))
+            val exit = slideOutVertically(animation) { -direction * it } +
+                fadeOut(tween(LYRICS_TRANSITION_DURATION_MS))
             enter togetherWith exit
         },
     ) { target ->
-        val lineTiming = target.lineIndex?.let(timingIndex.lines::getOrNull) as? LineTiming
-        if (lineTiming == null)
+        val lineTiming = target.lineIndex?.let(timingIndex.lines::getOrNull)
+        if (lineTiming == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 LyricsWaitingDots(
                     animated = isPlaying && waitingGapActive,
                     modifier = Modifier.size(width = 32.dp, height = 32.dp),
                 )
             }
-        else LineLyricsMarquee(lineTiming = lineTiming, positionMs = { positionMs.value })
+        } else {
+            lineContent(lineTiming)
+        }
     }
 }
 
@@ -234,53 +238,6 @@ private fun LineLyricsMarquee(lineTiming: LineTiming, positionMs: () -> Long) {
                 }
             placeable.placeRelative(x, y)
         }
-    }
-}
-
-@Composable
-private fun TimedLyricsTicker(
-    timingIndex: LyricsTimingIndex,
-    timelineState: PlayerTimelineState,
-    positionMs: State<Long>,
-    isPlaying: Boolean,
-) {
-    val waitingGapActive by
-    rememberLyricsStructure(timingIndex, positionMs) {
-        timingIndex.waitingGapAt(positionMs.value) != null
-    }
-    val content by
-    rememberLyricsStructure(timingIndex, positionMs) {
-        lyricsTickerContent(timingIndex, positionMs.value)
-    }
-    AnimatedContent(
-        targetState = content,
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-        transitionSpec = {
-            val direction = if (targetState.order >= initialState.order) 1 else -1
-            val animation =
-                tween<IntOffset>(
-                    durationMillis = LyricsTransitionDurationMs,
-                    easing = FastOutSlowInEasing,
-                )
-            val enter =
-                slideInVertically(animation) { direction * it } +
-                        fadeIn(tween(LyricsTransitionDurationMs))
-            val exit =
-                slideOutVertically(animation) { -direction * it } +
-                        fadeOut(tween(LyricsTransitionDurationMs))
-            enter togetherWith exit
-        },
-    ) { target ->
-        val lineTiming = target.lineIndex?.let(timingIndex.lines::getOrNull) as? WordLineTiming
-        if (lineTiming == null)
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LyricsWaitingDots(
-                    animated = isPlaying && waitingGapActive,
-                    modifier = Modifier.size(width = 32.dp, height = 32.dp),
-                )
-            }
-        else TimedLyricsLine(timingIndex, lineTiming, timelineState, positionMs)
     }
 }
 
@@ -401,21 +358,11 @@ private fun TimedLyricsLine(
                 constraints = Constraints(maxWidth = Constraints.Infinity),
             )
         }
-    val glyphXPositions =
-        remember(lineText, marqueeLayout) {
-            FloatArray(lineText.length) { index ->
-                marqueeLayout.getHorizontalPosition(index, usePrimaryDirection = true)
-            }
-        }
-    val glyphRightPositions =
-        remember(lineText, marqueeLayout) {
-            FloatArray(lineText.length) { index -> marqueeLayout.getBoundingBox(index).right }
-        }
-    val glyphBaselines =
-        remember(lineText, marqueeLayout) {
-            val baseline = marqueeLayout.getLineBaseline(0)
-            FloatArray(lineText.length) { baseline }
-        }
+    val glyphMetrics = rememberLyricsGlyphMetrics(
+        text = lineText,
+        layout = marqueeLayout,
+        singleLine = true,
+    )
     val focusTokenIndex = activeTokenIndex.coerceAtLeast(0).coerceAtMost(line.tokens.lastIndex)
     val targetFocusX = marqueeLayout.tokenCenter(lineTiming, focusTokenIndex)
     val focusX = animateFloatAsState(targetValue = targetFocusX, animationSpec = tween())
@@ -445,10 +392,10 @@ private fun TimedLyricsLine(
                 },
             text = lineText,
             peakPosition = peakPosition,
-            glyphXPositions = glyphXPositions,
-            glyphBaselines = glyphBaselines,
+            glyphXPositions = glyphMetrics.xPositions,
+            glyphBaselines = glyphMetrics.baselines,
             glyphPeakPositions = lineTiming.globalGlyphPositions,
-            glyphRightPositions = glyphRightPositions,
+            glyphRightPositions = glyphMetrics.rightPositions,
             horizontalRevealPosition = horizontalRevealPosition,
             bloom = bloom,
             offsetX = offsetX,

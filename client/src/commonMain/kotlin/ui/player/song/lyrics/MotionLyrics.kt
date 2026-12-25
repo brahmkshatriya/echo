@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,12 +35,12 @@ import dev.brahmkshatriya.echo.app.ui.theme.playerItemBackgroundColor
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
 
-private const val WordStretchMinLength = 6
-private const val WordStretchMinDurationMs = 750L
-private const val MotionTransitionFraction = 0.35f
-private const val LineLeadInMs = 60L
-private const val LineTailMs = 70L
-private const val LyricSpatialStartVelocity = 32f
+private const val WORD_STRETCH_MIN_LENGTH = 6
+private const val WORD_STRETCH_MIN_DURATION_MS = 750L
+private const val MOTION_TRANSITION_FRACTION = 0.35f
+private const val LINE_LEAD_IN_MS = 60L
+private const val LINE_TAIL_MS = 70L
+private const val LYRIC_SPATIAL_START_VELOCITY = 32f
 
 internal class MotionLyricsTiming(lyrics: Lyrics?) {
     val words by lazy { (lyrics as? Lyrics.Word)?.let { MotionWordIndex(groupMotionWords(it.lines)) } }
@@ -53,13 +54,13 @@ internal class MotionLyricsTiming(lyrics: Lyrics?) {
 }
 
 private fun LyricsTimingIndex.motionLineIndexAt(positionMs: Long): Int {
-    val index = lineIndexAtOrBefore(positionMs + LineLeadInMs)
+    val index = lineIndexAtOrBefore(positionMs + LINE_LEAD_IN_MS)
     return if (index >= 0 && positionMs < motionLineLeaveAt(index)) index else -1
 }
 
 private fun LyricsTimingIndex.motionLineLeaveAt(index: Int): Long {
     val nextStartMs = lines.getOrNull(index + 1)?.line?.startMs
-    return minOf(lines[index].line.endMs + LineTailMs, nextStartMs?.minus(LineLeadInMs) ?: Long.MAX_VALUE)
+    return minOf(lines[index].line.endMs + LINE_TAIL_MS, nextStartMs?.minus(LINE_LEAD_IN_MS) ?: Long.MAX_VALUE)
 }
 
 // Text shadows extend beyond glyph/layout bounds. Leave room *inside* the
@@ -86,13 +87,13 @@ fun motionWordStretch(token: TimedToken, positionMs: Long): Float {
     val letters = token.text.count { it.isLetterOrDigit() }
     val duration = token.endMs - token.startMs
     if (
-        letters < WordStretchMinLength ||
-        duration <= WordStretchMinDurationMs ||
+        letters < WORD_STRETCH_MIN_LENGTH ||
+        duration <= WORD_STRETCH_MIN_DURATION_MS ||
         positionMs !in token.startMs..token.endMs
     )
         return 1f
 
-    val durationStretch = ((duration - WordStretchMinDurationMs) / 1_500f).coerceIn(0f, 1f)
+    val durationStretch = ((duration - WORD_STRETCH_MIN_DURATION_MS) / 1_500f).coerceIn(0f, 1f)
     val lengthStretch = ((letters - 5f) / 5f).coerceIn(0.25f, 1f)
     val attack = smoothstep((positionMs - token.startMs) / 260f)
     val release = smoothstep((token.endMs - positionMs) / 240f)
@@ -109,7 +110,7 @@ private fun Modifier.lyricMotion(
     maxScaleX: Float = Float.POSITIVE_INFINITY,
 ): Modifier {
     val duration = leaveAt - enterAt
-    val transitionBudget = (duration.milliseconds * MotionTransitionFraction.toDouble())
+    val transitionBudget = (duration.milliseconds * MOTION_TRANSITION_FRACTION.toDouble())
         .inWholeNanoseconds
     val effectsWindow = minOf(transitionBudget, effects.durationNanos)
     val slideWindow = minOf(transitionBudget, slide.durationNanos)
@@ -142,9 +143,13 @@ private fun Modifier.lyricMotion(
 
 /** Reuses the actual media timeline; the same lyric view follows playback and seeking. */
 @Composable
-fun rememberMotionLyricsPosition(timeline: PlayerTimelineState?, active: Boolean): State<Long> =
-    if (timeline != null) rememberLyricsVisualPosition(timeline, active)
-    else remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+fun rememberMotionLyricsPosition(
+    timeline: PlayerTimelineState?,
+    active: Boolean,
+    offsetMs: Long = 0L,
+): State<Long> =
+    if (timeline != null) rememberLyricsVisualPosition(timeline, active, offsetMs)
+    else remember { mutableLongStateOf(0L) }
 
 /** Kinetic, cinematic lyric typography over the shapes field. No plain/unsynced mode. */
 @Composable
@@ -169,7 +174,7 @@ internal fun MotionLyrics(
             Float.VectorConverter,
             initialValue = 0f,
             targetValue = 1f,
-            initialVelocityVector = AnimationVector1D(LyricSpatialStartVelocity),
+            initialVelocityVector = AnimationVector1D(LYRIC_SPATIAL_START_VELOCITY),
         )
     }
 
@@ -224,7 +229,7 @@ internal fun MotionLyrics(
             }
             val currentLine = lines.lines.getOrNull(currentLineIndex)
             if (currentLine != null) {
-                val enterAt = currentLine.line.startMs - LineLeadInMs
+                val enterAt = currentLine.line.startMs - LINE_LEAD_IN_MS
                 // Finish the exit before the next entrance, even when the cues touch or overlap.
                 val leaveAt = lines.motionLineLeaveAt(currentLineIndex)
                 Text(

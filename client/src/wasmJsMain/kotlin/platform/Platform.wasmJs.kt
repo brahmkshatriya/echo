@@ -12,6 +12,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 
 private object WasmPlatform : Platform {
     override val name: String = "WebAssembly"
@@ -51,13 +53,33 @@ private fun browserHasTouchInput(): Boolean = js("navigator.maxTouchPoints > 0")
 )
 private external fun observeTouchInputChanges(onChange: () -> Unit): () -> Unit
 
+private var webKeepScreenAwakeCount: Int = 0
+private var activeWebWakeLockRelease: (() -> Unit)? = null
+
 @Composable
 actual fun KeepScreenAwake(enabled: Boolean) {
     DisposableEffect(enabled) {
-        val release = if (enabled) acquireScreenWakeLock() else null
-        onDispose { release?.invoke() }
+        if (!enabled) return@DisposableEffect onDispose {}
+        if (webKeepScreenAwakeCount == 0) {
+            activeWebWakeLockRelease = acquireScreenWakeLock()
+        }
+        webKeepScreenAwakeCount++
+        onDispose {
+            webKeepScreenAwakeCount--
+            if (webKeepScreenAwakeCount <= 0) {
+                webKeepScreenAwakeCount = 0
+                activeWebWakeLockRelease?.invoke()
+                activeWebWakeLockRelease = null
+            }
+        }
     }
 }
+
+@Composable
+actual fun PreventScreenshots(
+    enabled: Boolean,
+    onScreenshotAttempt: () -> Unit,
+) = Unit
 
 @Composable
 internal actual fun Modifier.hidePlayerCursor(hidden: Boolean): Modifier =
@@ -66,6 +88,8 @@ internal actual fun Modifier.hidePlayerCursor(hidden: Boolean): Modifier =
         overrideDescendants = hidden,
     )
 
+internal actual val horizontalResizePointerIcon: PointerIcon = PointerIcon("ew-resize")
+
 /** The Screen Wake Lock API is optional and works only in secure contexts.
  * Re-acquire after the tab becomes visible because browsers release the lock
  * when the document is hidden. Release on disposal, including pending requests. */
@@ -73,13 +97,32 @@ internal actual fun Modifier.hidePlayerCursor(hidden: Boolean): Modifier =
     """() => {
         let active = true;
         let sentinel = null;
+        let pending = false;
+        const releaseSentinel = () => {
+            const current = sentinel;
+            sentinel = null;
+            if (current) {
+                try { current.release(); } catch (_) {}
+            }
+        };
         const request = async () => {
-            if (!active || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+            if (!active || pending || sentinel || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+            pending = true;
             try {
                 const acquired = await navigator.wakeLock.request('screen');
-                if (!active) { acquired.release(); return; }
+                pending = false;
+                if (!active) {
+                    try { acquired.release(); } catch (_) {}
+                    return;
+                }
+                releaseSentinel();
                 sentinel = acquired;
-            } catch (_) { /* Wake locks may be unavailable or denied. */ }
+                acquired.addEventListener('release', () => {
+                    if (sentinel === acquired) sentinel = null;
+                }, { once: true });
+            } catch (_) {
+                pending = false;
+            }
         };
         const onVisibility = () => {
             if (document.visibilityState === 'visible') request();
@@ -89,7 +132,7 @@ internal actual fun Modifier.hidePlayerCursor(hidden: Boolean): Modifier =
         return () => {
             active = false;
             document.removeEventListener('visibilitychange', onVisibility);
-            if (sentinel) sentinel.release();
+            releaseSentinel();
         };
     }"""
 )
@@ -98,3 +141,16 @@ private external fun acquireScreenWakeLock(): () -> Unit
 actual suspend fun Clipboard.setPlainText(text: String) {
     setClipEntry(ClipEntry.withPlainText(text))
 }
+
+@JsFun("() => new Date().getHours()")
+private external fun jsCurrentLocalHour(): Int
+
+@JsFun("() => new Date().getMinutes()")
+private external fun jsCurrentLocalMinute(): Int
+
+actual fun currentLocalHour(): Int = jsCurrentLocalHour().coerceIn(0, 23)
+
+actual fun currentLocalMinute(): Int = jsCurrentLocalMinute().coerceIn(0, 59)
+
+internal actual fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float =
+    -scrollDeltaY * 1.dp.toPx()

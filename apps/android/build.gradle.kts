@@ -7,22 +7,22 @@ plugins {
 group = property("GROUP").toString()
 version = property("VERSION").toString()
 
-val gitHash = execute("git", "rev-parse", "HEAD").take(7)
-val gitCount = execute("git", "rev-list", "--count", "HEAD").toInt()
+val gitShortHash = git("rev-parse", "--short=7", "HEAD")
+val gitCommitCount = git("rev-list", "--count", "HEAD").toInt()
+val compileSdkLevels = libs.versions.compileSdk.get().split('.').map(String::toInt)
 
 android {
     namespace = "dev.brahmkshatriya.echo"
     compileSdk {
-        val (major, minor) = libs.versions.compileSdk.get().split('.').map(String::toInt)
-        version = release(major) { minorApiLevel = minor }
+        version = release(compileSdkLevels[0]) { minorApiLevel = compileSdkLevels[1] }
     }
 
     defaultConfig {
         applicationId = group.toString()
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = compileSdk
-        versionCode = gitCount
-        versionName = "${version}-$gitHash"
+        versionCode = gitCommitCount
+        versionName = "$version-$gitShortHash"
     }
 
     buildTypes {
@@ -31,23 +31,31 @@ android {
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
             signingConfig = signingConfigs.getByName("debug")
         }
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = libs.versions.kotlin.get()
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    lint {
+        // Upstream ktor-utils-jvm references java.lang.management inside IntellijIdeaDebugDetector.
+        disable += "InvalidPackage"
     }
 }
 
 dependencies {
     implementation(projects.client)
+    implementation(projects.exts.kmplayer)
+    implementation(projects.exts.offline)
     implementation(libs.ui.tooling.preview)
     debugImplementation(libs.ui.tooling)
 }
 
-fun execute(vararg command: String): String = providers.exec {
-    commandLine(*command)
-}.standardOutput.asText.get().trim()
+private fun git(vararg args: String): String =
+    providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim()

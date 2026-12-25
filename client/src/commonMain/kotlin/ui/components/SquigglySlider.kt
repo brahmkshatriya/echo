@@ -38,6 +38,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -124,26 +127,24 @@ fun SquigglySlider(
         currentOnValueChangeFinished.value?.invoke()
     }
 
-    val animatedThumbWidth by
-    animateDpAsState(
+    val animatedThumbWidthState = animateDpAsState(
         targetValue = if (isDragged) thumbSize.width / 2f else thumbSize.width,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "Squiggly slider thumb width",
     )
-    val animatedTrackStrokeWidth by
-    animateDpAsState(
+    val animatedTrackStrokeWidthState = animateDpAsState(
         targetValue =
             if (isDragged || ((isHovered || isFocused) && enabled)) draggedTrackStrokeWidth
             else trackStrokeWidth,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "Squiggly slider track width",
     )
-    val animatedSquiggleAmplitude by
-    animateFloatAsState(
+    val animatedSquiggleAmplitudeState = animateFloatAsState(
         targetValue = squiggleAmplitude.coerceIn(0f, 1f),
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "Squiggly slider amplitude",
     )
+    val pathPool = remember { SquigglySliderPathPool() }
 
     LaunchedEffect(squiggleAmplitude, squiggleWavelength, waveSpeed) {
         if (squiggleWavelength <= 0.dp || waveSpeed <= 0.dp) {
@@ -194,138 +195,52 @@ fun SquigglySlider(
         return snapSliderValue(range.start + offset + fraction * trackSpan, range, currentSteps.value)
     }
 
-    val inputModifier =
-        if (!enabled) Modifier
-        else
-            Modifier.pointerInput(source, layoutDirection, wrapAt) {
-                detectTapGestures(
-                    onTap = { offset ->
-                        currentOnValueChange.value(
-                            valueAt(
-                                offset.x, size.width.toFloat(), thumbSize.width.toPx(),
-                                offset = passOffset(currentValue.value()),
-                            )
-                        )
-                        currentOnValueChangeFinished.value?.invoke()
-                    }
-                )
-            }
-                .pointerInput(source, layoutDirection, wrapAt, wrapDragThreshold) {
-                    var dragInteraction: DragInteraction.Start? = null
-                    var dragPassOffset = 0f
+    val inputModifier = if (!enabled) {
+        Modifier
+    } else {
+        Modifier.squigglySliderPointerInput(
+            source = source,
+            layoutDirection = layoutDirection,
+            wrapAt = wrapAt,
+            wrapDragThreshold = wrapDragThreshold,
+            thumbWidth = thumbSize.width,
+            currentValue = { currentValue.value() },
+            passOffset = ::passOffset,
+            valueAt = ::valueAt,
+            onValueChange = { currentOnValueChange.value(it) },
+            onValueChangeFinished = { currentOnValueChangeFinished.value?.invoke() },
+        )
+    }
 
-                    fun finishDrag(cancelled: Boolean) {
-                        dragInteraction?.let { start ->
-                            source.tryEmit(
-                                if (cancelled) DragInteraction.Cancel(start)
-                                else DragInteraction.Stop(start)
-                            )
-                        }
-                        dragInteraction = null
-                        if (!cancelled) currentOnValueChangeFinished.value?.invoke()
-                    }
-
-                    detectDragGestures(
-                        onDragStart = {
-                            val start = DragInteraction.Start()
-                            // Keep the pass from the start of the gesture as the thumb wraps.
-                            dragPassOffset = passOffset(currentValue.value())
-                            dragInteraction = start
-                            source.tryEmit(start)
-                        },
-                        onDragEnd = { finishDrag(cancelled = false) },
-                        onDragCancel = { finishDrag(cancelled = true) },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            currentOnValueChange.value(
-                                valueAt(
-                                    change.position.x,
-                                    size.width.toFloat(),
-                                    thumbSize.width.toPx(),
-                                    offset = dragPassOffset,
-                                    dragThresholdPx = wrapDragThreshold.toPx(),
-                                )
-                            )
-                        },
-                    )
-                }
-
-    val keyboardModifier =
-        Modifier.onFocusChanged { if (!it.isFocused) finishKeyboardSeek() }
-            .onKeyEvent { event ->
-                if (!enabled) return@onKeyEvent false
-                val range = currentValueRange.value
-                val trackSpan = (wrapAt ?: range.endInclusive) - range.start
-                val step = if (steps > 0) (range.endInclusive - range.start) / (steps + 1) else trackSpan / 100f
-                val current = value()
-                val direction = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
-                val target =
-                    when (event.key) {
-                        Key.DirectionRight,
-                        Key.NumPadDirectionRight -> current + step * direction
-
-                        Key.DirectionLeft,
-                        Key.NumPadDirectionLeft -> current - step * direction
-
-                        Key.DirectionUp,
-                        Key.NumPadDirectionUp -> current + step
-
-                        Key.DirectionDown,
-                        Key.NumPadDirectionDown -> current - step
-
-                        Key.PageUp,
-                        Key.NumPadPageUp -> current + trackSpan / 10f
-
-                        Key.PageDown,
-                        Key.NumPadPageDown -> current - trackSpan / 10f
-
-                        Key.MoveHome,
-                        Key.NumPadMoveHome -> range.start
-
-                        Key.MoveEnd,
-                        Key.NumPadMoveEnd -> if (wrapAt != null && current <= wrapAt) wrapAt else range.endInclusive
-
-                        else -> return@onKeyEvent false
-                    }
-                when (event.type) {
-                    KeyEventType.KeyDown -> {
-                        keyboardSeeking = true
-                        val limitedTarget =
-                            if (wrapAt != null && current < wrapAt && target > wrapAt) wrapAt else target
-                        currentOnValueChange.value(snapSliderValue(limitedTarget, range, steps))
-                    }
-
-                    KeyEventType.KeyUp -> finishKeyboardSeek()
-                    else -> return@onKeyEvent false
-                }
-                true
-            }
-            .focusable(enabled = enabled, interactionSource = source)
+    val keyboardModifier = Modifier.squigglySliderKeyInput(
+        source = source,
+        enabled = enabled,
+        layoutDirection = layoutDirection,
+        wrapAt = wrapAt,
+        steps = steps,
+        valueRangeProvider = { currentValueRange.value },
+        currentValue = { currentValue.value() },
+        onValueChange = {
+            keyboardSeeking = true
+            currentOnValueChange.value(it)
+        },
+        onFinishSeek = ::finishKeyboardSeek,
+    )
 
     Canvas(
-        modifier =
-            modifier
-                .defaultMinSize(minHeight = thumbSize.height)
-                .hoverable(source, enabled = enabled)
-                .semantics {
-                    progressBarRangeInfo =
-                        ProgressBarRangeInfo(
-                            current = value().coerceIn(valueRange.start, valueRange.endInclusive),
-                            range = valueRange,
-                            steps = steps,
-                        )
-                    if (enabled)
-                        setProgress { targetValue ->
-                            currentOnValueChange.value(
-                                snapSliderValue(targetValue, valueRange, steps)
-                            )
-                            currentOnValueChangeFinished.value?.invoke()
-                            true
-                        }
-                    else disabled()
-                }
-                .then(inputModifier)
-                .then(keyboardModifier)
+        modifier = modifier
+            .defaultMinSize(minHeight = thumbSize.height)
+            .hoverable(source, enabled = enabled)
+            .squigglySliderSemantics(
+                enabled = enabled,
+                value = value,
+                valueRange = valueRange,
+                steps = steps,
+                onValueChange = { currentOnValueChange.value(it) },
+                onValueChangeFinished = { currentOnValueChangeFinished.value?.invoke() },
+            )
+            .then(inputModifier)
+            .then(keyboardModifier),
     ) {
         val current = value().coerceIn(valueRange.start, valueRange.endInclusive)
         val offset = passOffset(current)
@@ -337,7 +252,8 @@ fun SquigglySlider(
         val halfThumbTravelInset = thumbSize.width.toPx() / 2f
         val trackEnd = max(halfThumbTravelInset, size.width - halfThumbTravelInset)
         val trackLength = trackEnd - halfThumbTravelInset
-        val strokeWidth = animatedTrackStrokeWidth.toPx().coerceAtLeast(0f)
+        val strokeWidth = animatedTrackStrokeWidthState.value.toPx().coerceAtLeast(0f)
+        val thumbWidthPx = animatedThumbWidthState.value.toPx()
         val maxCornerRadius = strokeWidth / 2f
         val outerCornerRadius =
             if (trackCornerSize == Dp.Unspecified) maxCornerRadius
@@ -345,21 +261,17 @@ fun SquigglySlider(
         val stopIndicatorRadius = stopIndicatorSize.toPx().coerceAtLeast(0f) / 2f
         val stopIndicatorCenter = (trackEnd - outerCornerRadius).coerceAtLeast(halfThumbTravelInset)
         val thumbCenter = halfThumbTravelInset + trackLength * progress
-        val stopIndicatorVisibility =
-            if (
-                thumbCenter +
-                animatedThumbWidth.toPx().coerceAtLeast(0f) / 2f +
-                thumbTrackGap.toPx() < stopIndicatorCenter - stopIndicatorRadius
-            )
-                1f
-            else 0f
+        val showStopIndicator = thumbCenter +
+            thumbWidthPx.coerceAtLeast(0f) / 2f +
+            thumbTrackGap.toPx() < stopIndicatorCenter - stopIndicatorRadius
+        val stopIndicatorVisibility = if (showStopIndicator) 1f else 0f
 
         drawSlider(
             progress = progress,
             bufferedProgress = bufferedProgress,
             segmentGaps = segmentGapFractions,
             segmentGapWidthPx = segmentGapWidth.toPx(),
-            squiggleAmplitude = animatedSquiggleAmplitude,
+            squiggleAmplitude = animatedSquiggleAmplitudeState.value,
             squiggleWavelengthPx = squiggleWavelength.toPx(),
             squigglePhase = squigglePhase + waveOffset.value,
             trackHeightPx = trackHeight.toPx(),
@@ -368,7 +280,7 @@ fun SquigglySlider(
             trackInsideCornerSize = trackInsideCornerSize,
             stopIndicatorSizePx = stopIndicatorSize.toPx(),
             thumbTravelInsetWidthPx = thumbSize.width.toPx(),
-            thumbWidthPx = animatedThumbWidth.toPx(),
+            thumbWidthPx = thumbWidthPx,
             thumbHeightPx = thumbSize.height.toPx(),
             thumbTrackGapPx = thumbTrackGap.toPx(),
             activeColor = activeColor,
@@ -379,7 +291,165 @@ fun SquigglySlider(
             thumbColor = thumbColor,
             layoutDirection = layoutDirection,
             stopIndicatorVisibility = stopIndicatorVisibility,
+            paths = pathPool,
         )
+    }
+}
+
+private class SquigglySliderPathPool {
+    val primary: Path = Path()
+    val secondary: Path = Path()
+    val squiggle: Path = Path()
+}
+
+private fun Modifier.squigglySliderPointerInput(
+    source: MutableInteractionSource,
+    layoutDirection: LayoutDirection,
+    wrapAt: Float?,
+    wrapDragThreshold: Dp,
+    thumbWidth: Dp,
+    currentValue: () -> Float,
+    passOffset: (Float) -> Float,
+    valueAt: (x: Float, width: Float, thumbWidth: Float, offset: Float, dragThresholdPx: Float?) -> Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+): Modifier = pointerInput(source, layoutDirection, wrapAt) {
+    detectTapGestures(
+        onTap = { offset ->
+            onValueChange(
+                valueAt(
+                    offset.x,
+                    size.width.toFloat(),
+                    thumbWidth.toPx(),
+                    passOffset(currentValue()),
+                    null,
+                ),
+            )
+            onValueChangeFinished()
+        },
+    )
+}.pointerInput(source, layoutDirection, wrapAt, wrapDragThreshold) {
+    var dragInteraction: DragInteraction.Start? = null
+    var dragPassOffset = 0f
+
+    fun finishDrag(cancelled: Boolean) {
+        dragInteraction?.let { start ->
+            source.tryEmit(
+                if (cancelled) DragInteraction.Cancel(start) else DragInteraction.Stop(start),
+            )
+        }
+        dragInteraction = null
+        if (!cancelled) onValueChangeFinished()
+    }
+
+    detectDragGestures(
+        onDragStart = {
+            val start = DragInteraction.Start()
+            // Keep the pass from the start of the gesture as the thumb wraps.
+            dragPassOffset = passOffset(currentValue())
+            dragInteraction = start
+            source.tryEmit(start)
+        },
+        onDragEnd = { finishDrag(cancelled = false) },
+        onDragCancel = { finishDrag(cancelled = true) },
+        onDrag = { change, _ ->
+            change.consume()
+            onValueChange(
+                valueAt(
+                    change.position.x,
+                    size.width.toFloat(),
+                    thumbWidth.toPx(),
+                    dragPassOffset,
+                    wrapDragThreshold.toPx(),
+                ),
+            )
+        },
+    )
+}
+
+private fun Modifier.squigglySliderKeyInput(
+    source: MutableInteractionSource,
+    enabled: Boolean,
+    layoutDirection: LayoutDirection,
+    wrapAt: Float?,
+    steps: Int,
+    valueRangeProvider: () -> ClosedFloatingPointRange<Float>,
+    currentValue: () -> Float,
+    onValueChange: (Float) -> Unit,
+    onFinishSeek: () -> Unit,
+): Modifier = onFocusChanged { if (!it.isFocused) onFinishSeek() }
+    .onKeyEvent { event ->
+        if (!enabled) return@onKeyEvent false
+        if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return@onKeyEvent false
+        val range = valueRangeProvider()
+        val trackSpan = (wrapAt ?: range.endInclusive) - range.start
+        val step = if (steps > 0) (range.endInclusive - range.start) / (steps + 1) else trackSpan / 100f
+        val current = currentValue()
+        val direction = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+        val target = resolveSliderKeyTarget(
+            key = event.key,
+            current = current,
+            step = step,
+            direction = direction,
+            trackSpan = trackSpan,
+            range = range,
+            wrapAt = wrapAt,
+        ) ?: return@onKeyEvent false
+
+        when (event.type) {
+            KeyEventType.KeyDown -> {
+                val limitedTarget =
+                    if (wrapAt != null && current < wrapAt && target > wrapAt) wrapAt else target
+                onValueChange(snapSliderValue(limitedTarget, range, steps))
+            }
+            KeyEventType.KeyUp -> onFinishSeek()
+            else -> return@onKeyEvent false
+        }
+        true
+    }
+    .focusable(enabled = enabled, interactionSource = source)
+
+private fun resolveSliderKeyTarget(
+    key: Key,
+    current: Float,
+    step: Float,
+    direction: Float,
+    trackSpan: Float,
+    range: ClosedFloatingPointRange<Float>,
+    wrapAt: Float?,
+): Float? = when (key) {
+    Key.DirectionRight, Key.NumPadDirectionRight -> current + step * direction
+    Key.DirectionLeft, Key.NumPadDirectionLeft -> current - step * direction
+    Key.DirectionUp, Key.NumPadDirectionUp -> current + step
+    Key.DirectionDown, Key.NumPadDirectionDown -> current - step
+    Key.PageUp, Key.NumPadPageUp -> current + trackSpan / 10f
+    Key.PageDown, Key.NumPadPageDown -> current - trackSpan / 10f
+    Key.MoveHome, Key.NumPadMoveHome -> range.start
+    Key.MoveEnd, Key.NumPadMoveEnd -> if (wrapAt != null && current <= wrapAt) wrapAt else range.endInclusive
+    else -> null
+}
+
+private fun Modifier.squigglySliderSemantics(
+    enabled: Boolean,
+    value: () -> Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+): Modifier = semantics {
+    progressBarRangeInfo = ProgressBarRangeInfo(
+        current = value().coerceIn(valueRange.start, valueRange.endInclusive),
+        range = valueRange,
+        steps = steps,
+    )
+    if (enabled) {
+        setProgress { targetValue ->
+            onValueChange(snapSliderValue(targetValue, valueRange, steps))
+            onValueChangeFinished()
+            true
+        }
+    } else {
+        disabled()
     }
 }
 
@@ -408,6 +478,7 @@ private fun DrawScope.drawSlider(
     thumbColor: Color,
     layoutDirection: LayoutDirection,
     stopIndicatorVisibility: Float,
+    paths: SquigglySliderPathPool,
 ) {
     if (size.width <= 0f || size.height <= 0f) return
 
@@ -428,66 +499,40 @@ private fun DrawScope.drawSlider(
     val resolvedThumbTrackGap = thumbTrackGapPx.coerceAtLeast(0f)
 
     if (trackLength > 0f && strokeWidth > 0f) {
-        val ranges =
-            visibleTrackRanges(
-                trackStart = halfThumbTravelInset,
-                trackEnd = trackEnd,
-                segmentGaps = segmentGaps,
-                gapWidthPx = gapWidth,
-            )
-
-        val activeEnd =
-            (thumbCenterLogicalX - thumbHalfWidth - resolvedThumbTrackGap).coerceIn(
-                halfThumbTravelInset,
-                trackEnd,
-            )
-        val inactiveStart =
-            (thumbCenterLogicalX + thumbHalfWidth + resolvedThumbTrackGap).coerceIn(
-                halfThumbTravelInset,
-                trackEnd,
-            )
-
+        val ranges = visibleTrackRanges(
+            trackStart = halfThumbTravelInset,
+            trackEnd = trackEnd,
+            segmentGaps = segmentGaps,
+            gapWidthPx = gapWidth,
+        )
+        val activeEnd = (thumbCenterLogicalX - thumbHalfWidth - resolvedThumbTrackGap)
+            .coerceIn(halfThumbTravelInset, trackEnd)
+        val inactiveStart = (thumbCenterLogicalX + thumbHalfWidth + resolvedThumbTrackGap)
+            .coerceIn(halfThumbTravelInset, trackEnd)
         val bufferedEnd = bufferedProgress?.let {
             halfThumbTravelInset + trackLength * it.coerceIn(0f, 1f)
         } ?: inactiveStart
-        fun trackPath(start: Float, end: Float) =
-            straightTrackSegmentPath(
-                startX = start,
-                endX = end,
-                trackStart = halfThumbTravelInset,
-                trackEnd = trackEnd,
-                centerY = centerY,
-                strokeWidthPx = strokeWidth,
-                startCornerRadiusPx = if (start <= halfThumbTravelInset) outerCornerRadius else insideCornerRadius,
-                endCornerRadiusPx = if (end >= trackEnd) outerCornerRadius else insideCornerRadius,
-                layoutDirection = layoutDirection,
-            )
-        if (underlayColor != Color.Unspecified) {
-            ranges.forEach { range ->
-                drawPath(trackPath(range.start, range.endInclusive), underlayColor)
-            }
-        }
-        ranges.forEach { range ->
-            val start = max(range.start, inactiveStart)
-            val end = range.endInclusive
-            if (end <= start) return@forEach
-            val track = trackPath(start, end)
-            when {
-                bufferedEnd <= start -> drawPath(track, inactiveColor)
-                bufferedEnd >= end -> drawPath(track, bufferedColor)
-                else -> {
-                    // Paint the buffered and inactive portions separately so their alpha
-                    // values don't stack, while keeping the rounded buffer edge.
-                    val buffer = trackPath(start, bufferedEnd)
-                    clipPath(buffer, ClipOp.Difference) { drawPath(track, inactiveColor) }
-                    drawPath(buffer, bufferedColor)
-                }
-            }
-        }
+
+        drawInactiveAndBufferedTracks(
+            ranges = ranges,
+            trackStart = halfThumbTravelInset,
+            trackEnd = trackEnd,
+            centerY = centerY,
+            strokeWidth = strokeWidth,
+            outerCornerRadius = outerCornerRadius,
+            insideCornerRadius = insideCornerRadius,
+            inactiveStart = inactiveStart,
+            bufferedEnd = bufferedEnd,
+            underlayColor = underlayColor,
+            inactiveColor = inactiveColor,
+            bufferedColor = bufferedColor,
+            layoutDirection = layoutDirection,
+            paths = paths,
+        )
 
         val amplitudePx =
             ((trackHeightPx.coerceAtLeast(strokeWidth) - strokeWidth) / 2f *
-                    squiggleAmplitude.coerceIn(0f, 1f))
+                squiggleAmplitude.coerceIn(0f, 1f))
                 .coerceAtLeast(0f)
         val wavelengthPx = squiggleWavelengthPx.coerceAtLeast(1f)
 
@@ -511,6 +556,7 @@ private fun DrawScope.drawSlider(
                 endCornerRadiusPx = if (end >= trackEnd) outerCornerRadius else insideCornerRadius,
                 color = activeColor,
                 layoutDirection = layoutDirection,
+                outPath = paths.squiggle,
             )
         }
     }
@@ -519,22 +565,21 @@ private fun DrawScope.drawSlider(
     val stopIndicatorCenterLogicalX =
         (trackEnd - outerCornerRadius).coerceAtLeast(halfThumbTravelInset)
     val stopIndicatorScale = stopIndicatorVisibility.coerceIn(0f, 1f)
-    if (stopIndicatorRadius > 0f && stopIndicatorScale > 0f)
+    if (stopIndicatorRadius > 0f && stopIndicatorScale > 0f) {
         drawCircle(
             color = stopIndicatorColor.copy(alpha = stopIndicatorColor.alpha * stopIndicatorScale),
             radius = stopIndicatorRadius * stopIndicatorScale,
-            center =
-                Offset(
-                    x =
-                        logicalToPhysicalX(
-                            stopIndicatorCenterLogicalX,
-                            halfThumbTravelInset,
-                            trackEnd,
-                            layoutDirection,
-                        ),
-                    y = centerY,
+            center = Offset(
+                x = logicalToPhysicalX(
+                    stopIndicatorCenterLogicalX,
+                    halfThumbTravelInset,
+                    trackEnd,
+                    layoutDirection,
                 ),
+                y = centerY,
+            ),
         )
+    }
 
     val thumbCenterX =
         logicalToPhysicalX(thumbCenterLogicalX, halfThumbTravelInset, trackEnd, layoutDirection)
@@ -542,14 +587,66 @@ private fun DrawScope.drawSlider(
     val resolvedThumbHeight = min(thumbHeightPx.coerceAtLeast(0f), size.height)
     drawRoundRect(
         color = thumbColor,
-        topLeft =
-            Offset(
-                x = thumbCenterX - resolvedThumbWidth / 2f,
-                y = centerY - resolvedThumbHeight / 2f,
-            ),
+        topLeft = Offset(
+            x = thumbCenterX - resolvedThumbWidth / 2f,
+            y = centerY - resolvedThumbHeight / 2f,
+        ),
         size = Size(resolvedThumbWidth, resolvedThumbHeight),
         cornerRadius = CornerRadius(resolvedThumbWidth / 2f),
     )
+}
+
+private fun DrawScope.drawInactiveAndBufferedTracks(
+    ranges: List<ClosedFloatingPointRange<Float>>,
+    trackStart: Float,
+    trackEnd: Float,
+    centerY: Float,
+    strokeWidth: Float,
+    outerCornerRadius: Float,
+    insideCornerRadius: Float,
+    inactiveStart: Float,
+    bufferedEnd: Float,
+    underlayColor: Color,
+    inactiveColor: Color,
+    bufferedColor: Color,
+    layoutDirection: LayoutDirection,
+    paths: SquigglySliderPathPool,
+) {
+    fun buildTrack(out: Path, start: Float, end: Float): Path = populateStraightTrackSegmentPath(
+        out = out,
+        startX = start,
+        endX = end,
+        trackStart = trackStart,
+        trackEnd = trackEnd,
+        centerY = centerY,
+        strokeWidthPx = strokeWidth,
+        startCornerRadiusPx = if (start <= trackStart) outerCornerRadius else insideCornerRadius,
+        endCornerRadiusPx = if (end >= trackEnd) outerCornerRadius else insideCornerRadius,
+        layoutDirection = layoutDirection,
+    )
+
+    if (underlayColor != Color.Unspecified) {
+        ranges.forEach { range ->
+            drawPath(buildTrack(paths.primary, range.start, range.endInclusive), underlayColor)
+        }
+    }
+    ranges.forEach { range ->
+        val start = max(range.start, inactiveStart)
+        val end = range.endInclusive
+        if (end <= start) return@forEach
+        val track = buildTrack(paths.primary, start, end)
+        when {
+            bufferedEnd <= start -> drawPath(track, inactiveColor)
+            bufferedEnd >= end -> drawPath(track, bufferedColor)
+            else -> {
+                // Paint the buffered and inactive portions separately so their alpha
+                // values don't stack, while keeping the rounded buffer edge.
+                val buffer = buildTrack(paths.secondary, start, bufferedEnd)
+                clipPath(buffer, ClipOp.Difference) { drawPath(track, inactiveColor) }
+                drawPath(buffer, bufferedColor)
+            }
+        }
+    }
 }
 
 private fun DrawScope.drawSquiggleTrackSegment(
@@ -566,11 +663,13 @@ private fun DrawScope.drawSquiggleTrackSegment(
     endCornerRadiusPx: Float,
     color: Color,
     layoutDirection: LayoutDirection,
+    outPath: Path,
 ) {
     if (endX <= startX || strokeWidthPx <= 0f) return
 
     if (amplitudePx <= 0.01f) {
         drawStraightTrackSegment(
+            outPath = outPath,
             startX = startX,
             endX = endX,
             trackStart = trackStart,
@@ -621,20 +720,20 @@ private fun DrawScope.drawSquiggleTrackSegment(
     val endBottom = edgePoint(bodyEndX, top = false)
     val startBoundaryX = physicalX(startX)
     val endBoundaryX = physicalX(endX)
-    val path = Path()
+    outPath.rewind()
 
-    path.moveTo(startTop.x, startTop.y)
+    outPath.moveTo(startTop.x, startTop.y)
     var x = bodyStartX + step
     while (x < bodyEndX) {
         val point = edgePoint(x, top = true)
-        path.lineTo(point.x, point.y)
+        outPath.lineTo(point.x, point.y)
         x += step
     }
-    path.lineTo(endTop.x, endTop.y)
+    outPath.lineTo(endTop.x, endTop.y)
 
     if (endRadius > 0f) {
         val endUpperY = endCenterY - halfThickness + endRadius
-        path.cubicTo(
+        outPath.cubicTo(
             endTop.x + (endBoundaryX - endTop.x) * circleKappa,
             endTop.y,
             endBoundaryX,
@@ -642,11 +741,11 @@ private fun DrawScope.drawSquiggleTrackSegment(
             endBoundaryX,
             endUpperY,
         )
-    } else path.lineTo(endBoundaryX, endCenterY - halfThickness)
-    path.lineTo(endBoundaryX, endCenterY + halfThickness - endRadius)
+    } else outPath.lineTo(endBoundaryX, endCenterY - halfThickness)
+    outPath.lineTo(endBoundaryX, endCenterY + halfThickness - endRadius)
     if (endRadius > 0f) {
         val endLowerY = endCenterY + halfThickness - endRadius
-        path.cubicTo(
+        outPath.cubicTo(
             endBoundaryX,
             endLowerY + circleKappa * endRadius,
             endBottom.x + (endBoundaryX - endBottom.x) * circleKappa,
@@ -654,19 +753,19 @@ private fun DrawScope.drawSquiggleTrackSegment(
             endBottom.x,
             endBottom.y,
         )
-    } else path.lineTo(endBottom.x, endBottom.y)
+    } else outPath.lineTo(endBottom.x, endBottom.y)
 
     x = bodyEndX - step
     while (x > bodyStartX) {
         val point = edgePoint(x, top = false)
-        path.lineTo(point.x, point.y)
+        outPath.lineTo(point.x, point.y)
         x -= step
     }
-    path.lineTo(startBottom.x, startBottom.y)
+    outPath.lineTo(startBottom.x, startBottom.y)
 
     if (startRadius > 0f) {
         val startLowerY = startCenterY + halfThickness - startRadius
-        path.cubicTo(
+        outPath.cubicTo(
             startBottom.x + (startBoundaryX - startBottom.x) * circleKappa,
             startBottom.y,
             startBoundaryX,
@@ -674,11 +773,11 @@ private fun DrawScope.drawSquiggleTrackSegment(
             startBoundaryX,
             startLowerY,
         )
-    } else path.lineTo(startBoundaryX, startCenterY + halfThickness)
-    path.lineTo(startBoundaryX, startCenterY - halfThickness + startRadius)
+    } else outPath.lineTo(startBoundaryX, startCenterY + halfThickness)
+    outPath.lineTo(startBoundaryX, startCenterY - halfThickness + startRadius)
     if (startRadius > 0f) {
         val startUpperY = startCenterY - halfThickness + startRadius
-        path.cubicTo(
+        outPath.cubicTo(
             startBoundaryX,
             startUpperY - circleKappa * startRadius,
             startTop.x + (startBoundaryX - startTop.x) * circleKappa,
@@ -686,13 +785,14 @@ private fun DrawScope.drawSquiggleTrackSegment(
             startTop.x,
             startTop.y,
         )
-    } else path.lineTo(startTop.x, startTop.y)
-    path.close()
+    } else outPath.lineTo(startTop.x, startTop.y)
+    outPath.close()
 
-    drawPath(path = path, color = color)
+    drawPath(path = outPath, color = color)
 }
 
 private fun DrawScope.drawStraightTrackSegment(
+    outPath: Path,
     startX: Float,
     endX: Float,
     trackStart: Float,
@@ -707,15 +807,24 @@ private fun DrawScope.drawStraightTrackSegment(
     if (endX <= startX || strokeWidthPx <= 0f) return
 
     drawPath(
-        straightTrackSegmentPath(
-            startX, endX, trackStart, trackEnd, centerY, strokeWidthPx,
-            startCornerRadiusPx, endCornerRadiusPx, layoutDirection,
+        populateStraightTrackSegmentPath(
+            out = outPath,
+            startX = startX,
+            endX = endX,
+            trackStart = trackStart,
+            trackEnd = trackEnd,
+            centerY = centerY,
+            strokeWidthPx = strokeWidthPx,
+            startCornerRadiusPx = startCornerRadiusPx,
+            endCornerRadiusPx = endCornerRadiusPx,
+            layoutDirection = layoutDirection,
         ),
         color,
     )
 }
 
-private fun straightTrackSegmentPath(
+private fun populateStraightTrackSegmentPath(
+    out: Path,
     startX: Float,
     endX: Float,
     trackStart: Float,
@@ -740,17 +849,17 @@ private fun straightTrackSegmentPath(
         if (layoutDirection == LayoutDirection.Ltr) logicalEndRadius else logicalStartRadius
     val leftCorner = CornerRadius(leftRadius, leftRadius)
     val rightCorner = CornerRadius(rightRadius, rightRadius)
-    return Path().apply {
-        addRoundRect(
-            RoundRect(
-                rect = Rect(left, centerY - halfHeight, right, centerY + halfHeight),
-                topLeft = leftCorner,
-                bottomLeft = leftCorner,
-                topRight = rightCorner,
-                bottomRight = rightCorner,
-            )
-        )
-    }
+    out.rewind()
+    out.addRoundRect(
+        RoundRect(
+            rect = Rect(left, centerY - halfHeight, right, centerY + halfHeight),
+            topLeft = leftCorner,
+            bottomLeft = leftCorner,
+            topRight = rightCorner,
+            bottomRight = rightCorner,
+        ),
+    )
+    return out
 }
 
 private fun visibleTrackRanges(

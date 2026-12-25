@@ -19,11 +19,10 @@ import dev.brahmkshatriya.echo.app.ui.player.artwork.*
 import dev.brahmkshatriya.echo.app.ui.player.components.*
 import dev.brahmkshatriya.echo.app.ui.player.song.SongPlayerArtworkGeometry
 import dev.brahmkshatriya.echo.app.ui.player.song.SongPlayerItem
-import dev.brahmkshatriya.echo.app.ui.player.song.maxDesktopSongCoverSize
+import dev.brahmkshatriya.echo.app.ui.player.song.MAX_DESKTOP_SONG_COVER_SIZE
 import dev.brahmkshatriya.echo.app.ui.player.song.rememberSongPlayerPagerState
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSongItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
-import dev.brahmkshatriya.kmplayer.compose.KMVideoSurface
 
 internal fun Density.isDesktopPlayerLayout(viewport: IntSize): Boolean =
     viewport.width > viewport.height &&
@@ -57,7 +56,7 @@ fun MediaPlayerPage(
     }
     PlayerArtworkHost(
         media.artworkUri,
-        (if (desktop) maxDesktopSongCoverSize else MaxPlayerArtworkSize).dp,
+        (if (desktop) MAX_DESKTOP_SONG_COVER_SIZE else MAX_PLAYER_ARTWORK_SIZE).dp,
         themeMode = themeMode,
         useSurfaceContainer = useSurfaceContainer,
         listScrollProgress = { if (landscape) 0f else verticalPager.visualProgress },
@@ -89,18 +88,22 @@ fun MediaPlayerPage(
     }
 }
 
+private class VideoPlayerAnchors {
+    var root: LayoutCoordinates? = null
+    var queueButton: LayoutCoordinates? = null
+}
+
 @Composable
 private fun VideoPlayerItem(
     session: PlayerSession,
     entryId: Int,
 ) {
     val navigator = LocalPlayerSkipNavigator.current
-    val timelineState = session.timelineFor(entryId)
+    val media = session.mediaFor(entryId) ?: return
+    val timelineState = session.timelineForOrNull(entryId) ?: return
     val sheet = LocalPlayerSheet.current
     val transition = LocalPlayerQueueTransition.current
-    val media = session.mediaFor(entryId) ?: return
-    var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var queueButton by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val anchors = remember { VideoPlayerAnchors() }
     val active = session.currentEntryId == entryId
     val presentation = LocalPlayerPresentation.current
     val overlayMounted = transition.open || transition.mounted
@@ -110,16 +113,10 @@ private fun VideoPlayerItem(
             if (active) presentation.overlayMounted = false
         }
     }
-    SideEffect {
-        if (active) {
-            transition.alternateSource = null
-            transition.onAlternateClick = null
-        }
-    }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { root = it }) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { anchors.root = it }) {
         Column(
             Modifier.fillMaxSize()
-                .graphicsLayer { alpha = (sheet?.progressState?.value ?: 1f).coerceIn(0f, 1f) }
+                .graphicsLayer { alpha = (sheet?.currentProgress() ?: 1f).coerceIn(0f, 1f) }
                 .padding(WindowInsets.safeDrawing.asPaddingValues())
         ) {
             Row(
@@ -141,8 +138,13 @@ private fun VideoPlayerItem(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // Adjacent retained pages never attach the active player's surface.
-                if (session.currentEntryId == entryId)
-                    session.nativePlayer?.let { KMVideoSurface(it, Modifier.fillMaxSize()) }
+                if (session.currentEntryId == entryId) {
+                    val activeEngine = session.activePlayerEngine
+                    val activeDeck = session.activeDeck
+                    if (activeEngine != null && activeDeck != null) {
+                        activeEngine.VideoSurface(activeDeck, VideoScale.Fit, Modifier.fillMaxSize())
+                    }
+                }
             }
             TimelineWithVolume(
                 timelineState = timelineState,
@@ -158,15 +160,15 @@ private fun VideoPlayerItem(
             Controller(
                 isPlaying = session.isPlaying,
                 isLoading = session.isLoading,
-                nextEnabled = navigator?.canGoNext == true,
+                nextEnabled = navigator?.canGoNext ?: (session.nextEntryId(entryId) != null),
                 shuffleEnabled = session.shuffleEnabled,
                 repeatMode = session.repeatMode,
                 onShuffle = { session.setShuffle(!session.shuffleEnabled) },
                 onPrevious = {
-                    if (navigator != null) navigator.previous() else session.previous()
+                    navigator?.previous() ?: session.previous()
                 },
                 onPlayPause = session::togglePlayPause,
-                onNext = { navigator?.next() },
+                onNext = { navigator?.next() ?: session.next() },
                 onRepeat = { session.repeatMode = session.repeatMode.next() },
             )
             Row(
@@ -174,29 +176,35 @@ private fun VideoPlayerItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.weight(1f))
-                MoreButton()
+                PlayerTrackMoreButton(
+                    session = session,
+                    entryId = entryId,
+                    media = media,
+                )
                 QueueButton(
                     onClick = {
-                        val parent = root
-                        val button = queueButton
+                        val parent = anchors.root
+                        val button = anchors.queueButton
                         if (
                             parent != null &&
                             button != null &&
                             parent.isAttached &&
                             button.isAttached
-                        )
+                        ) {
                             transition.openFrom(
-                                parent.localBoundingBoxOf(button, clipBounds = false)
+                                parent.localBoundingBoxOf(button, clipBounds = false),
                             )
+                        }
                     },
                     modifier =
                         Modifier.onGloballyPositioned { button ->
-                            queueButton = button
-                            val parent = root
-                            if (active && parent != null && parent.isAttached && button.isAttached)
+                            anchors.queueButton = button
+                            val parent = anchors.root
+                            if (active && parent != null && parent.isAttached && button.isAttached) {
                                 transition.updateAnchor(
-                                    parent.localBoundingBoxOf(button, clipBounds = false)
+                                    parent.localBoundingBoxOf(button, clipBounds = false),
                                 )
+                            }
                         },
                 )
             }

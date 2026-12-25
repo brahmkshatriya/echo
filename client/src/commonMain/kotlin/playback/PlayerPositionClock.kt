@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.app.playback
 
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.min
 
 /** A display-frame clock gently reconciled with the backend's coarse position samples. */
@@ -68,7 +69,7 @@ class PlayerPositionClock(private val maxSampleAgeNanos: Long = 750_000_000L) {
             val targetMs = reportedMs + sampleAgeMs * playbackSpeed
             val frameMs = advancingNanos / 1_000_000.0
             val correction =
-                ((targetMs - predictedMs) * (1.0 - kotlin.math.exp(-frameMs / 150.0))).coerceIn(
+                ((targetMs - predictedMs) * (1.0 - exp(-frameMs / 150.0))).coerceIn(
                     -advanceMs * 0.25,
                     advanceMs * 0.25,
                 )

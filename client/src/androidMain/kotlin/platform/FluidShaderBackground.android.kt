@@ -4,7 +4,7 @@ import android.graphics.RuntimeShader
 import android.graphics.BitmapShader
 import android.graphics.Shader.TileMode.REPEAT
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import dev.brahmkshatriya.echo.app.ui.theme.LocalIsDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -30,8 +30,7 @@ internal actual fun Modifier.fluidGrain(tile: ImageBitmap, intensity: Float): Mo
     }
     // Approximate the subtractive grain with black alpha at the material's typical tone.
     // This keeps the pixel-sized texture without allocating another screen-sized layer.
-    val referenceTone = if (isSystemInDarkTheme()) 0.24f else 0.90f
-    val opacity = (1.4142135f * intensity / referenceTone).coerceIn(0f, 1f)
+    val opacity = fluidGrainOpacity(LocalIsDarkTheme.current, intensity)
     return drawWithContent {
         drawContent()
         drawRect(grain, alpha = opacity)

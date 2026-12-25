@@ -9,10 +9,10 @@ import dev.brahmkshatriya.kmedianotification.MediaPlatform
 import dev.brahmkshatriya.kmedianotification.android
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import com.skydoves.landscapist.core.Landscapist
-import com.skydoves.landscapist.core.builder
 import dev.brahmkshatriya.kaudiooutput.AudioOutputs
 import dev.brahmkshatriya.kaudiooutput.android
+
+const val EXTRA_EXPAND_PLAYER: String = "dev.brahmkshatriya.echo.action.EXPAND_PLAYER"
 
 /** Implemented by the Android Application, which outlives Activities and services. */
 interface PlaybackComponentOwner {
@@ -26,7 +26,7 @@ fun createPlaybackComponent(
     configureMedia: AndroidMediaConfig.() -> Unit = {},
 ): PlaybackComponent {
     val applicationContext = context.applicationContext
-    val images = PlaybackImages { Landscapist.builder(applicationContext).build() }
+    val images = PlaybackImages { createAndroidImageLoader(applicationContext) }
     return PlaybackComponent(dispatcher, images, { session ->
         MediaNotificationAdapter(session, MediaPlatform.android(applicationContext) {
             configureMedia()
@@ -39,7 +39,8 @@ fun createPlaybackComponent(
                 .getLaunchIntentForPackage(applicationContext.packageName)?.let {
                     PendingIntent.getActivity(
                         applicationContext, 0,
-                        it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                        it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            .putExtra(EXTRA_EXPAND_PLAYER, true),
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                     )
                 }

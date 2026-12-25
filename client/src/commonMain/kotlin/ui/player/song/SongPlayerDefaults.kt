@@ -12,21 +12,17 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-const val maxSongCoverSize = 424
-internal const val maxDesktopSongCoverSize = 512
-const val songCoverHorizontalPadding = 16
-// Room for the button to extend past the cover while its overflow dots meet the edge.
-internal val DesktopChromeGutter = songCoverHorizontalPadding.dp
-const val songCoverVerticalPadding = 16
-internal const val SongPlayerCoverHiddenProgress = 0.6f
+internal const val MAX_DESKTOP_SONG_COVER_SIZE = 512
+const val SONG_COVER_HORIZONTAL_PADDING = 16
+// Horizontal gutter outside the cover so edge icon buttons align symmetrically.
+internal val DesktopChromeGutter = SONG_COVER_HORIZONTAL_PADDING.dp
+const val SONG_COVER_VERTICAL_PADDING = 16
+internal const val SONG_PLAYER_COVER_HIDDEN_PROGRESS = 0.6f
 
-const val SongQueueItemContentType = "player-queue-item"
-const val SongQueueItemsPerGroup = 11
-
-const val LyricsWaitingGapMs = 1_500L
-const val LyricsWaitingDotsPostRollMs = 1_500L
-const val LyricsTransitionDurationMs = 240
-const val LyricsModeTransitionDurationMs = 320
+const val LYRICS_WAITING_GAP_MS = 1_500L
+const val LYRICS_WAITING_DOTS_POST_ROLL_MS = 1_500L
+const val LYRICS_TRANSITION_DURATION_MS = 240
+const val LYRICS_MODE_TRANSITION_DURATION_MS = 320
 
 
 /** A changing viewport clips a measured layer without resizing its descendants. */

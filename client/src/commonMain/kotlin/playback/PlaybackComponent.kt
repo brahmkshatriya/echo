@@ -11,7 +11,6 @@ class PlaybackComponent(
     dispatcher: CoroutineDispatcher,
     val images: PlaybackImages,
     createSystemMediaSession: (PlayerSession) -> SystemMediaSession,
-    seedQueues: () -> List<QueueSeed> = ::demoQueueSeeds,
     playerCreationDispatcher: CoroutineDispatcher = dispatcher,
     createAudioOutputs: (CoroutineScope) -> AudioOutputs,
 ) : AutoCloseable {
@@ -21,7 +20,7 @@ class PlaybackComponent(
     private var closed = false
     private val sessionDelegate = lazy {
         PlayerSession(
-            seedQueues, dispatcher, createSystemMediaSession, createAudioOutputs, playerCreationDispatcher,
+            dispatcher, createSystemMediaSession, createAudioOutputs, playerCreationDispatcher,
         )
     }
 

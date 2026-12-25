@@ -1,16 +1,13 @@
 package dev.brahmkshatriya.echo.app.ui.player.song
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 
 /** Page-owned geometry for the lyrics selector morph. */
 internal class SongPlayerOverlayState {
-    var playerCoordinates by mutableStateOf<LayoutCoordinates?>(null)
+    var playerCoordinates: LayoutCoordinates? = null
         private set
-    var lyricsPillCoordinates by mutableStateOf<LayoutCoordinates?>(null)
+    var lyricsPillCoordinates: LayoutCoordinates? = null
         private set
 
     fun updatePlayer(coordinates: LayoutCoordinates) {

@@ -10,23 +10,23 @@ import kotlin.time.TimeSource
 private val FluidSamplingSource = buildString {
     append("vec2 fluidDisplacement(vec2 screenUv) {\n")
     // The viewport samples the interior of the larger field, with no damping at its edges.
-    append("vec2 grid = clamp(screenUv * $FluidGridVisibleIntervals.0 + $FluidGridPadding.0, vec2(0.0), vec2(${FluidGridSize - 1}.0 - 0.0001));\n")
+    append("vec2 grid = clamp(screenUv * $FLUID_GRID_VISIBLE_INTERVALS.0 + $FLUID_GRID_PADDING.0, vec2(0.0), vec2(${FLUID_GRID_SIZE - 1}.0 - 0.0001));\n")
     append("vec2 blend = fract(grid); blend = blend * blend * (3.0 - 2.0 * blend);\n")
-    for (row in 0 until FluidGridSize) {
+    for (row in 0 until FLUID_GRID_SIZE) {
         append("vec2 row$row = ")
-        for (column in 0 until FluidGridSize - 1) {
-            if (column < FluidGridSize - 2) append("grid.x < ${column + 1}.0 ? ")
-            val index = row * FluidGridSize + column
+        for (column in 0 until FLUID_GRID_SIZE - 1) {
+            if (column < FLUID_GRID_SIZE - 2) append("grid.x < ${column + 1}.0 ? ")
+            val index = row * FLUID_GRID_SIZE + column
             append("mix(uFlow[$index], uFlow[${index + 1}], blend.x)")
-            if (column < FluidGridSize - 2) append(" : ")
+            if (column < FLUID_GRID_SIZE - 2) append(" : ")
         }
         append(";\n")
     }
     append("vec2 displacement = ")
-    for (row in 0 until FluidGridSize - 1) {
-        if (row < FluidGridSize - 2) append("grid.y < ${row + 1}.0 ? ")
+    for (row in 0 until FLUID_GRID_SIZE - 1) {
+        if (row < FLUID_GRID_SIZE - 2) append("grid.y < ${row + 1}.0 ? ")
         append("mix(row$row, row${row + 1}, blend.y)")
-        if (row < FluidGridSize - 2) append(" : ")
+        if (row < FLUID_GRID_SIZE - 2) append(" : ")
     }
     append(";\nreturn displacement;\n}\n")
 }
@@ -35,7 +35,7 @@ internal class WavyGrainyShader(
     private var colorA: Color,
     private var colorB: Color,
     private var colorC: Color,
-    grainIntensity: Float = FilmGrainIntensity,
+    grainIntensity: Float = FILM_GRAIN_INTENSITY,
     private var artworkGrade: FluidColorGrade = FluidColorGrade(Color.White, Color.Black),
     private var vividPaletteFlow: Boolean = false,
     private var tones: FluidToneRange? = null,
@@ -44,10 +44,10 @@ internal class WavyGrainyShader(
         val motionStart = TimeSource.Monotonic.markNow()
     }
 
-    override val name = "Fluid Flow"
+    override val name = "Liquid Glass Caustics"
     override val authorName = ""
     override val authorUrl = ""
-    override val credit = "Fluid noise, adapted for Echo's palette and device motion"
+    override val credit = "Procedural liquid glass caustics for Echo's palette, beat, and motion"
     override val license = "MIT"
     override val licenseUrl = "https://opensource.org/license/mit"
     override val speedModifier = 0.25f
@@ -55,15 +55,14 @@ internal class WavyGrainyShader(
     private var runtimeEffect: RuntimeEffect? = null
     private var lastWidth = 0f
     private var lastHeight = 0f
-    private val flow = FluidFlowState()
-    private var beatTime = 0.0
+    private val flow = FluidFlowState(
+        initialElapsedSeconds = (motionStart.elapsedNow().inWholeNanoseconds / 1_000_000_000.0).toFloat(),
+    )
     internal var grainIntensity = grainIntensity
         private set
 
     internal fun updateMotion(motion: DeviceMotion, deltaSeconds: Float, beatLevel: Float) {
         flow.update(motion, deltaSeconds, beatLevel)
-        // Advance the phase faster on beats without rewinding it as the beat subsides.
-        beatTime += deltaSeconds.coerceIn(0f, 0.1f) * flow.bassEnergy * 2.5f
     }
 
     override fun applyUniforms(
@@ -82,12 +81,17 @@ internal class WavyGrainyShader(
             lastWidth = width
             lastHeight = height
         }
-        // One slow, continuous clock across all song backgrounds and motion changes.
-        val motionTime = motionStart.elapsedNow().inWholeNanoseconds / 1_000_000_000.0
-        runtimeEffect.setFloatUniform("uTime", ((motionTime + beatTime) * speedModifier).toFloat())
         runtimeEffect.setFloatUniform("uTilt", flow.tilt.x, flow.tilt.y)
         runtimeEffect.setFloatUniform("uCameraOffset", flow.cameraOffset.x, flow.cameraOffset.y)
+        runtimeEffect.setFloatUniform("uCameraAngle", flow.cameraAngle)
         runtimeEffect.setFloatUniform("uFlow", flow.deformation)
+        runtimeEffect.setFloatUniform("uPhaseA", flow.phaseAX, flow.phaseAY)
+        runtimeEffect.setFloatUniform("uPhaseB", flow.phaseBX, flow.phaseBY)
+        runtimeEffect.setFloatUniform("uPhaseC", flow.phaseCX, flow.phaseCY, flow.morphAngle)
+        runtimeEffect.setFloatUniform("uFoldGain", flow.foldGain)
+        runtimeEffect.setFloatUniform("uEnergy", flow.bassEnergy)
+        runtimeEffect.setFloatUniform("uVortex0", flow.vortex0X, flow.vortex0Y, flow.vortex0Spin)
+        runtimeEffect.setFloatUniform("uVortex1", flow.vortex1X, flow.vortex1Y, flow.vortex1Spin)
     }
 
     private fun applyColor(
@@ -126,7 +130,6 @@ internal class WavyGrainyShader(
     }
 
     override val sksl = """
-uniform float uTime;
 uniform vec3 uResolution;
 
 uniform vec3 uColorA;
@@ -134,7 +137,15 @@ uniform vec3 uColorB;
 uniform vec3 uColorC;
 uniform vec2 uTilt;
 uniform vec2 uCameraOffset;
-uniform vec2 uFlow[${FluidGridSize * FluidGridSize}];
+uniform float uCameraAngle;
+uniform vec2 uFlow[${FLUID_GRID_SIZE * FLUID_GRID_SIZE}];
+uniform vec2 uPhaseA;
+uniform vec2 uPhaseB;
+uniform vec3 uPhaseC;
+uniform float uFoldGain;
+uniform float uEnergy;
+uniform vec3 uVortex0;
+uniform vec3 uVortex1;
 uniform shader uArtwork;
 uniform vec2 uArtworkSize;
 uniform float uArtworkMix;
@@ -142,37 +153,43 @@ uniform vec3 uArtworkMultiplier;
 uniform vec3 uArtworkOffset;
 uniform float uVividPaletteFlow;
 uniform vec2 uToneRange;
-uniform shader uNoise;
-uniform vec2 uNoiseSize;
 
-// Fluid noise. See files/licenses/fluid-shader.txt for the MIT notice.
-float flowNoise(vec2 st) {
-    // The precomputed path avoids 48 trigonometric hashes per output pixel.
-    return uNoise.eval(st * (uNoiseSize / 8.0)).r;
-}
-
-float flowFbm(vec2 st) {
-    float value = 0.0;
-    float amplitude = 0.5;
-    vec2 shift = st * 0.5;
-    mat2 rotation = mat2(0.87758256, 0.47942554, -0.47942554, 0.87758256);
-    for (int octave = 0; octave < 3; ++octave) {
-        value += amplitude * flowNoise(st);
-        st = rotation * st * 1.3 + shift;
-        amplitude *= 0.5;
-    }
-    return value;
+mat2 rot2(float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return mat2(c, -s, s, c);
 }
 
 $FluidSamplingSource
 
-vec3 shadeFluid(vec3 color, float field) {
+vec2 applyCurlVortices(vec2 q, vec2 aspectScale) {
+    vec2 c0 = (uVortex0.xy - 0.5) * aspectScale;
+    vec2 d0 = q - c0;
+    float w0 = exp(-dot(d0, d0) * 0.85);
+    q = c0 + rot2(uVortex0.z * w0) * d0;
+
+    vec2 c1 = (uVortex1.xy - 0.5) * aspectScale;
+    vec2 d1 = q - c1;
+    float w1 = exp(-dot(d1, d1) * 0.85);
+    q = c1 + rot2(uVortex1.z * w1) * d1;
+    return q;
+}
+
+vec3 shadeFluid(vec3 color, float field, float chromaBoost) {
     const vec3 luminanceWeights = vec3(0.2126, 0.7152, 0.0722);
     vec3 linearColor = mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)),
         step(vec3(0.04045), color));
+    float baseLuminance = dot(linearColor, luminanceWeights);
+    // Keep chroma boosts strictly inside the gamut so no channel hard-clips to zero.
+    float minChannel = min(linearColor.r, min(linearColor.g, linearColor.b));
+    float maxSafeBoost = baseLuminance > 0.0001 && minChannel < baseLuminance
+        ? (baseLuminance * 0.92) / (baseLuminance - minChannel)
+        : chromaBoost;
+    float safeBoost = min(chromaBoost, max(1.0, maxSafeBoost));
+    linearColor = vec3(baseLuminance) + (linearColor - vec3(baseLuminance)) * safeBoost;
     float luminance = dot(linearColor, luminanceWeights);
     float tone = mix(uToneRange.x, uToneRange.y, field);
-    float target = clamp(mix(luminance, tone, 0.78), uToneRange.x, uToneRange.y);
+    float target = clamp(mix(luminance, tone, 0.84), uToneRange.x, uToneRange.y);
     // Adjust exposure first to keep the material's hue. Use white for highlight headroom
     // only once the strongest channel reaches the display gamut.
     float peak = max(linearColor.r, max(linearColor.g, linearColor.b));
@@ -186,55 +203,73 @@ vec3 shadeFluid(vec3 color, float field) {
 }
 
 vec4 main(vec2 fragCoord) {
-    float shortSide = max(min(uResolution.x, uResolution.y), 1.0);
-    vec2 uv = fragCoord / shortSide;
-    vec2 screenUv = fragCoord / uResolution.xy;
+    float refSize = max(max(uResolution.x, uResolution.y), 1.0);
+    vec2 screenUv = fragCoord / max(uResolution.xy, vec2(1.0));
+    vec2 p = (fragCoord - 0.5 * uResolution.xy) / refSize;
     vec2 displacement = fluidDisplacement(screenUv);
-    // The camera barely moves; the fluid field follows measured pushes and settles over time.
-    uv += uTilt * 0.02 + uCameraOffset * 0.01;
-    uv -= displacement * 0.25;
-    float t = uTime * (1.0 + 0.35 * uVividPaletteFlow);
-    vec2 q = vec2(
-        flowFbm(uv + vec2(t * 0.1, cos(t))),
-        flowFbm(uv + vec2(t * 0.1, t))
-    );
-    vec2 r = vec2(
-        flowFbm(0.5 * uv + 2.0 * q + vec2(t * 0.05, 0.0)),
-        flowFbm(0.5 * uv + 2.0 * q + vec2(t * 0.1, 0.0))
-    );
-    r = (r - 0.5) * (1.6 + 0.45 * uVividPaletteFlow) + 0.5;
-    // Backtrace the material itself so the layered noise cannot hide the input response.
-    r -= displacement * 2.5;
+    p += uTilt * 0.02 + uCameraOffset * 0.01;
+    p = rot2(uCameraAngle) * p;
 
-    // Reflect at the material boundary so a strong splash does not clamp into a flat color.
-    vec2 materialUv = 1.0 - abs(mod(r, 2.0) - 1.0);
-    // The palette provides the base material while cover artwork comes in.
-    vec2 paletteUv = smoothstep(vec2(0.0), vec2(1.0), materialUv);
-    vec3 color = mix(
-        mix(uColorA, uColorB, paletteUv.x),
-        mix(uColorB, uColorC, paletteUv.x),
-        paletteUv.y
+    float scale = 2.45;
+    float fold = 1.0 + uFoldGain * 0.22;
+    vec2 q = p * scale;
+    // Inject gentle directional displacement inside the fold so motion bends curves organically.
+    q -= displacement * 0.45;
+    q.x += 0.36 * fold * sin(q.y * 1.55 + uPhaseA.x) + 0.20 * cos(q.x * 1.25 - uPhaseA.y);
+    q.y += 0.36 * fold * cos(q.x * 1.45 - uPhaseB.x) + 0.20 * sin(q.y * 1.35 + uPhaseB.y);
+    q = applyCurlVortices(q, (uResolution.xy / refSize) * scale);
+
+    vec2 materialUv = vec2(
+        smoothstep(-1.05, 1.05, q.x * 0.68 + 0.24 * sin(uPhaseC.x)),
+        smoothstep(-1.05, 1.05, q.y * 0.68 + 0.24 * cos(uPhaseC.y))
     );
+    vec3 primaryFlow = mix(uColorA, uColorB, materialUv.x * 0.65);
+    vec3 color = mix(primaryFlow, uColorC, materialUv.y * 0.24);
     if (uVividPaletteFlow > 0.5) {
-        // Use the first noise field for defined lanes of app colors, advected with the material.
-        vec2 bands = smoothstep(vec2(0.33, 0.38), vec2(0.52, 0.55), q - displacement * 1.5);
-        color = mix(mix(uColorA, uColorB, bands.x), uColorC, bands.y);
+        vec2 bands = smoothstep(vec2(0.20, 0.28), vec2(0.78, 0.84), materialUv);
+        color = mix(mix(uColorA, uColorB, bands.x * 0.72), uColorC, bands.y * 0.35);
     }
+
     vec4 artwork = uArtwork.eval(materialUv * uArtworkSize);
-    // Grade the sampled material before mixing it into the graded palette.
     vec3 artworkColor = artwork.rgb * uArtworkMultiplier + uArtworkOffset * artwork.a;
-    color = mix(color, artworkColor + color * (1.0 - artwork.a), uArtworkMix);
+    // Only near-black 8-bit artwork pixels (all channels tiny) carry quantization noise whose hue
+    // explodes when exposed upward; fall back to the dominant primary/secondary colors there so
+    // deep greens, blues, and reds in the cover are preserved faithfully without hue drift.
+    float artPeak = max(artwork.r, max(artwork.g, artwork.b));
+    float reliableArt = smoothstep(0.025, 0.095, artPeak);
+    vec3 darkFallback = mix(uColorA, uColorB, materialUv.x * 0.5);
+    vec3 sampledArt = mix(darkFallback, artworkColor, reliableArt);
+    color = mix(color, sampledArt + color * (1.0 - artwork.a), uArtworkMix);
+
+    // Liquid glass caustic crests driven by continuously rotating & evolving wave interference.
+    vec2 rq = rot2(uPhaseC.z) * q;
+    float w1 = sin(rq.x * 2.25 + rq.y * 1.45 + uPhaseA.x);
+    float w2 = sin(rq.x * -1.65 + rq.y * 2.45 - uPhaseB.x + 1.4);
+    float w3 = sin(q.x * 1.35 - q.y * 1.85 + uPhaseC.x);
+    // Round and widen the caustic V-crease into a soft defocused bloom when beats hit,
+    // returning to a sharp, crisp crease when idle or paused (uEnergy == 0).
+    float creaseSum = w1 + w2 + w3 * 0.55;
+    float creaseBlur = 0.58 * uEnergy;
+    float softenedCrease = creaseBlur > 0.0001
+        ? sqrt(creaseSum * creaseSum + creaseBlur * creaseBlur) - creaseBlur
+        : abs(creaseSum);
+    float creaseFalloff = mix(0.85, 0.46, uEnergy);
+    float causticBase = max(0.0001, 1.0 - softenedCrease * creaseFalloff);
+    float caustic = pow(causticBase, mix(5.2, 1.9, uEnergy)) * mix(1.0, 0.86, uEnergy);
+    float depth = smoothstep(-1.4, 1.4, w1 - w2);
 
     if (uToneRange.y > uToneRange.x) {
-        // Broad crossing fields ensure both tones are present even on flat artwork.
-        // The same fluid motion warps their boundaries.
-        vec2 fieldUv = screenUv - displacement * 0.45 + (q - vec2(0.42)) * 0.65;
-        vec2 phase = 6.2831853 * vec2(
-            dot(fieldUv, vec2(1.12, 0.46)) + 0.22 * materialUv.y,
-            dot(fieldUv, vec2(-0.30, 0.94)) + 0.18 * materialUv.x
-        ) + vec2(0.51, -0.37) * t;
-        float field = smoothstep(-0.8, 0.8, dot(sin(phase), vec2(0.68, 0.32)));
-        color = shadeFluid(color, field);
+        // Drive Echo's WCAG-safe tone range directly with the caustic ridges so light & dark
+        // themes both show crisp glowing liquid-glass highlights without washing out text.
+        float isLight = step(0.3, uToneRange.x);
+        float causticWeight = mix(0.86, 0.92, isLight) + 0.08 * uEnergy;
+        float depthWeight = mix(0.24, 0.20, isLight);
+        float field = clamp(depth * depthWeight + caustic * causticWeight, 0.0, 1.0);
+        float chromaBoost = mix(1.32, 1.28, isLight) + 0.14 * caustic;
+        color = shadeFluid(color, field, chromaBoost);
+    } else {
+        float glow = caustic * (0.34 + 0.14 * uEnergy);
+        color = clamp(color + mix(uColorA, uColorB, 0.45) * glow, 0.0, 1.0);
     }
     return vec4(color, 1.0);
 }

@@ -21,14 +21,12 @@ internal val LocalPlayerVisualsActive = staticCompositionLocalOf { true }
 internal val LocalMotionEffects = staticCompositionLocalOf<MotionEffectsSettings> {
     error("EchoTheme must provide motion effects settings")
 }
-internal val LocalFftInterpolation = staticCompositionLocalOf<MutableState<Boolean>> {
-    error("EchoTheme must provide the FFT interpolation setting")
-}
 internal val LocalKineticShapesEnabled = staticCompositionLocalOf<MutableState<Boolean>> {
     error("EchoTheme must provide the kinetic shapes setting")
 }
 
 @Stable
+@Suppress("unused")
 internal class MotionEffectsSettings(
     private val access: DeviceMotionAccess,
     private val preference: MutableState<Boolean>,

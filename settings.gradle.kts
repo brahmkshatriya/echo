@@ -11,9 +11,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://packages.jetbrains.team/maven/p/cmp/dev") {
-            content { includeGroup("org.jetbrains.skiko") }
-        }
     }
 }
 
@@ -22,10 +19,16 @@ plugins {
 }
 
 rootProject.name = "Echo"
+include(":lib")
+include(":test")
+include(":host")
 include(":client")
+include(":exts:kmplayer")
+include(":exts:offline")
 include(":apps:android")
 include(":apps:desktop")
 include(":apps:ios")
 include(":apps:web")
+includeBuild("gradle-plugin")
 
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")

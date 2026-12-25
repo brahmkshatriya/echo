@@ -74,112 +74,101 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-java@v5
+      - uses: actions/cache@v4
         with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
-      - name: Install native build dependencies
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.konan
+          key: echo-linux-${{ matrix.arch }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
+          restore-keys: |
+            echo-linux-${{ matrix.arch }}-
+      - name: Build Linux AppImage in Debian Forky
         env:
           TARGET_ARCH: ${{ matrix.arch }}
+          APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
+          GRADLE_TASK: ${{ matrix.task }}
         run: |
-          if [[ "$TARGET_ARCH" == "arm64" ]]; then
-            sudo dpkg --add-architecture arm64
-            sudo sed -i '/^Architectures:/d' /etc/apt/sources.list.d/ubuntu.sources
-            sudo sed -i '/^Types: deb$/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
-            sudo tee /etc/apt/sources.list.d/ubuntu-arm64.sources >/dev/null <<'EOF'
-          Types: deb
-          URIs: http://ports.ubuntu.com/ubuntu-ports/
-          Suites: noble noble-updates noble-backports noble-security
-          Components: main restricted universe multiverse
-          Architectures: arm64
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-            sudo apt-get update
-            # Keep GLib's generators and Python on the host architecture. QEMU satisfies
-            # target GLib's interpreter dependency without replacing the host Python.
-            sudo apt-get install --yes build-essential cmake ninja-build pkg-config patchelf \
-              python3:amd64 libglib2.0-dev-bin:amd64 qemu-user:amd64 \
-              gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
-              libdbus-1-dev:arm64 libfontconfig1-dev:arm64 libfreetype6-dev:arm64 \
-              libglib2.0-dev:arm64 libgstreamer1.0-dev:arm64 \
-              libgstreamer-plugins-base1.0-dev:arm64 libpulse-dev:arm64 \
-              libgl1-mesa-dev:arm64 libegl1-mesa-dev:arm64 libwayland-dev:arm64 \
-              libx11-dev:arm64 libxext-dev:arm64 libxrandr-dev:arm64 libxcursor-dev:arm64 \
-              libxi-dev:arm64 libxinerama-dev:arm64 libxss-dev:arm64 libxkbcommon-dev:arm64 \
-              libpng-dev:arm64 libxtst-dev:arm64 zlib1g-dev:arm64
-          else
-            sudo apt-get update
-            sudo apt-get install --yes build-essential cmake ninja-build pkg-config libdbus-1-dev \
-              libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpulse-dev \
-              libfontconfig1-dev libfreetype6-dev libgl1-mesa-dev libegl1-mesa-dev \
-              libwayland-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-              libxi-dev libxinerama-dev libxss-dev libxkbcommon-dev libpng-dev libxtst-dev \
-              zlib1g-dev patchelf
+          set -euo pipefail
+          mkdir -p "$HOME/.gradle" "$HOME/.konan"
+          android_args=()
+          if [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME" ]]; then
+            android_args+=(-e "ANDROID_HOME=$ANDROID_HOME" -v "$ANDROID_HOME:$ANDROID_HOME:ro")
           fi
-      - name: Verify native link dependencies
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
-        run: |
-          if [[ "$TARGET_ARCH" == "arm64" ]]; then
-            export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          fi
-          pkg-config --print-errors --exists gio-2.0 gstreamer-app-1.0 gstreamer-video-1.0 libpulse
-      - name: Install SDL 3
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
-        run: |
-          SDL_COMMIT=5d7167cbc98d1a47a940b4092b3505ebd2b95a95
-          SDL_ARCHIVE="$RUNNER_TEMP/SDL-$SDL_COMMIT.tar.gz"
-          SDL_SOURCE="$RUNNER_TEMP/SDL-$SDL_COMMIT"
-          curl --fail --location --retry 3 \
-            "https://github.com/libsdl-org/SDL/archive/$SDL_COMMIT.tar.gz" \
-            --output "$SDL_ARCHIVE"
-          echo 'aa9e30210a0886af6ff9e62b3fb064c94e458803f0772e44e3d60e693127ad62  '"$SDL_ARCHIVE" | sha256sum --check
-          tar -xzf "$SDL_ARCHIVE" -C "$RUNNER_TEMP"
+          docker run --rm \
+            "${android_args[@]}" \
+            -e "HOST_UID=$(id -u)" \
+            -e "HOST_GID=$(id -g)" \
+            -e "GITHUB_WORKSPACE=$GITHUB_WORKSPACE" \
+            -e "TARGET_ARCH=$TARGET_ARCH" \
+            -e "APPIMAGE_ARCH=$APPIMAGE_ARCH" \
+            -e "GRADLE_TASK=$GRADLE_TASK" \
+            -e "GRADLE_USER_HOME=$HOME/.gradle" \
+            -e "KONAN_DATA_DIR=$HOME/.konan" \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+            -v "$HOME/.gradle:$HOME/.gradle" \
+            -v "$HOME/.konan:$HOME/.konan" \
+            -w "$GITHUB_WORKSPACE" \
+            debian:forky \
+            bash -euo pipefail -c '
+              restore_ownership() {
+                chown -R "$HOST_UID:$HOST_GID" "$GRADLE_USER_HOME" "$KONAN_DATA_DIR" .gradle 2>/dev/null || true
+                find . -maxdepth 4 -type d -name build -exec chown -R "$HOST_UID:$HOST_GID" {} + 2>/dev/null || true
+              }
+              trap restore_ownership EXIT
 
-          if [[ "$TARGET_ARCH" == "arm64" ]]; then
-            export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-            cmake -S "$SDL_SOURCE" -B "$RUNNER_TEMP/sdl3-build" \
-              -G Ninja -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
-              -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
-              -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
-              -DCMAKE_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu \
-              -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-arm64" -DCMAKE_INSTALL_LIBDIR=lib \
-              -DSDL_REVISION=SDL-3.5.0-5d7167cbc98d1a47a940b4092b3505ebd2b95a95-5783dfb-compatible \
-              -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF
-            cmake --build "$RUNNER_TEMP/sdl3-build" --parallel 3
-            cmake --install "$RUNNER_TEMP/sdl3-build"
-            echo "LINUX_ARM64_NATIVE_LIBRARY_DIRS=$RUNNER_TEMP/sdl3-arm64/lib:/usr/lib/aarch64-linux-gnu" >> "$GITHUB_ENV"
-          else
-            dbus_arch_include="$(pkg-config --variable=libdir dbus-1)/dbus-1.0/include"
-            sudo mkdir -p /usr/lib/dbus-1.0
-            if [[ ! -e /usr/lib/dbus-1.0/include ]]; then
-              sudo ln -s "$dbus_arch_include" /usr/lib/dbus-1.0/include
-            fi
-            cmake -S "$SDL_SOURCE" -B "$RUNNER_TEMP/sdl3-build" \
-              -G Ninja -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
-              -DSDL_REVISION=SDL-3.5.0-5d7167cbc98d1a47a940b4092b3505ebd2b95a95-5783dfb-compatible \
-              -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF
-            cmake --build "$RUNNER_TEMP/sdl3-build" --parallel 3
-            sudo cmake --install "$RUNNER_TEMP/sdl3-build"
-            sudo ldconfig
-          fi
-      - name: Install appimagetool
-        env:
-          ARCH: ${{ matrix.appimage_arch }}
-        run: |
-          curl --fail --location --retry 3 \
-            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
-            --output "$RUNNER_TEMP/appimagetool"
-          chmod +x "$RUNNER_TEMP/appimagetool"
-          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
-          echo 'APPIMAGE_EXTRACT_AND_RUN=1' >> "$GITHUB_ENV"
-      # Compose Native beta01's AppDir task captures Project in a provider.
-      # Disable configuration caching only for Linux packaging until the plugin is fixed.
-      - run: ./gradlew --no-configuration-cache :apps:desktop:${{ matrix.task }}
+              export DEBIAN_FRONTEND=noninteractive
+              if [[ "$TARGET_ARCH" == "arm64" ]]; then
+                dpkg --add-architecture arm64
+                apt-get update -qq
+                # Keep host tools and GLib generators on amd64; qemu-user + cross-exe-wrapper
+                # satisfy girepository-tools:arm64 without replacing host Python or Java.
+                apt-get install -y -qq --no-install-recommends \
+                  ca-certificates curl file git patchelf pkgconf \
+                  openjdk-21-jdk-headless binutils-aarch64-linux-gnu \
+                  python3:amd64 libglib2.0-bin:amd64 libglib2.0-dev-bin:amd64 \
+                  liborc-0.4-dev-bin:amd64 qemu-user:amd64 cross-exe-wrapper:arm64 \
+                  libwpewebkit-2.0-dev:arm64 libsoup-3.0-dev:arm64 libglib2.0-dev:arm64 \
+                  libgstreamer1.0-dev:arm64 libgstreamer-plugins-base1.0-dev:arm64 \
+                  libpulse-dev:arm64 libdbus-1-dev:arm64 libfontconfig1-dev:arm64 \
+                  libfreetype-dev:arm64 libgl-dev:arm64 libegl-dev:arm64 \
+                  libwayland-dev:arm64 libx11-dev:arm64 libxkbcommon-dev:arm64 \
+                  libpng-dev:arm64 zlib1g-dev:arm64 libsdl3-dev:arm64
+                export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+                export LINUX_ARM64_NATIVE_LIBRARY_DIRS=/usr/lib/aarch64-linux-gnu
+              else
+                apt-get update -qq
+                apt-get install -y -qq --no-install-recommends \
+                  ca-certificates curl file git patchelf pkgconf \
+                  openjdk-21-jdk-headless binutils \
+                  libwpewebkit-2.0-dev libsoup-3.0-dev libglib2.0-dev \
+                  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+                  libpulse-dev libdbus-1-dev libfontconfig1-dev \
+                  libfreetype-dev libgl-dev libegl-dev \
+                  libwayland-dev libx11-dev libxkbcommon-dev \
+                  libpng-dev zlib1g-dev libsdl3-dev
+                export LINUX_X64_NATIVE_LIBRARY_DIRS=/usr/lib/x86_64-linux-gnu
+              fi
+
+              git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+              pkg-config --print-errors --exists \
+                wpe-webkit-2.0 libsoup-3.0 gio-2.0 gstreamer-app-1.0 gstreamer-video-1.0 \
+                libpulse wayland-server wayland-client xkbcommon dbus-1 egl gl sdl3
+
+              curl --fail --location --retry 3 \
+                "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
+                --output /tmp/appimagetool
+              chmod +x /tmp/appimagetool
+              export APPIMAGETOOL=/tmp/appimagetool
+              export APPIMAGE_EXTRACT_AND_RUN=1
+              export ARCH="$APPIMAGE_ARCH"
+
+              export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+              export PATH="$JAVA_HOME/bin:$PATH"
+
+              ./gradlew --no-daemon --stacktrace --no-configuration-cache ":apps:desktop:$GRADLE_TASK"
+            '
       - uses: actions/upload-artifact@v4
         with:
           name: echo-linux-${{ matrix.arch }}
@@ -188,7 +177,7 @@ jobs:
           retention-days: 14
 
   windows:
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -205,17 +194,7 @@ jobs:
           retention-days: 14
 
   macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15-intel
-            artifact_arch: x64
-            task: packageMacosX64ReleaseDmg
-          - runner: macos-15
-            artifact_arch: arm64
-            task: packageMacosArm64ReleaseDmg
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -224,10 +203,10 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
       - run: brew install sdl3
-      - run: ./gradlew :apps:desktop:${{ matrix.task }}
+      - run: ./gradlew :apps:desktop:packageMacosArm64ReleaseDmg
       - uses: actions/upload-artifact@v4
         with:
-          name: echo-macos-${{ matrix.artifact_arch }}
+          name: echo-macos-arm64
           path: apps/desktop/build/distributions/*.dmg
           if-no-files-found: error
           retention-days: 14

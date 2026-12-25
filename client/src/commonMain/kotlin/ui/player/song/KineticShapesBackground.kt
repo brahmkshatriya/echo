@@ -3,12 +3,10 @@ package dev.brahmkshatriya.echo.app.ui.player.song
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme.colorScheme
-import androidx.compose.material3.toPath
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,11 +29,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.platform.LocalDensity
@@ -52,12 +51,14 @@ import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerBeat
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerMotion
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerVisualsActive
 import dev.brahmkshatriya.echo.app.ui.player.artwork.LocalPlayerFavouriteAccent
+import dev.brahmkshatriya.echo.app.ui.player.artwork.ensureContrastOn
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayPauseGapWidth
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayPauseLargeIconSize
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayPauseReferenceSize
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayPauseStrokeWidth
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.MotionLyricsTiming
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.rememberLyricsStructure
+import dev.brahmkshatriya.echo.app.ui.theme.LocalIsDarkTheme
 import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemBackgroundColor
@@ -69,7 +70,7 @@ import kotlin.math.min
 import kotlinx.coroutines.isActive
 import org.jetbrains.compose.resources.vectorResource
 
-private const val ShapeZoom = 2.5f
+private const val SHAPE_ZOOM = 2.5f
 
 @Composable
 internal fun rememberKineticShapesOpacity(timing: MotionLyricsTiming, positionMs: State<Long>): State<Float> {
@@ -84,7 +85,7 @@ internal fun rememberKineticShapesOpacity(timing: MotionLyricsTiming, positionMs
 }
 
 // Decorative wallpaper can keep soft tonal relationships without text-level contrast.
-private const val ShapeMinimumContrast = 1.9f
+private const val SHAPE_MINIMUM_CONTRAST = 1.9
 
 internal fun kineticShaderBlendMode(dark: Boolean): BlendMode =
     if (dark) BlendMode.Plus else BlendMode.Multiply
@@ -96,21 +97,44 @@ internal fun Color.kineticShaderTint(dark: Boolean): Color {
     return copy(red = channel(red), green = channel(green), blue = channel(blue))
 }
 
-/** Keep the paused world when its Nav3 entry is covered by queue. */
-internal class KineticShapesState {
+private object KineticShapeGeometry {
     val polygons by lazy { kineticShapePolygons() }
-    private val contours by lazy {
+    val contours by lazy {
         polygons.map(::KineticShapeContour) + KineticShapeContour(playbackTrackClover6Sided())
     }
+    val centeredPolygonPaths by lazy {
+        polygons.map { polygon ->
+            Path().apply {
+                val first = polygon.cubics.firstOrNull()
+                if (first != null) {
+                    moveTo(first.anchor0X, first.anchor0Y)
+                    for (c in polygon.cubics) {
+                        cubicTo(
+                            c.control0X, c.control0Y,
+                            c.control1X, c.control1Y,
+                            c.anchor1X, c.anchor1Y,
+                        )
+                    }
+                    close()
+                }
+                translate(Offset(-0.5f, -0.5f))
+            }
+        }
+    }
+}
+
+/** Keep the paused world when its Nav3 entry is covered by queue. */
+internal class KineticShapesState {
     private var simulation: KineticShapesSimulation? = null
     private var worldDensity = Float.NaN
     private var worldSeed = 0
 
     fun world(width: Float, height: Float, density: Float, seed: Int): KineticShapesSimulation {
         if (simulation == null || worldDensity != density || worldSeed != seed) {
+            val contours = KineticShapeGeometry.contours
             simulation = KineticShapesSimulation(
                 width, height, density, seed, contours,
-                zoom = ShapeZoom,
+                zoom = SHAPE_ZOOM,
                 rareShapeIndex = contours.lastIndex,
             )
             worldDensity = density
@@ -167,57 +191,85 @@ private fun kineticPlayButtonPath(): Path {
     }
 }
 
-private data class VisibleKineticShape(val body: KineticShapeBody, val path: Path, val bounds: Rect)
+private const val RAD_TO_DEG = (180.0 / PI).toFloat()
+
+private class VisibleKineticShape {
+    lateinit var body: KineticShapeBody
+    var drawX = 0f
+    var drawY = 0f
+    var angleDeg = 0f
+    var diameter = 0f
+    var left = 0f
+    var top = 0f
+    var right = 0f
+    var bottom = 0f
+
+    fun set(body: KineticShapeBody, shiftX: Float, shiftY: Float) {
+        this.body = body
+        drawX = body.x + shiftX
+        drawY = body.y + shiftY
+        angleDeg = body.angle * RAD_TO_DEG
+        diameter = body.effectiveRadius * 2f
+        left = body.minX + shiftX
+        top = body.minY + shiftY
+        right = body.maxX + shiftX
+        bottom = body.maxY + shiftY
+    }
+}
+
 private class KineticParallax {
     var offset = Offset.Zero
 }
 
-/** A transformed silhouette in world coordinates, before camera movement and zoom. */
-private fun KineticShapeBody.updateWorldPath(path: Path, normalizedPath: Path, matrix: Matrix) {
-    matrix.reset()
-    matrix.translate(x, y)
-    matrix.rotateZ(angle * (180f / PI.toFloat()))
-    val diameter = effectiveRadius * 2f
-    matrix.scale(diameter, diameter)
-    matrix.translate(-0.5f, -0.5f)
-    path.apply {
-        rewind()
-        fillType = normalizedPath.fillType
-        addPath(normalizedPath)
-        transform(matrix)
+private fun DrawScope.drawKineticShape(
+    shape: VisibleKineticShape,
+    unitPath: Path,
+    color: Color,
+) {
+    withTransform({
+        translate(shape.drawX, shape.drawY)
+        rotate(shape.angleDeg, Offset.Zero)
+        scale(shape.diameter, shape.diameter, Offset.Zero)
+    }) {
+        drawPath(unitPath, color)
     }
 }
 
-private fun Color.contrastOn(background: Color): Float {
-    val foregroundLuminance = luminance()
-    val backgroundLuminance = background.luminance()
-    return (max(foregroundLuminance, backgroundLuminance) + 0.05f) /
-            (min(foregroundLuminance, backgroundLuminance) + 0.05f)
-}
-
-private fun Color.visibleOnBackground(background: Color): Color {
-    if (contrastOn(background) >= ShapeMinimumContrast) return this
-
-    val original = convert(ColorSpaces.Oklab)
-    val preferLight = Color.White.contrastOn(background) > Color.Black.contrastOn(background)
-    val extremeTone = if (preferLight) 1f else 0f
-    fun withTone(tone: Float) =
-        Color(tone, original.green, original.blue, original.alpha, colorSpace = ColorSpaces.Oklab)
-            .convert(ColorSpaces.Srgb)
-
-    val extreme = withTone(extremeTone)
-    if (extreme.contrastOn(background) < ShapeMinimumContrast)
-        return if (preferLight) Color.White else Color.Black
-
-    var tooClose = original.red
-    var sufficient = extremeTone
-    repeat(10) {
-        val midpoint = (tooClose + sufficient) / 2f
-        if (withTone(midpoint).contrastOn(background) >= ShapeMinimumContrast) sufficient = midpoint
-        else tooClose = midpoint
+private fun DrawScope.drawKineticOverlap(
+    a: VisibleKineticShape,
+    b: VisibleKineticShape,
+    paths: List<Path>,
+    color: Color,
+) {
+    val overlapLeft = max(a.left, b.left)
+    val overlapTop = max(a.top, b.top)
+    val overlapRight = min(a.right, b.right)
+    val overlapBottom = min(a.bottom, b.bottom)
+    if (overlapLeft >= overlapRight || overlapTop >= overlapBottom) return
+    clipRect(overlapLeft, overlapTop, overlapRight, overlapBottom) {
+        withTransform({
+            translate(a.drawX, a.drawY)
+            rotate(a.angleDeg, Offset.Zero)
+            scale(a.diameter, a.diameter, Offset.Zero)
+        }) {
+            clipPath(paths[a.body.shapeIndex]) {
+                val invA = 1f / a.diameter
+                withTransform({
+                    scale(invA, invA, Offset.Zero)
+                    rotate(-a.angleDeg, Offset.Zero)
+                    translate(b.drawX - a.drawX, b.drawY - a.drawY)
+                    rotate(b.angleDeg, Offset.Zero)
+                    scale(b.diameter, b.diameter, Offset.Zero)
+                }) {
+                    drawPath(paths[b.body.shapeIndex], color)
+                }
+            }
+        }
     }
-    return withTone(sufficient)
 }
+
+private fun Color.visibleOnBackground(background: Color): Color =
+    ensureContrastOn(background, SHAPE_MINIMUM_CONTRAST)
 
 private fun Color.favouriteTones(background: Color): List<Color> {
     val lab = convert(ColorSpaces.Oklab)
@@ -232,7 +284,12 @@ private fun Color.favouriteTones(background: Color): List<Color> {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private data class KineticShapePalette(
+    val primarySecondary: List<Color>,
+    val tertiary: List<Color>,
+    val favourite: List<Color>,
+)
+
 @Composable
 internal fun KineticShapesBackground(
     artworkKey: String,
@@ -243,28 +300,43 @@ internal fun KineticShapesBackground(
     val scheme = colorScheme
     val backgroundColor = playerItemBackgroundColor
     val shaderMode = LocalPlayerItemTheme.current == SongItemTheme.Shader
-    val dark = isSystemInDarkTheme()
-    fun Color.withTextureHeadroom() = if (shaderMode) kineticShaderTint(dark) else this
-    val primarySecondaryColors = listOf(
-        scheme.primary,
-        scheme.primaryFixed,
-        scheme.primaryFixedDim,
-        scheme.primaryContainer,
-        scheme.secondary,
-        scheme.secondaryFixed,
-        scheme.secondaryFixedDim,
-        scheme.secondaryContainer,
-    ).map { it.visibleOnBackground(backgroundColor).withTextureHeadroom() }
-    val tertiaryColors = listOf(
-        scheme.tertiary,
-        scheme.tertiaryFixed,
-        scheme.tertiaryFixedDim,
-        scheme.tertiaryContainer,
-    ).map { it.visibleOnBackground(backgroundColor).withTextureHeadroom() }
-    val favouriteColors = LocalPlayerFavouriteAccent.current.favouriteTones(backgroundColor)
-        .map { it.withTextureHeadroom() }
-    val polygons = state.polygons
-    val paths = polygons.map { it.toPath() } + kineticPlayButtonPath()
+    val dark = LocalIsDarkTheme.current
+    val favouriteAccent = LocalPlayerFavouriteAccent.current
+    val shapePalette = remember(scheme, backgroundColor, shaderMode, dark, favouriteAccent) {
+        fun Color.withTextureHeadroom() = if (shaderMode) kineticShaderTint(dark) else this
+        KineticShapePalette(
+            primarySecondary = listOf(
+                scheme.primary,
+                scheme.primaryFixed,
+                scheme.primaryFixedDim,
+                scheme.primaryContainer,
+                scheme.secondary,
+                scheme.secondaryFixed,
+                scheme.secondaryFixedDim,
+                scheme.secondaryContainer,
+            ).map { it.visibleOnBackground(backgroundColor).withTextureHeadroom() },
+            tertiary = listOf(
+                scheme.tertiary,
+                scheme.tertiaryFixed,
+                scheme.tertiaryFixedDim,
+                scheme.tertiaryContainer,
+            ).map { it.visibleOnBackground(backgroundColor).withTextureHeadroom() },
+            favourite = favouriteAccent.favouriteTones(backgroundColor).map { it.withTextureHeadroom() },
+        )
+    }
+    val primarySecondaryColors = shapePalette.primarySecondary
+    val tertiaryColors = shapePalette.tertiary
+    val favouriteColors = shapePalette.favourite
+    val playButtonPath = kineticPlayButtonPath()
+    // Keep unit paths centered at the origin and immutable so Skia caches their GPU geometry.
+    val paths = remember(playButtonPath) {
+        val centeredPlayButton = Path().apply {
+            fillType = playButtonPath.fillType
+            addPath(playButtonPath)
+            translate(Offset(-0.5f, -0.5f))
+        }
+        KineticShapeGeometry.centeredPolygonPaths + centeredPlayButton
+    }
     val density = LocalDensity.current.density
     val motion = LocalPlayerMotion.current
     val beat = LocalPlayerBeat.current
@@ -287,8 +359,7 @@ internal fun KineticShapesBackground(
         SideEffect { world.resize(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()) }
         var frame by remember(world) { mutableIntStateOf(0) }
         val parallax = remember(world) { KineticParallax() }
-        val transformedPaths = remember(world) { ArrayList<Path>() }
-        val transform = remember(world) { Matrix() }
+        val shapePool = remember(world) { ArrayList<VisibleKineticShape>() }
         val baseShapes = remember(world) { ArrayList<VisibleKineticShape>() }
         val tertiaryShapes = remember(world) { ArrayList<VisibleKineticShape>() }
 
@@ -311,15 +382,16 @@ internal fun KineticShapesBackground(
 
         Canvas(Modifier.fillMaxSize()) {
             frame
-            val visibleHalfWidth = size.width / (2f * ShapeZoom)
-            val visibleHalfHeight = size.height / (2f * ShapeZoom)
+            val visibleHalfWidth = size.width / (2f * SHAPE_ZOOM)
+            val visibleHalfHeight = size.height / (2f * SHAPE_ZOOM)
             val visibleLeft = size.width / 2f - visibleHalfWidth
             val visibleRight = size.width / 2f + visibleHalfWidth
             val tertiaryShift = world.tertiaryCameraOffset - world.cameraOffset
             // Divide by zoom so the depth range stays consistent in screen dp.
-            val parallaxRange = 48f * density / ShapeZoom
+            val parallaxRange = 48f * density / SHAPE_ZOOM
             baseShapes.clear()
             tertiaryShapes.clear()
+            var poolIndex = 0
             for (body in world.bodies) {
                 val offset = world.cameraOffsetFor(body.layer)
                 val visibleTop = size.height / 2f - visibleHalfHeight - offset
@@ -330,46 +402,45 @@ internal fun KineticShapesBackground(
                     body.maxY < visibleTop - parallaxRange ||
                     body.minY > visibleBottom + parallaxRange
                 ) continue
-                val index = baseShapes.size + tertiaryShapes.size
-                if (index == transformedPaths.size) transformedPaths.add(Path())
-                val path = transformedPaths[index]
-                body.updateWorldPath(path, paths[body.shapeIndex], transform)
                 val depth = (if (body.layer == KineticShapeLayer.Tertiary) 1f else 0.45f) *
-                        (body.radius / (50f * density)).coerceIn(0.45f, 1f)
-                path.translate(parallax.offset * (-parallaxRange * depth))
+                    (body.radius / (50f * density)).coerceIn(0.45f, 1f)
+                val parallaxScale = -parallaxRange * depth
+                val shiftX = parallax.offset.x * parallaxScale
                 // Put both silhouettes in the primary layer's coordinate space so
                 // their intersections use their actual on-screen positions.
-                if (body.layer == KineticShapeLayer.Tertiary)
-                    path.translate(Offset(0f, tertiaryShift))
-                val shape = VisibleKineticShape(body, path, path.getBounds())
+                val shiftY = parallax.offset.y * parallaxScale +
+                    if (body.layer == KineticShapeLayer.Tertiary) tertiaryShift else 0f
+                if (poolIndex == shapePool.size) shapePool.add(VisibleKineticShape())
+                val shape = shapePool[poolIndex++].also { it.set(body, shiftX, shiftY) }
                 if (body.layer == KineticShapeLayer.PrimarySecondary) baseShapes.add(shape)
                 else tertiaryShapes.add(shape)
             }
-            scale(scaleX = ShapeZoom, scaleY = ShapeZoom, pivot = size.center) {
+            scale(scaleX = SHAPE_ZOOM, scaleY = SHAPE_ZOOM, pivot = size.center) {
                 translate(top = world.cameraOffset) {
                     // First: all sizes in the primary/secondary color families.
-                    for ((body, path) in baseShapes) drawPath(
-                        path,
-                        primarySecondaryColors[body.colorIndex],
-                    )
+                    for (shape in baseShapes) {
+                        drawKineticShape(
+                            shape,
+                            paths[shape.body.shapeIndex],
+                            primarySecondaryColors[shape.body.colorIndex],
+                        )
+                    }
                     // Second: medium and large shapes in the tertiary color family.
-                    for ((body, path) in tertiaryShapes) drawPath(
-                        path,
-                        tertiaryColors[body.colorIndex],
-                    )
-                    // Clip only the overlapping bounds. This avoids constructing new
-                    // intersection paths on the UI thread for each pair on every frame.
-                    for ([a, path, bounds] in baseShapes) for ([b, path1, bounds1] in tertiaryShapes) {
-                        if (!bounds.overlaps(bounds1)) continue
-                        val overlap = bounds.intersect(bounds1)
-                        clipRect(overlap.left, overlap.top, overlap.right, overlap.bottom) {
-                            clipPath(path) {
-                                drawPath(
-                                    path1,
-                                    favouriteColors[(a.colorIndex + b.colorIndex) % favouriteColors.size]
-                                )
-                            }
-                        }
+                    for (shape in tertiaryShapes) {
+                        drawKineticShape(
+                            shape,
+                            paths[shape.body.shapeIndex],
+                            tertiaryColors[shape.body.colorIndex],
+                        )
+                    }
+                    // Clip only overlapping bounds with cached unit paths.
+                    for (a in baseShapes) for (b in tertiaryShapes) {
+                        drawKineticOverlap(
+                            a,
+                            b,
+                            paths,
+                            favouriteColors[(a.body.colorIndex + b.body.colorIndex) % favouriteColors.size],
+                        )
                     }
                 }
             }

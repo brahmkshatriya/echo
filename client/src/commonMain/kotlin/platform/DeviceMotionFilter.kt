@@ -9,7 +9,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-internal const val StandardGravity = 9.80665
+internal const val STANDARD_GRAVITY = 9.80665
 
 /** All adapters supply proper acceleration in g, with +z out of the screen, and seconds. */
 internal class DeviceMotionFilter {

@@ -1,10 +1,11 @@
 package dev.brahmkshatriya.echo.app.playback
 
-internal const val BeatUpdatesPerSecond = 30
-private const val BeatIntervalUs = 1_000_000L / BeatUpdatesPerSecond
-private const val SampleTimestampToleranceUs = 7_500L
+const val BEAT_UPDATES_PER_SECOND = 60
+private const val BEAT_INTERVAL_US = 1_000_000L / BEAT_UPDATES_PER_SECOND
+private const val SAMPLE_TIMESTAMP_TOLERANCE_US = 7_500L
+private const val STALE_LIVE_BEAT_US = 250_000L
 
-internal class BassSamples(
+class BassSamples(
     val startUs: Long,
     val intervalUs: Long,
     val levels: FloatArray,
@@ -37,7 +38,7 @@ internal fun List<BassSamples>.timedBeatAt(positionUs: Long, interpolate: Boolea
         if (separation <= maxOf(
                 previous.intervalUs,
                 next.intervalUs
-            ) + SampleTimestampToleranceUs
+            ) + SAMPLE_TIMESTAMP_TOLERANCE_US
         ) {
             val from = previous.levels.last()
             if (!interpolate) return from
@@ -45,8 +46,8 @@ internal fun List<BassSamples>.timedBeatAt(positionUs: Long, interpolate: Boolea
         }
     }
     return when {
-        sincePrevious <= untilNext && sincePrevious <= SampleTimestampToleranceUs -> previous?.levels?.last()
-        untilNext <= SampleTimestampToleranceUs -> next?.levels?.first()
+        sincePrevious <= untilNext && sincePrevious <= SAMPLE_TIMESTAMP_TOLERANCE_US -> previous?.levels?.last()
+        untilNext <= SAMPLE_TIMESTAMP_TOLERANCE_US -> next?.levels?.first()
         else -> null
     }
 }
@@ -64,8 +65,10 @@ internal class LiveBeatInterpolation {
     }
 
     fun levelAt(nowUs: Long, interpolate: Boolean = true): Float {
+        val elapsedUs = nowUs - startsAtUs
+        if (elapsedUs > STALE_LIVE_BEAT_US) return 0f
         if (!interpolate) return target
-        val fraction = ((nowUs - startsAtUs).toFloat() / BeatIntervalUs).coerceIn(0f, 1f)
+        val fraction = (elapsedUs.toFloat() / BEAT_INTERVAL_US).coerceIn(0f, 1f)
         return start + (target - start) * fraction
     }
 

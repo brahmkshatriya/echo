@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -44,7 +45,7 @@ class CircleCutoutShape(
         }
 
         // Use even-odd fill rule to create the cutout
-        path.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+        path.fillType = PathFillType.EvenOdd
 
         return Outline.Generic(path)
     }

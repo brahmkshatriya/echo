@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.app.ui.components
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -26,8 +27,13 @@ fun SwitchingIcon(
     modifier: Modifier = Modifier,
     tint: Color = LocalContentColor.current,
     iconSize: Dp? = null,
+    fill: Boolean = false,
 ) {
-    val iconModifier = if (iconSize != null) Modifier.size(iconSize) else Modifier
+    val iconModifier = when {
+        iconSize != null -> Modifier.size(iconSize)
+        fill -> Modifier.fillMaxSize()
+        else -> Modifier
+    }
     var previous by remember { mutableStateOf(icon) }
     var transitionMounted by remember { mutableStateOf(false) }
     // Most icons never change during launch. Mount a crossfade only when there is a switch.

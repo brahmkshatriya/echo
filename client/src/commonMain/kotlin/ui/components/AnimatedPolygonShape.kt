@@ -6,7 +6,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.material3.ripple
@@ -85,7 +84,6 @@ internal class ContourMappedMorph(
         }
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     fun pathAt(progress: Float): Path {
         val pairs = pairs ?: return morph.toPath(progress)
         return Path().apply {
@@ -109,8 +107,8 @@ private class AngularContour(private val polygon: RoundedPolygon) {
 
     private val sections = polygon.cubics.mapNotNull { cubic ->
         val start = angle(cubic.anchor0X, cubic.anchor0Y)
-        var end = angle(cubic.anchor1X, cubic.anchor1Y)
-        if (end < start) end += 1f
+        val rawEnd = angle(cubic.anchor1X, cubic.anchor1Y)
+        val end = if (rawEnd < start) rawEnd + 1f else rawEnd
         if (end - start < 0.0000001f) null else Section(cubic, start, end)
     }
 
@@ -162,16 +160,40 @@ private class AngularContour(private val polygon: RoundedPolygon) {
 class MorphingPolygonShape private constructor(private val normalizedPath: Path) : Shape {
     internal constructor(morph: ContourMappedMorph, progress: Float) : this(morph.pathAt(progress))
 
-    @Suppress("unused", "RedundantSuppression")
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline = normalizedPathOutline(normalizedPath, size)
+}
+
+internal fun normalizedPathOutline(normalizedPath: Path, size: Size): Outline {
+    val path = Path().apply { addPath(normalizedPath) }
+    path.transform(Matrix().apply { scale(size.width, size.height) })
+    path.translate(size.center - path.getBounds().center)
+    return Outline.Generic(path)
+}
+
+private class DeferredMorphingPolygonShape(
+    private val morphToPressed: ContourMappedMorph,
+    private val morphToChecked: ContourMappedMorph?,
+    private val morphToAlternateChecked: ContourMappedMorph?,
+    private val progressProvider: () -> Float,
+) : Shape {
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density,
     ): Outline {
-        val path = Path().apply { addPath(normalizedPath) }
-        path.transform(Matrix().apply { scale(size.width, size.height) })
-        path.translate(size.center - path.getBounds().center)
-        return Outline.Generic(path)
+        val progress = progressProvider()
+        val normalized = when {
+            progress > 2f && morphToAlternateChecked != null ->
+                morphToAlternateChecked.pathAt((progress - 2f).coerceIn(0f, 1f))
+            progress > 1f && morphToChecked != null ->
+                morphToChecked.pathAt((progress - 1f).coerceIn(0f, 1f))
+            else -> morphToPressed.pathAt(progress.coerceIn(0f, 1f))
+        }
+        return normalizedPathOutline(normalized, size)
     }
 }
 
@@ -204,12 +226,12 @@ fun animatedPolygonIconShape(
 
             else -> 0f
         }
-    val progress by
-    animateFloatAsState(
-        targetValue = target,
-        animationSpec = motionScheme.fastSpatialSpec(),
-        label = "Material polygon icon button shape",
-    )
+    val progressState =
+        animateFloatAsState(
+            targetValue = target,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "Material polygon icon button shape",
+        )
     val morphToPressed = remember(shape, pressedShape, pressedContourOffsetDegrees) {
         ContourMappedMorph(shape, pressedShape, endOffsetDegrees = pressedContourOffsetDegrees)
     }
@@ -243,11 +265,12 @@ fun animatedPolygonIconShape(
             )
         else null
     }
-    return remember(morphToPressed, morphToChecked, morphToAlternateChecked, progress) {
-        if (progress > 2f && morphToAlternateChecked != null)
-            MorphingPolygonShape(morphToAlternateChecked, (progress - 2f).coerceIn(0f, 1f))
-        else if (progress > 1f && morphToChecked != null)
-            MorphingPolygonShape(morphToChecked, (progress - 1f).coerceIn(0f, 1f))
-        else MorphingPolygonShape(morphToPressed, progress.coerceIn(0f, 1f))
+    return remember(morphToPressed, morphToChecked, morphToAlternateChecked, progressState) {
+        DeferredMorphingPolygonShape(
+            morphToPressed = morphToPressed,
+            morphToChecked = morphToChecked,
+            morphToAlternateChecked = morphToAlternateChecked,
+            progressProvider = { progressState.value },
+        )
     }
 }

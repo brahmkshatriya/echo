@@ -1,37 +1,200 @@
 package dev.brahmkshatriya.echo.app.ui.components
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import com.skydoves.landscapist.ImageOptions
-import com.skydoves.landscapist.components.rememberImageComponent
+import com.skydoves.landscapist.components.ImageComponent
+import com.skydoves.landscapist.components.ImagePluginComponent
+import com.skydoves.landscapist.core.ImageRequest
 import com.skydoves.landscapist.crossfade.CrossfadePlugin
 import com.skydoves.landscapist.image.LandscapistImage
+import com.skydoves.landscapist.image.LandscapistImageState
+import com.skydoves.landscapist.image.convertToImageBitmap
 import com.skydoves.landscapist.plugins.ImagePlugin
 import echo.client.generated.resources.Res
-import echo.client.generated.resources.compose_multiplatform
+import echo.client.generated.resources.ic_app_logo
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
+import kotlin.math.roundToInt
+
+private const val PREVIOUS_BITMAP_CLEAR_DELAY_MS = 350L
+
+private val EmptyImageComponent: ImageComponent = ImagePluginComponent(mutableListOf())
+private val DefaultCrossfadeComponent: ImageComponent = ImagePluginComponent(
+    mutableListOf(CrossfadePlugin()),
+)
 
 @Composable
 fun BetterImage(
     model: () -> Any?,
     contentDescription: String?,
     modifier: Modifier,
-    vararg plugins: ImagePlugin
+    vararg plugins: ImagePlugin,
 ) {
-    if (!LocalInspectionMode.current) WithImageLoader(modifier) {
-        LandscapistImage(
-            model,
-            modifier,
-            component = rememberImageComponent {
-                +CrossfadePlugin()
-                plugins.forEach { add(it) }
-            },
-            imageOptions = ImageOptions(contentDescription = contentDescription),
-            failure = {
-                println("LANDSCAPIST FAILED: ${it.reason?.stackTraceToString()}")
-            }
+    BetterImage(
+        model = model,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        headers = emptyMap(),
+        contentScale = ContentScale.Crop,
+        onImageStateChanged = null,
+        plugins = plugins,
+        content = null,
+    )
+}
+
+@Composable
+fun BetterImage(
+    model: () -> Any?,
+    contentDescription: String?,
+    modifier: Modifier,
+    headers: Map<String, String> = emptyMap(),
+    contentScale: ContentScale = ContentScale.Crop,
+    onImageStateChanged: ((LandscapistImageState) -> Unit)? = null,
+    vararg plugins: ImagePlugin,
+    content: (@Composable () -> Unit)? = null,
+) {
+    if (LocalInspectionMode.current) {
+        Image(painterResource(Res.drawable.ic_app_logo), "", modifier)
+        return
+    }
+    val loader = rememberImageLoader()
+    if (loader == null) {
+        Box(modifier)
+        return
+    }
+    val requestBuilder: (ImageRequest.Builder.() -> Unit)? = remember(headers) {
+        if (headers.isEmpty()) null else {
+            { headers(headers) }
+        }
+    }
+    val imageOptions = remember(contentDescription, contentScale) {
+        ImageOptions(
+            contentDescription = contentDescription,
+            contentScale = contentScale,
         )
-    } else Image(painterResource(Res.drawable.compose_multiplatform), "", modifier)
+    }
+    val modelValue = model()
+    val resolvedModel = remember(modelValue) { { modelValue } }
+    val cachedBitmap = remember(modelValue, loader) {
+        (modelValue as? String)?.let(loader::peekMemoryCache)?.data?.let(::convertToImageBitmap)
+    }
+    val isMemoryCached = content == null && cachedBitmap != null
+    var previousModel by remember { mutableStateOf(modelValue) }
+    var previousBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var currentBitmap by remember { mutableStateOf(cachedBitmap) }
+    if (previousModel != modelValue) {
+        if (modelValue == null) {
+            previousBitmap = null
+            currentBitmap = null
+        } else {
+            if (currentBitmap != null) {
+                previousBitmap = currentBitmap
+            }
+            currentBitmap = cachedBitmap
+        }
+        previousModel = modelValue
+    } else if (currentBitmap == null && cachedBitmap != null) {
+        currentBitmap = cachedBitmap
+    }
+    LaunchedEffect(modelValue, currentBitmap, isMemoryCached) {
+        if (previousBitmap != null && currentBitmap != null) {
+            if (!isMemoryCached) delay(PREVIOUS_BITMAP_CLEAR_DELAY_MS)
+            previousBitmap = null
+        }
+    }
+    val latestOnStateChanged by rememberUpdatedState(onImageStateChanged)
+    val wrappedOnStateChanged: (LandscapistImageState) -> Unit = remember {
+        { state ->
+            when (state) {
+                is LandscapistImageState.Success -> {
+                    state.data?.let(::convertToImageBitmap)?.let { currentBitmap = it }
+                }
+                is LandscapistImageState.Failure -> {
+                    previousBitmap = null
+                    currentBitmap = null
+                }
+                else -> Unit
+            }
+            latestOnStateChanged?.invoke(state)
+        }
+    }
+    val component = if (plugins.isEmpty()) {
+        // Memory-cached images with no plugins/fallback hit LandscapistImage's single-node
+        // canOwnNode fast path, drawing synchronously on frame 1 without a second layout pass.
+        if (isMemoryCached) EmptyImageComponent else DefaultCrossfadeComponent
+    } else {
+        val pluginKey = remember(*plugins) { plugins.toList() }
+        remember(pluginKey) {
+            ImagePluginComponent(
+                ArrayList<ImagePlugin>(plugins.size + 1).apply {
+                    add(CrossfadePlugin())
+                    addAll(pluginKey)
+                },
+            )
+        }
+    }
+    val failureContent: (@Composable BoxScope.(LandscapistImageState.Failure) -> Unit)? =
+        if (content != null) {
+            { Box(Modifier.matchParentSize()) { content() } }
+        } else {
+            null
+        }
+    val imageModifier = if (previousBitmap != null) {
+        modifier.drawBehind {
+            previousBitmap?.let { drawPreviousBitmap(it, contentScale) }
+        }
+    } else {
+        modifier
+    }
+    LandscapistImage(
+        imageModel = resolvedModel,
+        modifier = imageModifier,
+        landscapist = loader,
+        requestBuilder = requestBuilder,
+        component = component,
+        imageOptions = imageOptions,
+        onImageStateChanged = wrappedOnStateChanged,
+        failure = failureContent,
+    )
+}
+
+private fun DrawScope.drawPreviousBitmap(
+    bitmap: ImageBitmap,
+    contentScale: ContentScale,
+) {
+    val srcSize = Size(bitmap.width.toFloat(), bitmap.height.toFloat())
+    if (srcSize.width <= 0f || srcSize.height <= 0f || size.width <= 0f || size.height <= 0f) return
+    val scale = contentScale.computeScaleFactor(srcSize, size)
+    val dstWidth = (srcSize.width * scale.scaleX).roundToInt().coerceAtLeast(1)
+    val dstHeight = (srcSize.height * scale.scaleY).roundToInt().coerceAtLeast(1)
+    val dstLeft = ((size.width - dstWidth) * 0.5f).roundToInt()
+    val dstTop = ((size.height - dstHeight) * 0.5f).roundToInt()
+    clipRect {
+        drawImage(
+            image = bitmap,
+            dstOffset = IntOffset(dstLeft, dstTop),
+            dstSize = IntSize(dstWidth, dstHeight),
+            filterQuality = FilterQuality.Medium,
+        )
+    }
 }

@@ -8,10 +8,16 @@ plugins {
     alias(libs.plugins.composeHotReload)
 
     alias(libs.plugins.androidKMPLibrary)
+    alias(libs.plugins.wasmtimeHost)
+    `maven-publish`
 }
 
 group = property("GROUP").toString() + ".client"
 version = property("VERSION").toString()
+
+wasmtimeHost {
+    bundleComposeRuntime(projects.host, "files/echo/wasmtime/runtime")
+}
 
 kotlin {
     compilerOptions {
@@ -24,31 +30,24 @@ kotlin {
         )
     }
 
-    jvmToolchain(21)
     desktopNative()
     iosArm64()
 
-    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
     wasmJs {
         browser()
     }
 
     android {
-        namespace = group.toString()
-        compileSdk {
-            val (major, minor) = libs.versions.compileSdk.get().split('.').map(String::toInt)
-            version = release(major) { minorApiLevel = minor }
-        }
-        minSdk = libs.versions.minSdk.get().toInt()
         androidResources.enable = true
     }
 
     sourceSets {
         commonMain.dependencies {
-            api(libs.kaudio.output)
-            api(libs.kmedia.notification)
-            implementation(libs.kmplayer.core)
-            implementation(libs.kmplayer.compose)
+            api(projects.host)
+            api(libs.runtime.loader)
+            api(libs.bundles.playback)
+            api(libs.knetworkquality)
+            api(libs.bundles.webview)
             api(libs.bundles.parsing)
 
             api(libs.bundles.compose)
@@ -63,10 +62,16 @@ kotlin {
 
         androidMain.dependencies {
             api(libs.androidx.activity.compose)
+            implementation(libs.link.opener)
         }
 
         desktopNativeMain.dependencies {
             api(libs.compose.native.desktop)
+            implementation(libs.ktor.network)
+        }
+
+        commonTest.dependencies {
+            implementation(kotlin("test"))
         }
     }
 }

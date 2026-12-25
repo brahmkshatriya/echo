@@ -5,16 +5,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import dev.brahmkshatriya.kmplayer.KMAudioAnalyzerConfig
-import dev.brahmkshatriya.kmplayer.KMAudioFrame
-import dev.brahmkshatriya.kmplayer.KMBackendKind
-import dev.brahmkshatriya.kmplayer.KMCacheConfig
-import dev.brahmkshatriya.kmplayer.KMMediaStatus
-import dev.brahmkshatriya.kmplayer.KMPlayer
-import dev.brahmkshatriya.kmplayer.KMPlayerConfig
-import dev.brahmkshatriya.kmplayer.KMPlayerState
-import dev.brahmkshatriya.kmplayer.KMResult
-import dev.brahmkshatriya.kmplayer.getOrThrow
+import dev.brahmkshatriya.echo.app.settings.ReplayGainMode
+import dev.brahmkshatriya.echo.models.Album
+import dev.brahmkshatriya.echo.models.ReplayGain
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -26,7 +19,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.isActive as isScopeActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -38,12 +31,62 @@ import kotlin.math.sin
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
-private const val CrossfadeDurationMs = 10_000L
-private const val PreloadFadeHeadroomMs = 5_000L
-private const val WebBeatFftSize = 4096
-internal const val MaxPlaybackVolume = 1.5f
+internal const val MAX_AUDIO_FADE_DURATION_MS = 10_000L
+private const val PRELOAD_FADE_HEADROOM_MS = 5_000L
+private const val WEB_BEAT_FFT_SIZE = 4096
+internal const val MAX_PLAYBACK_VOLUME = 1.5f
+internal const val MIN_REPLAY_GAIN_PREAMP_DB = -12
+internal const val MAX_REPLAY_GAIN_PREAMP_DB = 12
+private const val DEFAULT_MAX_ENGINE_VOLUME = 1000.0
 
-/** Native state and analyzer events drive playback. Only an active fade needs a frame timer. */
+data class ReplayGainConfig(
+    val mode: ReplayGainMode = ReplayGainMode.Auto,
+    val preampDb: Int = 0,
+    val fallbackPreampDb: Int = 0,
+    val preventClipping: Boolean = true,
+)
+
+internal fun computeReplayGainMultiplier(
+    replayGain: ReplayGain?,
+    config: ReplayGainConfig,
+    isAlbumSequential: Boolean,
+    maxVolume: Double = DEFAULT_MAX_ENGINE_VOLUME,
+): Double {
+    if (config.mode == ReplayGainMode.Off) return 1.0
+    val useAlbum = when (config.mode) {
+        ReplayGainMode.Album -> true
+        ReplayGainMode.Track -> false
+        ReplayGainMode.Auto -> isAlbumSequential
+        ReplayGainMode.Off -> return 1.0
+    }
+    val gainDb: Double?
+    val peak: Double?
+    if (useAlbum && replayGain?.albumGainDb != null) {
+        gainDb = replayGain.albumGainDb
+        peak = replayGain.albumPeak ?: replayGain.trackPeak
+    } else if (replayGain?.trackGainDb != null) {
+        gainDb = replayGain.trackGainDb
+        peak = replayGain.trackPeak ?: replayGain.albumPeak
+    } else if (replayGain?.albumGainDb != null) {
+        gainDb = replayGain.albumGainDb
+        peak = replayGain.albumPeak
+    } else {
+        gainDb = null
+        peak = null
+    }
+    if (gainDb == null || !gainDb.isFinite()) {
+        val fallbackDb = config.fallbackPreampDb.coerceIn(MIN_REPLAY_GAIN_PREAMP_DB, MAX_REPLAY_GAIN_PREAMP_DB)
+        return if (fallbackDb == 0) 1.0 else 10.0.pow(fallbackDb / 20.0)
+    }
+    val preampDb = config.preampDb.coerceIn(MIN_REPLAY_GAIN_PREAMP_DB, MAX_REPLAY_GAIN_PREAMP_DB)
+    var linear = 10.0.pow((gainDb + preampDb) / 20.0)
+    if (config.preventClipping && peak != null && peak.isFinite() && peak > 0.0 && linear * peak > 1.0) {
+        linear = 1.0 / peak
+    }
+    return linear.coerceIn(0.0, maxVolume / 100.0)
+}
+
+/** Pluggable engine decks and analyzer events drive playback. Only an active fade needs a frame timer. */
 class PlaybackEngine(
     private val session: PlayerSession,
     private val scope: CoroutineScope,
@@ -51,18 +94,15 @@ class PlaybackEngine(
 ) : AutoCloseable {
     private val beatClock = TimeSource.Monotonic.markNow()
 
-    private inner class Deck(val player: KMPlayer) : AutoCloseable {
-        private val audioOutputBinding = bindAudioOutput(session.audioOutputs, player)
-        private val usesWebAudio = player.capabilities.backend == KMBackendKind.HtmlMedia
-        val analyzer =
-            (player.createAudioAnalyzer(
-                KMAudioAnalyzerConfig(
-                    fftSize = if (usesWebAudio) WebBeatFftSize else 1024,
-                    updateRateHz = BeatUpdatesPerSecond,
-                    smoothing = 0f,
-                )
-            ) as? KMResult.Success)
-                ?.value
+    private inner class Deck(val player: PlayerDeck) : AutoCloseable {
+        private val audioOutputBinding = player.bindAudioOutputs(session.audioOutputs)
+        val analyzer = player.createAudioAnalyzer(
+            PlayerAudioAnalyzerConfig(
+                fftSize = if (player.capabilities.prefersLargeAnalyzerFft) WEB_BEAT_FFT_SIZE else 1024,
+                updateRateHz = BEAT_UPDATES_PER_SECOND,
+                smoothing = 0f,
+            ),
+        )
         var entry: QueueEntry? = null
         var source: MediaQuality? = null
         var timeline: PlayerTimelineState? = null
@@ -72,7 +112,7 @@ class PlaybackEngine(
         var commandedPlaying = false
         var handledEnd = false
         val beat = LiveBeatInterpolation()
-        private var lastSpectrumFrame: KMAudioFrame? = null
+        private var lastSpectrumFrame: PlayerAudioFrame? = null
         private var beatMeter: KineticBeatMeter? = null
         private var spectrumBins = FloatArray(0)
         val stateJob =
@@ -90,7 +130,7 @@ class PlaybackEngine(
         val analyzerJob =
             analyzer?.let { source -> scope.launch { source.frames.collect(::analyzeAudio) } }
 
-        private fun analyzeAudio(frame: KMAudioFrame?) {
+        private fun analyzeAudio(frame: PlayerAudioFrame?) {
             if (frame == null) {
                 resetSpectrum()
             } else {
@@ -103,8 +143,11 @@ class PlaybackEngine(
             beat.reset()
         }
 
-        private fun analyzeSpectrum(frame: KMAudioFrame) {
-            if (frame.sampleRateHz <= 0 || frame.magnitudesDb.size < 2 ||
+        private fun analyzeSpectrum(frame: PlayerAudioFrame) {
+            if (frame.sampleRateHz <= 0 ||
+                !frame.frequencyResolutionHz.isFinite() ||
+                frame.frequencyResolutionHz <= 0f ||
+                frame.magnitudesDb.size < 2 ||
                 frame.magnitudesDb.size != frame.fftSize / 2
             ) {
                 resetSpectrum()
@@ -114,9 +157,14 @@ class PlaybackEngine(
                 frame.fftSize != lastSpectrumFrame?.fftSize
             ) {
                 beatMeter =
-                    KineticBeatMeter(frame.sampleRateHz, frame.fftSize, 1f / BeatUpdatesPerSecond)
-                val bins = (KineticBeatHighHz / frame.frequencyResolutionHz).toInt() + 2
-                spectrumBins = FloatArray(minOf(frame.magnitudesDb.size, bins))
+                    KineticBeatMeter(frame.sampleRateHz, frame.fftSize, 1f / BEAT_UPDATES_PER_SECOND)
+                val rawBins = (KINETIC_BEAT_HIGH_HZ / frame.frequencyResolutionHz).toInt() + 2
+                val bins = minOf(frame.magnitudesDb.size, rawBins).coerceAtLeast(0)
+                spectrumBins = FloatArray(bins)
+            }
+            if (spectrumBins.isEmpty()) {
+                resetSpectrum()
+                return
             }
             for (bin in spectrumBins.indices) {
                 spectrumBins[bin] = 10f.pow(frame.magnitudesDb[bin] / 20f)
@@ -131,38 +179,47 @@ class PlaybackEngine(
 
         fun ready(): Boolean =
             player.state.value.let {
+                val target = session.qualityFor(entry?.id ?: -1)
                 it.uri == source?.uri &&
-                        source?.uri == session.qualityFor(entry?.id ?: -1)?.uri &&
-                        it.mediaStatus == KMMediaStatus.Ready &&
-                        !it.isBuffering
+                    source?.uri == target?.uri &&
+                    source?.headers == target?.headers &&
+                    source?.source == target?.source &&
+                    it.status == PlayerMediaStatus.Ready &&
+                    !it.isBuffering
             }
 
-        fun crossfadeDurationMs(state: KMPlayerState): Long? {
+        fun crossfadeDurationMs(state: PlayerDeckState): Long? {
             if (state.isLive) return null
-            val duration = state.duration?.inWholeMilliseconds?.takeIf { it > 0L } ?: return null
+            val duration = state.durationMs?.takeIf { it > 0L } ?: return null
             // A fragmented file can report only the duration it has indexed so far.
             return maxOf(duration, entry?.media?.durationMs ?: 0L)
         }
 
-        fun setPlaying(playing: Boolean) {
-            if (commandedPlaying == playing) return
+        fun setPlaying(playing: Boolean, force: Boolean = false) {
+            if (!force && commandedPlaying == playing) return
             (if (playing) player.play() else player.pause()).getOrThrow()
             commandedPlaying = playing
             if (!playing) beat.reset()
         }
 
         fun seekTo(positionMs: Long) {
-            player.seekTo(positionMs.milliseconds).getOrThrow()
+            player.seekTo(positionMs).getOrThrow()
             resetSpectrum()
         }
 
-        fun canSeek(state: KMPlayerState): Boolean =
-            state.uri == source?.uri && state.seekable &&
-                    (state.mediaStatus == KMMediaStatus.Ready || state.mediaStatus == KMMediaStatus.Ended) &&
-                    !seekBlockedByBuffering(state)
+        fun trySeekTo(positionMs: Long): Boolean {
+            val ok = player.seekTo(positionMs).isSuccess
+            if (ok) resetSpectrum()
+            return ok
+        }
 
-        fun seekBlockedByBuffering(state: KMPlayerState): Boolean =
-            player.capabilities.backend == KMBackendKind.GStreamer && state.isBuffering
+        fun canSeek(state: PlayerDeckState): Boolean =
+            state.uri == source?.uri && state.seekable &&
+                (state.status == PlayerMediaStatus.Ready || state.status == PlayerMediaStatus.Ended) &&
+                !state.seekBlockedByBuffering
+
+        fun seekBlockedByBuffering(state: PlayerDeckState): Boolean =
+            state.seekBlockedByBuffering
 
         fun stop() {
             setPlaying(false)
@@ -191,18 +248,49 @@ class PlaybackEngine(
         }
     }
 
-    private class Fade(var elapsedMs: Double = 0.0)
+    private class Fade(val durationMs: Long, var elapsedMs: Double = 0.0)
 
     private var decks = emptyList<Deck>()
     private var selected by mutableStateOf<Deck?>(null)
-    val player: KMPlayer?
+    private var activeEngineState by mutableStateOf<PlayerEngine?>(null)
+
+    val activeEngine: PlayerEngine?
+        get() = activeEngineState
+
+    val activeDeck: PlayerDeck?
         get() = selected?.player
+
+    fun setPlayerEngine(engine: PlayerEngine?) {
+        if (activeEngineState === engine) return
+        val activeEntryId = session.currentEntryId
+        val shouldReload = engine != null && activeEntryId >= 0 && (decks.isNotEmpty() || session.isPlaying)
+        clear()
+        activeEngineState = engine
+        if (engine == null && session.isPlaying) {
+            session.pause()
+        } else if (shouldReload) {
+            select(activeEntryId, forceReload = true)
+        }
+    }
+
+    /**
+     * Releases idle player decks so updated player-engine settings take effect on next playback
+     * without interrupting active audio.
+     */
+    fun resetDecksIfIdle() {
+        if (closed || decks.isEmpty() || session.isPlaying || isCrossfading) return
+        savePositions()
+        clear()
+    }
 
     val loading = mutableStateOf(false)
     val volume = mutableFloatStateOf(1f)
     val lastAudibleVolume = mutableFloatStateOf(1f)
     var failed by mutableStateOf(false)
         private set
+    var activeAudioInfo by mutableStateOf<PlayerAudioStreamInfo?>(null)
+        private set
+    var onNetworkTelemetry: ((estimatedBandwidthBps: Long?, isRemoteBuffering: Boolean, isRemotePlaying: Boolean, isSeeking: Boolean) -> Unit)? = null
 
     private var incoming by mutableStateOf<Deck?>(null)
     val isCrossfading: Boolean
@@ -217,12 +305,43 @@ class PlaybackEngine(
     private var preloadStartJob: Job? = null
     private var autoStartJob: Job? = null
     private var fadeJob: Job? = null
+    private var radioPreparedForEntryId: Int = -1
     private val completedEntries = mutableSetOf<Int>()
     private val failedPreloads = mutableSetOf<String>()
     private var generation = 0L
     private var closed = false
     private var ducking = 1f
     private var dismissalGain = 1f
+    var audioFadeDurationMs: Long = 0L
+        private set
+    var replayGainConfig: ReplayGainConfig = ReplayGainConfig()
+        private set
+
+    fun setReplayGainConfig(config: ReplayGainConfig) {
+        val normalized = config.copy(
+            preampDb = config.preampDb.coerceIn(MIN_REPLAY_GAIN_PREAMP_DB, MAX_REPLAY_GAIN_PREAMP_DB),
+            fallbackPreampDb = config.fallbackPreampDb.coerceIn(MIN_REPLAY_GAIN_PREAMP_DB, MAX_REPLAY_GAIN_PREAMP_DB),
+        )
+        if (replayGainConfig == normalized) return
+        replayGainConfig = normalized
+        applyVolumes()
+    }
+
+    fun setAudioFadeDurationMs(durationMs: Long) {
+        val clamped = durationMs.coerceIn(0L, MAX_AUDIO_FADE_DURATION_MS)
+        if (audioFadeDurationMs == clamped) return
+        audioFadeDurationMs = clamped
+        if (fade == null) {
+            scheduleNextPreload()
+            scheduleAutomaticTransition()
+        }
+    }
+
+    private fun effectiveFadeDurationMs(trackDurationMs: Long): Long {
+        val configured = audioFadeDurationMs
+        if (configured <= 0L || trackDurationMs <= 0L) return 0L
+        return minOf(configured, trackDurationMs / 2L)
+    }
     private val seekObservation =
         scope.launch {
             snapshotFlow { session.activeTimeline?.second?.isSeeking == true }
@@ -234,9 +353,18 @@ class PlaybackEngine(
                     }
                 }
         }
+    private val replayGainShuffleObservation =
+        scope.launch {
+            snapshotFlow {
+                val entryId = selected?.entry?.id ?: return@snapshotFlow null
+                session.queueFor(entryId)?.shuffleEnabled
+            }.distinctUntilChanged().collect {
+                if (replayGainConfig.mode == ReplayGainMode.Auto) applyVolumes()
+            }
+        }
 
     fun setVolume(value: Float) {
-        volume.floatValue = value.coerceIn(0f, MaxPlaybackVolume)
+        volume.floatValue = value.coerceIn(0f, MAX_PLAYBACK_VOLUME)
         if (volume.floatValue > 0f) lastAudibleVolume.floatValue = volume.floatValue
         applyVolumes()
     }
@@ -253,20 +381,42 @@ class PlaybackEngine(
         applyVolumes()
     }
 
+    private fun replayGainMultiplierFor(deck: Deck): Double {
+        val rg = deck.source?.replayGain ?: deck.source?.source?.replayGain
+        val entry = deck.entry
+        val isAlbumSequential = if (entry != null) {
+            val queue = session.queueFor(entry.id)
+            val source = entry.sourceOverride ?: queue?.source
+            queue?.shuffleEnabled != true && (source as? QueueSource.Media)?.item is Album
+        } else {
+            false
+        }
+        return computeReplayGainMultiplier(
+            replayGain = rg,
+            config = replayGainConfig,
+            isAlbumSequential = isAlbumSequential,
+            maxVolume = deck.player.capabilities.maxVolume,
+        )
+    }
+
     private fun applyVolumes() {
         decks.forEach { deck ->
-            val value = (volume.floatValue * ducking * dismissalGain * deck.gain * 100.0)
-                .coerceIn(0.0, MaxPlaybackVolume * 100.0)
+            val rgMultiplier = replayGainMultiplierFor(deck)
+            val maxVol = deck.player.capabilities.maxVolume
+            val value = (volume.floatValue * ducking * dismissalGain * deck.gain * rgMultiplier * 100.0)
+                .coerceIn(0.0, maxVol)
             val muteChanged = (value == 0.0) != (deck.appliedVolume == 0.0)
             if (muteChanged || abs(value - deck.appliedVolume) >= 0.05) {
                 val result = deck.player.setVolume(value)
-                deck.appliedVolume = value
-                if (result is KMResult.Failure)
+                result.onSuccess {
+                    deck.appliedVolume = value
+                }.onFailure { err ->
                     session.reportError(
                         "Could not change the audio volume",
-                        IllegalStateException(result.error.message, result.error.cause),
+                        err,
                         deck.entry?.id,
                     )
+                }
             }
         }
     }
@@ -276,7 +426,7 @@ class PlaybackEngine(
         val entry = deck.entry ?: return
         val timeline = deck.timeline ?: return
         if (state.uri != deck.source?.uri || timeline.isAwaitingSeek) return
-        if (state.mediaStatus == KMMediaStatus.Ended) {
+        if (state.status == PlayerMediaStatus.Ended) {
             completedEntries += entry.id
             session.saveResumePosition(entry.media.id, 0f)
         } else if (deck.published) {
@@ -313,9 +463,12 @@ class PlaybackEngine(
             return
         val outgoing = selected
         val standby = incoming
+        val standbyTarget = session.qualityFor(id)
         if (
             !forceReload && fade != null && outgoing != null &&
-            standby?.entry?.id == id && standby.source?.uri == session.qualityFor(id)?.uri
+            standby?.entry?.id == id &&
+            standby.source?.uri == standbyTarget?.uri &&
+            standby.source?.headers == standbyTarget?.headers
         ) {
             try {
                 finishTransition(outgoing, standby)
@@ -332,21 +485,25 @@ class PlaybackEngine(
         val epoch = ++generation
         val oldSwitch = switchJob
         val oldPreload = preloadJob
+        val oldTransition = transitionJob
         oldSwitch?.cancel()
         oldPreload?.cancel()
         cancelAutomaticTransition()
         preloadJob = null
         preloadEntry = null
+        radioPreparedForEntryId = -1
         failedPreloads.clear()
         requestedEntry = id
         failed = false
         loading.value = true
+        activeAudioInfo = null
         switchJob =
             scope.launch {
                 var failureTitle = "Could not create the media player"
                 try {
                     oldSwitch?.join()
                     oldPreload?.join()
+                    oldTransition?.join()
                     if (decks.isEmpty()) initializeDecks()
                     failureTitle = "Could not play media"
                     val deck =
@@ -359,7 +516,10 @@ class PlaybackEngine(
                     selected = deck
                     deck.gain = 0f
                     applyVolumes()
-                    prepare(deck, entry)
+                    if (!prepare(deck, entry)) {
+                        if (generation == epoch) loading.value = false
+                        return@launch
+                    }
                     restorePosition(deck)
                     currentCoroutineContext().ensureActive()
                     if (generation != epoch) return@launch
@@ -380,27 +540,31 @@ class PlaybackEngine(
     }
 
     private suspend fun initializeDecks() {
-        val unboundPlayers = ArrayDeque<KMPlayer>(2)
+        val engine = activeEngineState
+            ?: throw IllegalStateException("No player engine extension enabled")
+        val unboundPlayers = ArrayDeque<PlayerDeck>(2)
         val initialized = mutableListOf<Deck>()
         try {
             withContext(playerCreationDispatcher) {
-                val config = KMPlayerConfig(
+                val config = PlayerDeckConfig(
                     requireHls = false,
                     audioOnly = null,
-                    cache = KMCacheConfig(cacheName = "echo-media"),
+                    enableCache = true,
                 )
                 var firstError: Throwable? = null
                 repeat(2) {
                     ensureActive()
-                    when (val result = KMPlayer.create(config)) {
-                        is KMResult.Success -> unboundPlayers.addLast(result.value)
-                        is KMResult.Failure -> if (firstError == null) {
-                            firstError = IllegalStateException(result.error.message, result.error.cause)
-                        }
+                    try {
+                        unboundPlayers.addLast(engine.createDeck(config))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (err: Throwable) {
+                        if (firstError == null) firstError = err
                     }
                 }
-                if (unboundPlayers.isEmpty())
+                if (unboundPlayers.isEmpty()) {
                     throw firstError ?: IllegalStateException("No playback backend")
+                }
             }
             while (unboundPlayers.isNotEmpty()) {
                 initialized += Deck(unboundPlayers.first())
@@ -417,7 +581,7 @@ class PlaybackEngine(
     fun setPlaying(playing: Boolean) {
         try {
             val current = selected?.takeIf { it.published }
-            if (playing && current?.player?.state?.value?.mediaStatus == KMMediaStatus.Ended) {
+            if (playing && current?.player?.state?.value?.status == PlayerMediaStatus.Ended) {
                 current.handledEnd = false
                 onEnded(current)
             } else current?.setPlaying(playing)
@@ -448,9 +612,11 @@ class PlaybackEngine(
         try {
             timeline.beginSeek(positionMs)
             deck.handledEnd = false
-            deck.seekTo(timeline.positionMs.toLong())
-            if (session.isPlaying && state.mediaStatus == KMMediaStatus.Ended)
-                deck.player.play().getOrThrow()
+            val targetMs = timeline.positionMs.toLong()
+            deck.seekTo(targetMs)
+            session.notifySeekApplied(id, targetMs)
+            if (session.isPlaying && state.status == PlayerMediaStatus.Ended)
+                deck.setPlaying(true, force = true)
         } catch (error: Exception) {
             if (deck.seekBlockedByBuffering(deck.player.state.value)) timeline.deferSeek(positionMs)
             else {
@@ -460,42 +626,99 @@ class PlaybackEngine(
         }
     }
 
-    private suspend fun prepare(deck: Deck, entry: QueueEntry) {
-        val media = entry.media
-        val source = requireNotNull(session.qualityFor(entry.id))
-        val state = deck.player.state.value
-        deck.timeline = session.timelineFor(entry.id)
-        if (
-            deck.entry?.id != entry.id ||
-            state.uri != source.uri ||
-            state.mediaStatus in
-            listOf(
-                KMMediaStatus.Idle,
-                KMMediaStatus.Error,
-                KMMediaStatus.Released,
-                KMMediaStatus.Ended,
-            )
-        ) {
-            deck.setPlaying(false)
-            deck.entry = entry
-            deck.source = source
-            deck.published = false
-            deck.handledEnd = false
-            deck.player
-                .load(source.uri, playWhenReady = false, mimeType = source.mimeType)
-                .getOrThrow()
+    private suspend fun prepare(deck: Deck, entry: QueueEntry): Boolean {
+        val initialSource = session.qualityFor(entry.id) ?: run {
+            clearDeckBinding(deck)
+            return false
         }
-        val ready =
-            withTimeoutOrNull(45_000L.milliseconds) {
-                deck.player.state.first {
-                    it.uri == source.uri &&
-                            (it.mediaStatus == KMMediaStatus.Error ||
-                                    it.mediaStatus == KMMediaStatus.Ready && !it.isBuffering)
+        val hadCachedUrl =
+            entry.media.isStreamResolved && initialSource.isResolved && session.mediaResolver != null
+        var forceRefresh =
+            hadCachedUrl &&
+                deck.entry?.id == entry.id &&
+                deck.player.state.value.status == PlayerMediaStatus.Error
+
+        for (attempt in 0..1) {
+            val [media, source] =
+                if (forceRefresh || !entry.media.isStreamResolved || !initialSource.isResolved) {
+                    session.resolveEntryMedia(entry.id, initialSource, forceRefresh = forceRefresh)
+                } else {
+                    entry.media to initialSource
                 }
-            } ?: error("Timed out opening ${media.title}")
-        if (ready.mediaStatus != KMMediaStatus.Error) return
-        val error = ready.error
-        throw IllegalStateException(error?.message ?: "Unable to open ${media.title}", error?.cause)
+            val effectiveEntry = if (media != entry.media) entry.copy(media = media) else entry
+            val state = deck.player.state.value
+            val resolvedTimeline = session.timelineForOrNull(effectiveEntry.id)
+            if (resolvedTimeline == null) {
+                clearDeckBinding(deck)
+                return false
+            }
+            resolvedTimeline.setMetadataDuration(media.durationMs)
+            deck.timeline = resolvedTimeline
+            if (
+                forceRefresh ||
+                deck.entry?.id != effectiveEntry.id ||
+                state.uri != source.uri ||
+                deck.source?.headers != source.headers ||
+                deck.source?.source != source.source ||
+                state.status in
+                listOf(
+                    PlayerMediaStatus.Idle,
+                    PlayerMediaStatus.Error,
+                    PlayerMediaStatus.Released,
+                    PlayerMediaStatus.Ended,
+                )
+            ) {
+                deck.setPlaying(false)
+                deck.entry = effectiveEntry
+                deck.source = source
+                deck.published = false
+                deck.handledEnd = false
+                val playableSource = source.source ?: if (isLocalMediaUri(source.uri)) {
+                    PlayableSource.LocalFile(
+                        path = source.uri,
+                        mimeType = source.mimeType,
+                        replayGain = source.replayGain,
+                    )
+                } else {
+                    PlayableSource.Http(
+                        uri = source.uri,
+                        headers = source.headers,
+                        mimeType = source.mimeType,
+                        replayGain = source.replayGain,
+                    )
+                }
+                deck.player.load(playableSource, playWhenReady = false, uriOverride = source.uri).getOrThrow()
+            }
+            val ready =
+                withTimeoutOrNull(45_000L.milliseconds) {
+                    deck.player.state.first {
+                        it.uri == source.uri &&
+                            (it.status == PlayerMediaStatus.Error ||
+                                it.status == PlayerMediaStatus.Ready && !it.isBuffering)
+                    }
+                } ?: error("Timed out opening ${media.title}")
+            if (ready.status != PlayerMediaStatus.Error) return true
+            if (attempt == 0 && hadCachedUrl && !forceRefresh && session.mediaResolver != null) {
+                forceRefresh = true
+                continue
+            }
+            throw IllegalStateException(
+                ready.errorMessage ?: "Unable to open ${media.title}",
+                ready.errorCause,
+            )
+        }
+        return false
+    }
+
+    private fun clearDeckBinding(deck: Deck) {
+        try {
+            deck.stop()
+        } catch (_: Throwable) {
+        }
+        deck.entry = null
+        deck.source = null
+        deck.timeline = null
+        deck.published = false
     }
 
     private suspend fun restorePosition(deck: Deck) {
@@ -503,8 +726,13 @@ class PlaybackEngine(
         val entry = requireNotNull(deck.entry)
         do {
             snapshotFlow { timeline.isSeeking }.first { !it }
+            val currentState = deck.player.state.value
+            if (!currentState.seekable) {
+                if (timeline.deferredSeekMs != null) timeline.cancelPendingSeek()
+                break
+            }
             val duration =
-                deck.player.duration?.inWholeMilliseconds?.toFloat()?.takeIf { it > 0f }
+                currentState.durationMs?.toFloat()?.takeIf { it > 0f }
                     ?: timeline.durationMs.takeIf { it > 0f }
                     ?: Float.MAX_VALUE
             val deferred = timeline.deferredSeekMs
@@ -513,20 +741,40 @@ class PlaybackEngine(
                     .let { if (entry.id in completedEntries) 0f else it }
                     .coerceIn(0f, duration)
                     .toLong()
-            if (abs(deck.player.position.inWholeMilliseconds - target) > 100L) {
-                deck.seekTo(target)
+            if (abs(currentState.positionMs - target) > 100L) {
+                if (!deck.trySeekTo(target)) {
+                    if (timeline.deferredSeekMs == deferred) timeline.cancelPendingSeek()
+                    break
+                }
                 val result =
                     withTimeoutOrNull(10_000L.milliseconds) {
                         deck.player.state.first {
-                            it.mediaStatus == KMMediaStatus.Error ||
-                                    (it.mediaStatus in
-                                            listOf(KMMediaStatus.Ready, KMMediaStatus.Ended) &&
-                                            !it.isBuffering &&
-                                            abs(it.position.inWholeMilliseconds - target) <= 250L)
+                            it.status == PlayerMediaStatus.Error ||
+                                (it.status in
+                                    listOf(PlayerMediaStatus.Ready, PlayerMediaStatus.Ended) &&
+                                    !it.isBuffering &&
+                                    abs(it.positionMs - target) <= 250L)
                         }
                     }
-                check(result != null && result.mediaStatus != KMMediaStatus.Error) {
-                    "Could not restore playback position"
+                if (result?.status == PlayerMediaStatus.Error) {
+                    throw IllegalStateException(
+                        result.errorMessage ?: "Could not restore playback position",
+                        result.errorCause,
+                    )
+                }
+                if (result == null) {
+                    val latest = deck.player.state.value
+                    if (latest.status == PlayerMediaStatus.Error) {
+                        throw IllegalStateException(
+                            latest.errorMessage ?: "Could not restore playback position",
+                            latest.errorCause,
+                        )
+                    }
+                    if (latest.status in listOf(PlayerMediaStatus.Ready, PlayerMediaStatus.Ended) && !latest.isBuffering) {
+                        timeline.resetPosition(latest.positionMs.toFloat())
+                        break
+                    }
+                    throw IllegalStateException("Could not restore playback position")
                 }
             }
             // A saved/queued seek can exceed the duration discovered by the
@@ -535,24 +783,37 @@ class PlaybackEngine(
         } while (timeline.deferredSeekMs != null)
     }
 
-    private fun onNativeState(deck: Deck, state: KMPlayerState) {
+    private fun onNativeState(deck: Deck, state: PlayerDeckState) {
         if (closed || deck.entry == null) return
         if (deck === selected && deck.published && deck.entry?.id == session.currentEntryId) {
-            loading.value = state.isBuffering || state.mediaStatus == KMMediaStatus.Opening
-            if (state.mediaStatus == KMMediaStatus.Error) {
+            loading.value = state.isBuffering || state.status == PlayerMediaStatus.Opening
+            if (state.uri == deck.source?.uri) {
+                activeAudioInfo = state.audioInfo
+            }
+            val isRemote = deck.source?.let { src ->
+                src.uri.isNotBlank() && !isLocalMediaUri(src.uri) && src.source !is PlayableSource.LocalFile
+            } == true
+            val isSeekingNow = deck.timeline?.let { it.isSeeking || it.isAwaitingSeek } == true
+            onNetworkTelemetry?.invoke(
+                state.estimatedBandwidthBps,
+                isRemote && session.isPlaying && state.isBuffering && state.status == PlayerMediaStatus.Ready,
+                isRemote && session.isPlaying && state.isPlaying && !state.isBuffering,
+                isSeekingNow,
+            )
+            if (state.status == PlayerMediaStatus.Error) {
                 if (!failed)
                     fail(
                         "Playback failed",
                         IllegalStateException(
-                            state.error?.message ?: "The media player stopped unexpectedly",
-                            state.error?.cause,
+                            state.errorMessage ?: "The media player stopped unexpectedly",
+                            state.errorCause,
                         ),
                         deck.entry?.id,
                     )
                 return
             }
             val timeline = deck.timeline ?: return
-            if (state.isLive && state.mediaStatus != KMMediaStatus.Ended && incoming != null)
+            if (state.isLive && state.status != PlayerMediaStatus.Ended && incoming != null)
                 cancelAutomaticTransition()
             if (
                 timeline.deferredSeekMs != null &&
@@ -561,25 +822,25 @@ class PlaybackEngine(
             )
                 seekTo(session.currentEntryId, timeline.deferredSeekMs!!)
             timeline.updateBackend(state)
-            if (state.mediaStatus == KMMediaStatus.Ended && !timeline.isAwaitingSeek) onEnded(deck)
+            if (state.status == PlayerMediaStatus.Ended && !timeline.isAwaitingSeek) onEnded(deck)
             else {
-                if (state.mediaStatus == KMMediaStatus.Ready) deck.handledEnd = false
+                if (state.status == PlayerMediaStatus.Ready) deck.handledEnd = false
                 scheduleNextPreload()
                 scheduleAutomaticTransition()
             }
-        } else if (deck === incoming && state.mediaStatus == KMMediaStatus.Error) {
+        } else if (deck === incoming && state.status == PlayerMediaStatus.Error) {
             val id = deck.entry?.id
             cancelAutomaticTransition()
             session.reportError(
                 "Could not transition to the next item",
                 IllegalStateException(
-                    state.error?.message ?: "The next item failed",
-                    state.error?.cause,
+                    state.errorMessage ?: "The next item failed",
+                    state.errorCause,
                 ),
                 id,
             )
             selected?.let {
-                if (it.player.state.value.mediaStatus == KMMediaStatus.Ended) {
+                if (it.player.state.value.status == PlayerMediaStatus.Ended) {
                     it.handledEnd = false
                     session.pause()
                 }
@@ -589,16 +850,21 @@ class PlaybackEngine(
 
     private fun onEnded(deck: Deck) {
         if (deck.handledEnd && incoming == null) return
-        val entry = requireNotNull(deck.entry)
+        val entry = deck.entry ?: return
         completedEntries += entry.id
         session.saveResumePosition(entry.media.id, 0f)
+        if (session.consumeEndOfTrackSleepTimer(entry.id)) {
+            deck.handledEnd = true
+            cancelAutomaticTransition()
+            return
+        }
         val next = session.nextEntryId()
         if (session.repeatMode == RepeatMode.One || next == session.currentEntryId) {
             if (!session.isPlaying) return
             deck.handledEnd = true
             completedEntries.remove(deck.entry?.id)
             seekTo(session.currentEntryId, 0f)
-            deck.player.play().getOrThrow()
+            deck.setPlaying(true, force = true)
             return
         }
         if (incoming != null && fade != null) {
@@ -608,6 +874,15 @@ class PlaybackEngine(
         if (transitionJob?.isActive == true || !session.isPlaying) return
         deck.handledEnd = true
         if (next == null) session.pause() else startAutomaticTransition(deck, next)
+    }
+
+    internal fun sleepTimerChanged() {
+        if (session.sleepTimer is SleepTimerState.EndOfTrack) {
+            cancelAutomaticTransition()
+        } else {
+            scheduleNextPreload()
+            scheduleAutomaticTransition()
+        }
     }
 
     fun queueChanged() {
@@ -626,6 +901,10 @@ class PlaybackEngine(
         preloadStartJob = null
         val current = selected ?: return
         if (!current.published || incoming != null) return
+        if (session.radioEnabled && radioPreparedForEntryId != session.currentEntryId) {
+            session.selectRadioNext(session.currentEntryId)
+            radioPreparedForEntryId = session.currentEntryId
+        }
         val id =
             session.nextEntryId()?.takeUnless {
                 it == session.currentEntryId || session.repeatMode == RepeatMode.One
@@ -654,10 +933,10 @@ class PlaybackEngine(
         val state = current.player.state.value
         if (!state.isPlaying || !current.ready()) return
         val durationMs = current.crossfadeDurationMs(state) ?: return
-        val remainingMs = (durationMs - state.position.inWholeMilliseconds).coerceAtLeast(0L)
+        val remainingMs = (durationMs - state.positionMs).coerceAtLeast(0L)
         // Whichever arrives first: the last fifth, or enough time to prepare
         // the next item five seconds before the automatic fade begins.
-        val thresholdMs = maxOf(durationMs / 5, CrossfadeDurationMs + PreloadFadeHeadroomMs)
+        val thresholdMs = maxOf(durationMs / 5, audioFadeDurationMs + PRELOAD_FADE_HEADROOM_MS)
         val waitMs =
             ((remainingMs - thresholdMs).coerceAtLeast(0L) / state.speed.coerceAtLeast(0.01))
                 .toLong()
@@ -695,7 +974,10 @@ class PlaybackEngine(
                     previousPreload?.join()
                     standby.gain = 0f
                     applyVolumes()
-                    prepare(standby, entry)
+                    if (!prepare(standby, entry)) {
+                        preloadEntry = null
+                        return@launch
+                    }
                     restorePosition(standby)
                     scheduleAutomaticTransition()
                 } catch (cancelled: CancellationException) {
@@ -717,11 +999,12 @@ class PlaybackEngine(
             incoming != null ||
             !session.isPlaying ||
             session.repeatMode == RepeatMode.One ||
+            session.sleepTimer is SleepTimerState.EndOfTrack ||
             current.timeline?.isAwaitingSeek == true
         )
             return
         val state = current.player.state.value
-        if (!state.isPlaying || state.isBuffering || state.mediaStatus != KMMediaStatus.Ready)
+        if (!state.isPlaying || state.isBuffering || state.status != PlayerMediaStatus.Ready)
             return
         val next = session.nextEntryId() ?: return
         if (
@@ -733,24 +1016,28 @@ class PlaybackEngine(
         val standby =
             decks.firstOrNull { it !== current && it.entry?.id == next && it.ready() } ?: return
         val durationMs = current.crossfadeDurationMs(state) ?: return
-        val remainingMs = durationMs - state.position.inWholeMilliseconds
+        val fadeMs = effectiveFadeDurationMs(durationMs)
+        if (fadeMs <= 0L) return
+        val remainingMs = durationMs - state.positionMs
         autoStartJob =
             scope.launch {
                 delay(
-                    ((remainingMs - CrossfadeDurationMs).coerceAtLeast(0L) /
-                            state.speed.coerceAtLeast(0.01))
+                    ((remainingMs - fadeMs).coerceAtLeast(0L) /
+                        state.speed.coerceAtLeast(0.01))
                         .toLong()
                         .milliseconds
                 )
                 val latest = current.player.state.value
                 val latestDurationMs = current.crossfadeDurationMs(latest) ?: return@launch
+                val latestFadeMs = effectiveFadeDurationMs(latestDurationMs)
                 if (
+                    latestFadeMs > 0L &&
                     selected === current &&
                     session.isPlaying &&
                     incoming == null &&
                     current.ready() &&
                     latest.isPlaying &&
-                    latestDurationMs - latest.position.inWholeMilliseconds <= CrossfadeDurationMs &&
+                    latestDurationMs - latest.positionMs <= latestFadeMs &&
                     standby.ready() &&
                     session.nextEntryId() == next &&
                     current.timeline?.isAwaitingSeek != true
@@ -761,8 +1048,11 @@ class PlaybackEngine(
 
     private fun startAutomaticTransition(outgoing: Deck, initialId: Int) {
         val state = outgoing.player.state.value
-        if (state.isLive && state.mediaStatus != KMMediaStatus.Ended) return
-        if (session.radioEnabled) session.selectRadioNext(session.currentEntryId)
+        if (state.isLive && state.status != PlayerMediaStatus.Ended) return
+        if (session.radioEnabled && radioPreparedForEntryId != session.currentEntryId) {
+            session.selectRadioNext(session.currentEntryId)
+            radioPreparedForEntryId = session.currentEntryId
+        }
         val id = session.nextEntryId() ?: initialId
         val entry = session.entry(id) ?: return
         val standby = decks.firstOrNull { it !== outgoing }
@@ -786,10 +1076,13 @@ class PlaybackEngine(
                     previousPreload?.join()
                     standby.gain = 0f
                     applyVolumes()
-                    prepare(standby, entry)
+                    if (!prepare(standby, entry)) {
+                        cancelAutomaticTransition()
+                        return@launch
+                    }
                     restorePosition(standby)
                     val latest = outgoing.player.state.value
-                    val ended = latest.mediaStatus == KMMediaStatus.Ended
+                    val ended = latest.status == PlayerMediaStatus.Ended
                     if (latest.isLive && !ended) {
                         cancelAutomaticTransition()
                         return@launch
@@ -797,10 +1090,15 @@ class PlaybackEngine(
                     if (completedEntries.remove(entry.id)) standby.timeline?.resetPosition()
                     standby.handledEnd = false
                     standby.setPlaying(session.isPlaying)
-                    if (ended)
+                    val fadeMs = if (ended) {
+                        0L
+                    } else {
+                        outgoing.crossfadeDurationMs(latest)?.let(::effectiveFadeDurationMs) ?: 0L
+                    }
+                    if (ended || fadeMs <= 0L)
                         finishTransition(outgoing, standby)
                     else {
-                        fade = Fade()
+                        fade = Fade(fadeMs)
                         runFade(outgoing, standby)
                     }
                 } catch (cancelled: CancellationException) {
@@ -808,7 +1106,7 @@ class PlaybackEngine(
                 } catch (error: Exception) {
                     cancelAutomaticTransition()
                     session.reportError("Could not transition to the next item", error, id)
-                    if (outgoing.player.state.value.mediaStatus == KMMediaStatus.Ended) {
+                    if (outgoing.player.state.value.status == PlayerMediaStatus.Ended) {
                         outgoing.handledEnd = false
                         session.pause()
                     }
@@ -818,52 +1116,75 @@ class PlaybackEngine(
 
     private fun runFade(outgoing: Deck, standby: Deck) {
         fadeJob?.cancel()
-        fadeJob =
-            scope.launch {
-                combine(
-                    snapshotFlow { session.isPlaying },
-                    outgoing.player.state,
-                    standby.player.state,
-                ) { playing, old, next ->
-                    playing &&
-                            old.isPlaying &&
-                            !old.isLive &&
-                            !old.isBuffering &&
-                            next.isPlaying &&
-                            !next.isBuffering
-                }
-                    .distinctUntilChanged()
-                    .collectLatest { playing ->
-                        if (!playing) return@collectLatest
-                        var previous = TimeSource.Monotonic.markNow()
-                        while (this@launch.isActive && incoming === standby && fade != null) {
-                            delay(16L.milliseconds)
-                            val transition = fade ?: return@collectLatest
-                            transition.elapsedMs +=
-                                previous.elapsedNow().inWholeNanoseconds / 1_000_000.0
-                            previous = TimeSource.Monotonic.markNow()
-                            val progress =
-                                (transition.elapsedMs / CrossfadeDurationMs).coerceIn(0.0, 1.0)
-                            standby.gain = sin(progress * PI / 2).toFloat()
-                            outgoing.gain = cos(progress * PI / 2).toFloat()
-                            applyVolumes()
-                            if (progress >= 1.0) return@collectLatest
-                        }
-                    }
+        fadeJob = scope.launch {
+            combine(
+                snapshotFlow { session.isPlaying },
+                outgoing.player.state,
+                standby.player.state,
+            ) { playing, old, next ->
+                playing && old.isPlaying && !old.isLive && !old.isBuffering &&
+                    next.isPlaying && !next.isBuffering
             }
+                .distinctUntilChanged()
+                .collectLatest { playing ->
+                    if (playing) advanceFadeLoop(outgoing, standby)
+                }
+        }
+    }
+
+    private suspend fun advanceFadeLoop(outgoing: Deck, standby: Deck) {
+        var previous = TimeSource.Monotonic.markNow()
+        while (currentCoroutineContext().isScopeActive && incoming === standby && fade != null) {
+            delay(16L.milliseconds)
+            val transition = fade ?: return
+            transition.elapsedMs += previous.elapsedNow().inWholeNanoseconds / 1_000_000.0
+            previous = TimeSource.Monotonic.markNow()
+            val progress = (transition.elapsedMs / transition.durationMs).coerceIn(0.0, 1.0)
+            standby.gain = sin(progress * PI / 2).toFloat()
+            outgoing.gain = cos(progress * PI / 2).toFloat()
+            applyVolumes()
+            if (progress >= 1.0) {
+                finishTransition(outgoing, standby)
+                return
+            }
+        }
     }
 
     private fun finishTransition(outgoing: Deck, standby: Deck) {
         val entry = standby.entry ?: return
+        if (session.entry(entry.id) == null) {
+            fadeJob?.cancel()
+            fadeJob = null
+            fade = null
+            incoming = null
+            try {
+                standby.stop()
+            } catch (_: Throwable) {
+            }
+            val activeId = session.currentEntryId
+            when {
+                activeId < 0 || session.entry(activeId) == null -> clear()
+                outgoing.entry?.id != activeId -> select(activeId)
+                else -> {
+                    outgoing.gain = 1f
+                    applyVolumes()
+                    scheduleNextPreload()
+                    scheduleAutomaticTransition()
+                }
+            }
+            return
+        }
         outgoing.timeline?.markComplete()
-        val outgoingEntry = requireNotNull(outgoing.entry)
-        completedEntries += outgoingEntry.id
-        session.saveResumePosition(outgoingEntry.media.id, 0f)
+        outgoing.entry?.let { outgoingEntry ->
+            completedEntries += outgoingEntry.id
+            session.saveResumePosition(outgoingEntry.media.id, 0f)
+        }
         savePosition(standby)
         fadeJob?.cancel()
         fadeJob = null
         fade = null
         incoming = null
+        radioPreparedForEntryId = -1
         selected = standby
         requestedEntry = entry.id
         standby.published = true
@@ -872,7 +1193,8 @@ class PlaybackEngine(
         outgoing.stop()
         session.selectEntry(entry.id, automatic = true)
         val state = standby.player.state.value
-        loading.value = state.isBuffering || state.mediaStatus == KMMediaStatus.Opening
+        loading.value = state.isBuffering || state.status == PlayerMediaStatus.Opening
+        activeAudioInfo = if (state.uri == standby.source?.uri) state.audioInfo else null
         standby.timeline?.updateBackend(state)
         applyVolumes()
         scheduleNextPreload()
@@ -902,10 +1224,11 @@ class PlaybackEngine(
     }
 
     internal fun liveBeatLevel(interpolate: Boolean): Float {
-        if (!session.isPlaying) return 0f
+        if (!session.isPlaying || loading.value) return 0f
         val nowUs = beatClock.elapsedNow().inWholeMicroseconds
         var beat = 0f
         for (deck in decks) {
+            if (!deck.player.state.value.isPlaying) continue
             beat += deck.beat.levelAt(nowUs, interpolate) * deck.gain
         }
         return beat.coerceAtLeast(0f)
@@ -919,11 +1242,19 @@ class PlaybackEngine(
         decks.forEach {
             it.published = false
             it.gain = 0f
-            try { it.setPlaying(false) } catch (_: Throwable) {}
+            try { it.setPlaying(false, force = true) } catch (_: Throwable) { it.commandedPlaying = false }
         }
         applyVolumes()
         session.pause()
-        session.reportError(title, error, id)
+        val retryAction = id?.let { targetId ->
+            {
+                if (session.entry(targetId) != null) {
+                    session.selectEntry(targetId)
+                    session.play()
+                }
+            }
+        }
+        session.reportError(title, error, id, onRetry = retryAction)
     }
 
     fun clear() {
@@ -946,11 +1277,13 @@ class PlaybackEngine(
                 fadeJob = null
                 incoming = null
                 fade = null
+                radioPreparedForEntryId = -1
                 requestedEntry = null
                 preloadEntry = null
                 selected = null
                 loading.value = false
                 failed = false
+                activeAudioInfo = null
                 completedEntries.clear()
                 failedPreloads.clear()
                 val decksToClose = decks
@@ -976,6 +1309,7 @@ class PlaybackEngine(
             clear()
         } finally {
             seekObservation.cancel()
+            replayGainShuffleObservation.cancel()
         }
     }
 }

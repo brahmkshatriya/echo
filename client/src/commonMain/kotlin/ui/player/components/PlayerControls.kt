@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,8 +33,10 @@ import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -63,9 +65,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.platform.hasTouchInput
-import dev.brahmkshatriya.echo.app.playback.MaxPlaybackVolume
+import dev.brahmkshatriya.echo.app.playback.MAX_PLAYBACK_VOLUME
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.playback.RepeatMode
+import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
 import dev.brahmkshatriya.echo.app.ui.components.MorphingProgressIconButton
 import dev.brahmkshatriya.echo.app.ui.components.SquigglySlider
 import dev.brahmkshatriya.echo.app.ui.components.SwitchingIcon
@@ -175,7 +178,6 @@ fun PlayPauseButton(
     isLoading: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    large: Boolean = false,
     timelineState: PlayerTimelineState? = null,
     timelineVisible: Boolean = true,
 ) {
@@ -211,7 +213,7 @@ fun PlayPauseButton(
                     else -> "Play"
                 },
             tint = colorScheme.onPrimary,
-            iconSize = if (large) PlayPauseLargeIconSize else null,
+            fill = true,
         )
     }
 }
@@ -244,13 +246,6 @@ fun NextButton(
     }
 }
 
-internal fun controllerEdgeIconHalfWidths(
-    shuffleEnabled: Boolean,
-    repeatMode: RepeatMode,
-): Pair<Dp, Dp> =
-    (if (shuffleEnabled) 11.dp else 8.dp) to
-            (if (repeatMode == RepeatMode.Off) 8.5.dp else 11.dp)
-
 @Composable
 fun Controller(
     isPlaying: Boolean,
@@ -264,13 +259,13 @@ fun Controller(
     onNext: () -> Unit,
     onRepeat: () -> Unit,
     topPadding: Dp = 28.dp,
-    horizontalPadding: Dp = 12.dp,
-    coverEdgeInset: Dp? = null,
+    bottomPadding: Dp = 20.dp,
+    horizontalPadding: Dp = 8.dp,
 ) =
     BoxWithConstraints(
         Modifier.fillMaxWidth()
             .padding(horizontal = horizontalPadding)
-            .padding(top = topPadding, bottom = 20.dp)
+            .padding(top = topPadding, bottom = bottomPadding)
     ) {
         val expandedShapes =
             IconButtonDefaults.shapes(
@@ -286,17 +281,6 @@ fun Controller(
         val transportWidth = (maxWidth - (sideWidth + playMargin) * 2).coerceAtLeast(0.dp)
         val skipSize = (transportWidth / 3).coerceAtMost(56.dp)
         val playSize = (transportWidth - skipSize * 2).coerceAtMost(52.dp)
-        // The filled and unfilled vectors have different visible widths in their 24 dp assets.
-        val [shuffleHalfWidth, repeatHalfWidth] = controllerEdgeIconHalfWidths(
-            shuffleEnabled,
-            repeatMode
-        )
-        val shuffleOffset = coverEdgeInset?.let { inset ->
-            inset - sideWidth / 2 + shuffleHalfWidth
-        } ?: 0.dp
-        val repeatOffset = coverEdgeInset?.let { inset ->
-            sideWidth / 2 - repeatHalfWidth - inset
-        } ?: 0.dp
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -305,7 +289,7 @@ fun Controller(
             TransparentIconButton(
                 onClick = onShuffle,
                 checked = shuffleEnabled,
-                modifier = Modifier.offset(x = shuffleOffset).size(sideWidth, sideHeight),
+                modifier = Modifier.size(sideWidth, sideHeight),
                 contentColor = playerItemContentColor,
                 pressedContainerColor = colorScheme.secondary,
                 pressedContentColor = colorScheme.onSecondary,
@@ -327,7 +311,6 @@ fun Controller(
                 isLoading = isLoading,
                 onClick = onPlayPause,
                 modifier = Modifier.padding(horizontal = playMargin).size(playSize),
-                large = true,
             )
             NextButton(
                 enabled = nextEnabled,
@@ -339,13 +322,17 @@ fun Controller(
             RepeatButton(
                 repeatMode,
                 onRepeat,
-                Modifier.offset(x = repeatOffset).size(sideWidth, sideHeight),
+                Modifier.size(sideWidth, sideHeight),
             )
         }
     }
 
 @Composable
-fun MoreButton(modifier: Modifier = Modifier, alignToEnd: Boolean = false) {
+fun MoreButton(
+    onClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    alignToEnd: Boolean = false,
+) {
     val alignment = if (alignToEnd) Modifier.layout { measurable, constraints ->
         val button = measurable.measure(constraints)
         // The 24 dp vector draws its dots 2 dp on either side of the center.
@@ -355,21 +342,26 @@ fun MoreButton(modifier: Modifier = Modifier, alignToEnd: Boolean = false) {
         }
     } else Modifier
     TransparentIconButton(
-        onClick = {},
+        onClick = onClick,
         modifier = modifier.then(alignment).height(44.dp).width(36.dp),
         contentColor = playerItemContentColor,
     ) {
-        Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = "Close Player")
+        Icon(painterResource(Res.drawable.ic_more_vert), contentDescription = "More options")
     }
 }
 
 @Composable
 fun LikeToggle(favourite: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
-    val [accent, onAccent] = playerItemBackgroundColor.favouriteButtonPalette(
-        dark = colorScheme.background.luminance() < 0.20f,
-        artworkAccent = LocalPlayerFavouriteAccent.current,
-    )
+    val backgroundColor = playerItemBackgroundColor
+    val dark = colorScheme.background.luminance() < 0.20f
+    val favouriteAccent = LocalPlayerFavouriteAccent.current
+    val [accent, onAccent] = remember(backgroundColor, dark, favouriteAccent) {
+        backgroundColor.favouriteButtonPalette(
+            dark = dark,
+            artworkAccent = favouriteAccent,
+        )
+    }
     TransparentIconButton(
         checked = favourite,
         onClick = { onCheckedChange(!favourite) },
@@ -395,10 +387,15 @@ fun LikeToggle(favourite: Boolean, onCheckedChange: (Boolean) -> Unit) {
 }
 
 fun formatTime(ms: Float): String {
-    val totalSeconds = (ms / 1000).toInt().coerceAtLeast(0)
-    val minutes = totalSeconds / 60
+    val totalSeconds = (ms / 1000f).toInt().coerceAtLeast(0)
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
-    return "$minutes:${seconds.toString().padStart(2, '0')}"
+    return if (hours > 0) {
+        "$hours:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}"
+    } else {
+        "$minutes:${seconds.toString().padStart(2, '0')}"
+    }
 }
 
 @Composable
@@ -431,6 +428,40 @@ fun TimelineWithVolume(
 }
 
 @Composable
+internal fun TimelineElapsedLabel(
+    timeLabels: State<Pair<String, String>>,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Center,
+) {
+    Text(
+        text = timeLabels.value.first,
+        style = style,
+        modifier = modifier,
+        textAlign = textAlign,
+    )
+}
+
+@Composable
+internal fun TimelineEndLabel(
+    timeLabels: State<Pair<String, String>>,
+    style: TextStyle,
+    showLiveIndicator: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    centerLabel: Boolean = false,
+) {
+    PlayerEndTimestamp(
+        text = timeLabels.value.second,
+        style = style,
+        showLiveIndicator = showLiveIndicator,
+        onClick = onClick,
+        modifier = modifier,
+        centerLabel = centerLabel,
+    )
+}
+
+@Composable
 fun Timeline(
     timelineState: PlayerTimelineState,
     isPlaying: Boolean,
@@ -443,13 +474,11 @@ fun Timeline(
 
     var showRemainingTime by remember { mutableStateOf(false) }
     val timeLabels = rememberTimelineLabels(timelineState, showRemainingTime)
-    val [currentTimeLabel, endLabel] = timeLabels.value
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = currentTimeLabel,
+        TimelineElapsedLabel(
+            timeLabels = timeLabels,
             style = mergedStyle,
             modifier = Modifier.widthIn(min = 40.dp).padding(8.dp, 4.dp),
-            textAlign = TextAlign.Center,
         )
 
         PlayerSlider(
@@ -461,8 +490,8 @@ fun Timeline(
             onSeekCancel = onSeekCancel,
         )
 
-        PlayerEndTimestamp(
-            text = endLabel,
+        TimelineEndLabel(
+            timeLabels = timeLabels,
             style = mergedStyle,
             showLiveIndicator = timelineState.showLiveIndicator,
             onClick = { showRemainingTime = !showRemainingTime },
@@ -484,9 +513,10 @@ fun PlayerSlider(
     val interactionSource = remember(timelineState) { MutableInteractionSource() }
     val isDragged by interactionSource.collectIsDraggedAsState()
     val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
+    val wavyTimeline = LocalAppSettings.current?.snapshot?.wavyTimelineEnabled ?: true
     val trackColor = playerItemContentColor
     LaunchedEffect(timelineState, isDragged) { if (!isDragged) currentOnSeekCancel() }
-    androidx.compose.runtime.DisposableEffect(timelineState) { onDispose { onSeekCancel() } }
+    DisposableEffect(timelineState) { onDispose { currentOnSeekCancel() } }
 
     SquigglySlider(
         enabled = timelineState.durationMs > 0f,
@@ -497,7 +527,7 @@ fun PlayerSlider(
         onValueChangeFinished = onSeekCommit,
         modifier = modifier.pointerHoverIcon(PointerIcon.Hand),
         interactionSource = interactionSource,
-        squiggleAmplitude = if (isPlaying) 0.66f else 0f,
+        squiggleAmplitude = if (isPlaying && wavyTimeline) 0.66f else 0f,
         squiggleWavelength = 40.dp,
         waveSpeed = 40.dp,
         trackHeight = 16.dp,
@@ -513,17 +543,30 @@ fun PlayerSlider(
     )
 }
 
-private const val VolumeSliderStep = 0.05f
+internal const val VOLUME_SLIDER_STEP = 0.05f
 
 // A 40 dB logarithmic taper, shifted so the left endpoint is exactly mute.
 private val VolumeSliderLogSpan = 40f * ln(10f) / 20f
 private val VolumeSliderGainSpan = expm1(VolumeSliderLogSpan)
 
-private fun volumeToSliderPosition(volume: Float): Float =
+internal fun volumeToSliderPosition(volume: Float): Float =
     if (volume > 1f) volume else ln1p(volume * VolumeSliderGainSpan) / VolumeSliderLogSpan
 
-private fun sliderPositionToVolume(position: Float): Float =
+internal fun sliderPositionToVolume(position: Float): Float =
     if (position > 1f) position else expm1(position * VolumeSliderLogSpan) / VolumeSliderGainSpan
+
+internal fun stepPlaybackVolume(currentVolume: Float, deltaSteps: Int): Float {
+    val currentPos = volumeToSliderPosition(currentVolume.coerceAtLeast(0f))
+    val upperLimit = if (currentPos > 1f) currentPos else 1f
+    val snapped = ((currentPos + deltaSteps * VOLUME_SLIDER_STEP) / VOLUME_SLIDER_STEP)
+        .roundToInt() * VOLUME_SLIDER_STEP
+    val targetPos = snapped.coerceIn(0f, upperLimit)
+    return sliderPositionToVolume(targetPos).coerceIn(0f, MAX_PLAYBACK_VOLUME)
+}
+
+internal fun toggledMuteVolume(currentVolume: Float, lastAudibleVolume: Float): Float =
+    if (currentVolume > 0f) 0f
+    else lastAudibleVolume.takeIf { it > 0f } ?: 0.01f
 
 @Composable
 fun VolumeAdjuster(
@@ -554,15 +597,12 @@ fun VolumeAdjuster(
     val isSliderDragged = sliderInteraction.collectIsDraggedAsState()
     val currentVolume by rememberUpdatedState(position)
     val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
-    val volumeRange = 0f..MaxPlaybackVolume
-    val sliderSteps = (MaxPlaybackVolume / VolumeSliderStep).roundToInt() - 1
+    val volumeRange = 0f..MAX_PLAYBACK_VOLUME
+    val sliderSteps = (MAX_PLAYBACK_VOLUME / VOLUME_SLIDER_STEP).roundToInt() - 1
     val boosted = position.floatValue > 1f
 
     fun toggleMute() =
-        onVolumeChange(
-            if (position.floatValue > 0f) 0f
-            else lastAudiblePosition.floatValue.takeIf { it > 0f } ?: 0.01f
-        )
+        onVolumeChange(toggledMuteVolume(position.floatValue, lastAudiblePosition.floatValue))
 
     val volumeButton: @Composable () -> Unit = {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides buttonSize) {
@@ -589,40 +629,12 @@ fun VolumeAdjuster(
             modifier.height(buttonSize + pillPadding * 2)
                 .clip(RoundedCornerShape(100))
                 .hoverable(interactionSource)
-                .pointerInput(volumeRange, sliderSteps) {
-                    // Compose Desktop reports one wheel notch as 40 dp of scroll.
-                    val wheelNotchPx = 40.dp.toPx()
-                    var wheelPosition = 0f
-                    var lastWheelVolume: Float? = null
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            if (event.type != PointerEventType.Scroll ||
-                                event.changes.any { it.isConsumed }
-                            ) continue
-                            var delta = 0f
-                            event.changes.forEach { delta += it.scrollDelta.y }
-                            if (delta == 0f) continue
-                            // Own the gesture even when volume is already at its limit.
-                            event.changes.forEach { it.consume() }
-                            val volume = currentVolume.floatValue
-                            val sliderPosition = volumeToSliderPosition(volume)
-                            // Keep fractional wheel input until it reaches the next step.
-                            if (volume != lastWheelVolume) wheelPosition = sliderPosition
-                            wheelPosition =
-                                (wheelPosition - delta / wheelNotchPx * VolumeSliderStep).coerceIn(volumeRange)
-                            var targetPosition = snapSliderValue(wheelPosition, volumeRange, sliderSteps)
-                            if (sliderPosition < 1f && targetPosition >= 1f) {
-                                // Reaching the end of the normal track uses up this scroll.
-                                wheelPosition = 1f
-                                targetPosition = 1f
-                            }
-                            val targetVolume = sliderPositionToVolume(targetPosition)
-                            lastWheelVolume = targetVolume
-                            if (targetVolume != volume) currentOnVolumeChange(targetVolume)
-                        }
-                    }
-                }
+                .volumeWheelInput(
+                    volumeRange = volumeRange,
+                    sliderSteps = sliderSteps,
+                    currentVolume = { currentVolume.floatValue },
+                    onVolumeChange = { currentOnVolumeChange(it) },
+                )
                 .drawBehind {
                     drawRect(pillColor, alpha = pillAlpha?.value ?: 1f)
                 }
@@ -668,5 +680,43 @@ fun VolumeAdjuster(
             )
         }
         if (!sliderAfterIcon) volumeButton()
+    }
+}
+
+private fun Modifier.volumeWheelInput(
+    volumeRange: ClosedFloatingPointRange<Float>,
+    sliderSteps: Int,
+    currentVolume: () -> Float,
+    onVolumeChange: (Float) -> Unit,
+): Modifier = pointerInput(volumeRange, sliderSteps) {
+    // Compose Desktop reports one wheel notch as 40 dp of scroll.
+    val wheelNotchPx = 40.dp.toPx()
+    var wheelPosition = 0f
+    var lastWheelVolume: Float? = null
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            if (event.type != PointerEventType.Scroll || event.changes.any { it.isConsumed }) continue
+            var delta = 0f
+            event.changes.forEach { delta += it.scrollDelta.y }
+            if (delta == 0f) continue
+            // Own the gesture even when volume is already at its limit.
+            event.changes.forEach { it.consume() }
+            val volume = currentVolume()
+            val sliderPosition = volumeToSliderPosition(volume)
+            // Keep fractional wheel input until it reaches the next step.
+            if (volume != lastWheelVolume) wheelPosition = sliderPosition
+            wheelPosition =
+                (wheelPosition - delta / wheelNotchPx * VOLUME_SLIDER_STEP).coerceIn(volumeRange)
+            var targetPosition = snapSliderValue(wheelPosition, volumeRange, sliderSteps)
+            if (sliderPosition < 1f && targetPosition >= 1f) {
+                // Reaching the end of the normal track uses up this scroll.
+                wheelPosition = 1f
+                targetPosition = 1f
+            }
+            val targetVolume = sliderPositionToVolume(targetPosition)
+            lastWheelVolume = targetVolume
+            if (targetVolume != volume) onVolumeChange(targetVolume)
+        }
     }
 }

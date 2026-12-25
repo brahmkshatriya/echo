@@ -4,13 +4,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -21,15 +18,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.playback.PlayableMedia
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
-import dev.brahmkshatriya.echo.app.ui.components.ScrollbarState
-import dev.brahmkshatriya.echo.app.ui.components.scrollbarStateValue
-import kotlin.math.roundToInt
+import dev.brahmkshatriya.echo.app.ui.feed.ItemMoreBottomSheet
+import dev.brahmkshatriya.echo.app.ui.feed.MoreSheetTarget
+import dev.brahmkshatriya.echo.app.ui.player.components.MoreButton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Neutral item shell. Song items supply a theme and background color; video items can leave both
@@ -48,12 +47,12 @@ fun PlayerItemHost(
     }
 }
 
-const val collapsedHorizontalPadding = 8
+const val COLLAPSED_HORIZONTAL_PADDING = 8
 internal val MiniPlayerHeight = 64.dp
 internal val MiniPlayerBottomGap = 8.dp
 val playerBottomBarHeight = 64.dp
 val playerBottomBarControlSize = 48.dp
-const val PlayerScrollbarThumbSizePercent = 0.16f
+const val PLAYER_SCROLLBAR_THUMB_SIZE_PERCENT = 0.16f
 
 /**
  * Page-local buttons stay in place during skips: select the target instantly, then animate the new
@@ -99,26 +98,44 @@ class PlayerSkipNavigator(
         pendingEntryId = entryId
         enteringEntryId = if (willChangePage) entryId else null
         navigationJob?.cancel()
-        navigationJob =
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    if (willChangePage) entryAnimation.snapTo(0f)
-                    controls.selectEntry(entryId)
-                    if (willChangePage) {
-                        snapshotFlow { pagerState.settledPage }.first { it == destination }
-                        entryAnimation.animateTo(
-                            1f,
-                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                        )
-                    }
-                } finally {
-                    if (requestId == id) {
-                        pendingEntryId = null
-                        enteringEntryId = null
-                        navigationJob = null
-                    }
+        navigationJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                if (willChangePage) entryAnimation.snapTo(0f)
+                controls.selectEntry(entryId)
+                if (willChangePage) {
+                    finishSkipEntrance(entryId)
+                }
+            } finally {
+                if (requestId == id) {
+                    pendingEntryId = null
+                    enteringEntryId = null
+                    navigationJob = null
                 }
             }
+        }
+    }
+
+    private suspend fun finishSkipEntrance(entryId: Int) {
+        val reachedTarget = withTimeoutOrNull(1_500L) {
+            snapshotFlow { skipSettlementState(entryId) }.first { it != null }
+        } == true
+        if (reachedTarget) {
+            entryAnimation.animateTo(
+                1f,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+            )
+        } else {
+            entryAnimation.snapTo(1f)
+        }
+    }
+
+    private fun skipSettlementState(entryId: Int): Boolean? {
+        val targetPage = controls.indexOfEntry(entryId)
+        return when {
+            controls.currentEntryId != entryId || targetPage < 0 -> false
+            pagerState.settledPage == targetPage -> true
+            else -> null
+        }
     }
 
     /** Selecting from the queue takes priority over any skip in progress. */
@@ -156,170 +173,29 @@ fun Modifier.animatedSkipEntrance(
     }
 }
 
-@Stable
-class PlayerScrollbarItemSizes {
-    private var sizes = IntArray(16)
-    private var knownCount = 0
-    private var knownTotal = 0L
-
-    private fun ensureCapacity(index: Int) {
-        if (index < sizes.size) return
-        var newSize = sizes.size
-        while (newSize <= index) newSize *= 2
-        sizes = sizes.copyOf(newSize)
-    }
-
-    fun update(index: Int, size: Int) {
-        if (index < 0 || size <= 0) return
-        ensureCapacity(index)
-        val previous = sizes[index]
-        if (previous == size) return
-        if (previous == 0) knownCount++ else knownTotal -= previous.toLong()
-        sizes[index] = size
-        knownTotal += size.toLong()
-    }
-
-    fun itemSize(index: Int, fallbackSize: Int): Int =
-        sizes.getOrNull(index)?.takeIf { it > 0 } ?: fallbackSize
-
-    fun fallbackSize(viewportSize: Int): Int =
-        if (knownCount > 0) (knownTotal.toDouble() / knownCount).roundToInt().coerceAtLeast(1)
-        else viewportSize.coerceAtLeast(1)
-
-    fun estimatedContentHeight(totalItems: Int, fallbackSize: Int): Int {
-        var total = 0L
-        for (index in 0 until totalItems) total += itemSize(index, fallbackSize).toLong()
-        return total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-    }
-
-    fun estimatedScrollOffset(
-        firstVisibleIndex: Int,
-        firstVisibleItemScrollOffset: Int,
-        fallbackSize: Int,
-    ): Int {
-        var beforeFirstItem = 0L
-        for (index in 0 until firstVisibleIndex) beforeFirstItem +=
-            itemSize(index, fallbackSize).toLong()
-        val firstItemSize = itemSize(firstVisibleIndex, fallbackSize)
-        val offset = firstVisibleItemScrollOffset.coerceIn(0, firstItemSize)
-        return (beforeFirstItem + offset).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-    }
-
-    fun itemAtOffset(targetScrollOffset: Int, totalItems: Int, fallbackSize: Int): Long {
-        var remainingOffset = targetScrollOffset
-        var targetIndex = 0
-        while (targetIndex < totalItems - 1) {
-            val itemSize = itemSize(targetIndex, fallbackSize)
-            if (remainingOffset < itemSize) break
-            remainingOffset -= itemSize
-            targetIndex++
-        }
-        return (targetIndex.toLong() shl 32) or (remainingOffset.toLong() and 0xffffffffL)
-    }
-}
-
 @Composable
-fun rememberPlayerScrollbarState(
-    listState: LazyListState,
-    itemSizes: PlayerScrollbarItemSizes,
-): ScrollbarState {
-    val state = remember { ScrollbarState() }
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val layoutInfo = listState.layoutInfo
-            var visibleItemsSignature = 1
-            layoutInfo.visibleItemsInfo.forEach { item ->
-                visibleItemsSignature = 31 * visibleItemsSignature + item.index
-                visibleItemsSignature = 31 * visibleItemsSignature + item.size
-            }
-            PlayerScrollbarSnapshot(
-                firstVisibleIndex = listState.firstVisibleItemIndex,
-                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
-                canScrollBackward = listState.canScrollBackward,
-                totalItems = layoutInfo.totalItemsCount,
-                viewportSize = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset,
-                visibleItemsSignature = visibleItemsSignature,
-            )
-        }
-            .collect { snapshot ->
-                if (snapshot.totalItems <= 0) return@collect
-                listState.layoutInfo.visibleItemsInfo.forEach { item ->
-                    itemSizes.update(item.index, item.size)
-                }
-
-                val viewportSize = snapshot.viewportSize.coerceAtLeast(1)
-                val fallbackSize = itemSizes.fallbackSize(viewportSize)
-                val totalHeight =
-                    itemSizes.estimatedContentHeight(
-                        totalItems = snapshot.totalItems,
-                        fallbackSize = fallbackSize,
-                    )
-                val maxScrollOffset = (totalHeight - viewportSize).coerceAtLeast(1)
-                val scrollOffset =
-                    itemSizes.estimatedScrollOffset(
-                        firstVisibleIndex = snapshot.firstVisibleIndex,
-                        firstVisibleItemScrollOffset = snapshot.firstVisibleItemScrollOffset,
-                        fallbackSize = fallbackSize,
-                    )
-                val maxThumbTravel = 1f - PlayerScrollbarThumbSizePercent
-                val thumbMovedPercent =
-                    when {
-                        !snapshot.canScrollBackward -> 0f
-                        else ->
-                            (scrollOffset.toFloat() / maxScrollOffset * maxThumbTravel).coerceIn(
-                                0f,
-                                maxThumbTravel,
-                            )
-                    }
-                state.onScroll(
-                    scrollbarStateValue(
-                        thumbSizePercent = PlayerScrollbarThumbSizePercent,
-                        thumbMovedPercent = thumbMovedPercent,
-                    )
-                )
-            }
+internal fun PlayerTrackMoreButton(
+    session: PlayerSession,
+    entryId: Int,
+    media: PlayableMedia,
+    alignToEnd: Boolean = false,
+) {
+    var showMoreSheet by remember(entryId, media.id) { mutableStateOf(false) }
+    val sourceTrack = media.sourceTrack
+    val trackExtensionId = media.extensionId
+    MoreButton(
+        onClick = { if (trackExtensionId != null && sourceTrack != null) showMoreSheet = true },
+        alignToEnd = alignToEnd,
+    )
+    if (showMoreSheet && trackExtensionId != null && sourceTrack != null) {
+        ItemMoreBottomSheet(
+            extensionId = trackExtensionId,
+            target = MoreSheetTarget.Media(
+                item = sourceTrack,
+                fromPlayer = true,
+                context = session.sourceFor(entryId)?.mediaContext,
+            ),
+            onDismiss = { showMoreSheet = false },
+        )
     }
-    return state
-}
-
-private data class PlayerScrollbarSnapshot(
-    val firstVisibleIndex: Int,
-    val firstVisibleItemScrollOffset: Int,
-    val canScrollBackward: Boolean,
-    val totalItems: Int,
-    val viewportSize: Int,
-    val visibleItemsSignature: Int,
-)
-
-@Composable
-fun rememberPlayerScrollbarThumbMover(
-    listState: LazyListState,
-    itemSizes: PlayerScrollbarItemSizes,
-): (Float) -> Unit {
-    var thumbMovedPercent by remember { mutableFloatStateOf(Float.NaN) }
-    LaunchedEffect(thumbMovedPercent) {
-        if (thumbMovedPercent.isNaN()) return@LaunchedEffect
-        val layoutInfo = listState.layoutInfo
-        val totalItems = layoutInfo.totalItemsCount
-        if (totalItems <= 0) return@LaunchedEffect
-
-        val viewportSize =
-            (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1)
-        val fallbackSize = itemSizes.fallbackSize(viewportSize)
-        val totalHeight = itemSizes.estimatedContentHeight(totalItems, fallbackSize)
-        val maxScrollOffset = (totalHeight - viewportSize).coerceAtLeast(0)
-        val maxThumbTravel = 1f - PlayerScrollbarThumbSizePercent
-        val targetScrollOffset =
-            (maxScrollOffset * (thumbMovedPercent / maxThumbTravel).coerceIn(0f, 1f)).roundToInt()
-        val target =
-            itemSizes.itemAtOffset(
-                targetScrollOffset = targetScrollOffset,
-                totalItems = totalItems,
-                fallbackSize = fallbackSize,
-            )
-        val targetIndex = (target ushr 32).toInt()
-        val remainingOffset = target.toInt()
-        listState.requestScrollToItem(targetIndex, remainingOffset)
-    }
-    return remember { { newPercentage -> thumbMovedPercent = newPercentage } }
 }

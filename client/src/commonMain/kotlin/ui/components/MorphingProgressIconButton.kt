@@ -13,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -32,26 +33,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathIterator
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.PathSegment
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
-private const val OutlineLoadingDurationMillis = 5_400
+private const val OUTLINE_LOADING_DURATION_MILLIS = 5_400
+private const val MORPHING_BUTTON_ICON_RATIO = 30f / 52f
 
 private class VisibleOutlineArc {
     var start = 0f
@@ -177,7 +187,7 @@ fun MorphingProgressIconButton(
     modifier: Modifier = Modifier,
     progress: (() -> Float)? = null,
     isPlaying: Boolean,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     backgroundColor: Color,
     progressColor: Color,
     buttonColor: Color,
@@ -198,22 +208,19 @@ fun MorphingProgressIconButton(
         label = "Play/pause ring thickness",
     )
     var buttonDiameterPx by remember { mutableIntStateOf(0) }
-    val roundingReduction = with(LocalDensity.current) {
-        val ringFraction = ringSize.value.coerceIn(0f, 1f)
-        val scale = referenceSize?.let { buttonDiameterPx / it.toPx() } ?: 1f
-        val fillDiameter =
-            buttonDiameterPx - 2f * (strokeWidth + gapWidth).toPx() * scale * ringFraction
-        if (fillDiameter > 0f) 2.dp.toPx() * ringFraction / fillDiameter else 0f
+    val density = LocalDensity.current
+    val fullRoundingReduction = remember(buttonDiameterPx, strokeWidth, gapWidth, referenceSize, density) {
+        with(density) {
+            val scale = referenceSize?.let { buttonDiameterPx / it.toPx() } ?: 1f
+            val fillDiameter = buttonDiameterPx - 2f * (strokeWidth + gapWidth).toPx() * scale
+            if (fillDiameter > 0f) 2.dp.toPx() / fillDiameter else 0f
+        }
     }
-    val pauseFillPolygon = remember(roundingReduction) { playbackPauseSquare(roundingReduction) }
-    val fillShape = animatedPolygonIconShape(
-        shape = pauseFillPolygon,
-        pressedShape = MaterialShapes.Circle,
+    val fillShape = rememberRingAwarePlaybackFillShape(
+        fullRoundingReduction = fullRoundingReduction,
         interactionSource = interactionSource,
-        checked = showClover,
-        checkedShape = playbackClover6Sided(),
-        pressedContourOffsetDegrees = 30f,
-        checkedContourOffsetDegrees = 60f,
+        showClover = showClover,
+        ringSizeProvider = { ringSize.value },
     )
     val trackShape = trackPolygon?.let {
         animatedPolygonIconShape(
@@ -278,24 +285,29 @@ fun MorphingProgressIconButton(
         val transition = rememberInfiniteTransition(label = "Progress outline loading")
         transition.animateFloat(
             initialValue = 0f,
-            targetValue = OutlineLoadingDurationMillis.toFloat(),
+            targetValue = OUTLINE_LOADING_DURATION_MILLIS.toFloat(),
             animationSpec = infiniteRepeatable(
-                tween(OutlineLoadingDurationMillis, easing = LinearEasing)
+                tween(OUTLINE_LOADING_DURATION_MILLIS, easing = LinearEasing)
             ),
             label = "Progress outline rotation",
         )
     } else null
-    val pressRipple = ripple()
+    val pressRipple = if (onClick != null) ripple() else null
+    val clickModifier = if (onClick != null) {
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            role = Role.Button,
+            onClick = onClick,
+        )
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .size(46.dp)
             .onSizeChanged { buttonDiameterPx = minOf(it.width, it.height) }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            ),
+            .then(clickModifier),
         contentAlignment = Alignment.Center,
     ) {
         Spacer(Modifier.matchParentSize().drawWithCache {
@@ -338,9 +350,9 @@ fun MorphingProgressIconButton(
                     // ProgressIndicator.kt, including its timing, rotation, and easing.
                     // Our outline starts at 12 o'clock, so no -90 degree adjustment is needed.
                     val time = (loadingPlayhead?.value ?: 0f)
-                        .coerceIn(0f, OutlineLoadingDurationMillis.toFloat())
-                    var startAngle = 1520f * time / OutlineLoadingDurationMillis - 20f
-                    var endAngle = 1520f * time / OutlineLoadingDurationMillis
+                        .coerceIn(0f, OUTLINE_LOADING_DURATION_MILLIS.toFloat())
+                    var startAngle = 1520f * time / OUTLINE_LOADING_DURATION_MILLIS - 20f
+                    var endAngle = 1520f * time / OUTLINE_LOADING_DURATION_MILLIS
                     repeat(4) { cycle ->
                         val offset = 1350f * cycle
                         endAngle += 250f * FastOutSlowInEasing.transform(
@@ -433,14 +445,103 @@ fun MorphingProgressIconButton(
             })
             // Content supplies the inverse mask (including its crossfade), not a painted icon.
             Box(
-                modifier = Modifier.graphicsLayer { blendMode = BlendMode.DstOut },
+                modifier = Modifier
+                    .graphicsLayer { blendMode = BlendMode.DstOut }
+                    .morphingButtonIconSize(),
                 contentAlignment = Alignment.Center,
             ) {
                 content()
             }
         }
-        Spacer(
-            Modifier.matchParentSize().clip(clipShape).indication(interactionSource, pressRipple)
+        if (pressRipple != null) {
+            Spacer(
+                Modifier.matchParentSize().clip(clipShape).indication(interactionSource, pressRipple)
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberRingAwarePlaybackFillShape(
+    fullRoundingReduction: Float,
+    interactionSource: MutableInteractionSource,
+    showClover: Boolean,
+    ringSizeProvider: () -> Float,
+): Shape {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val target = when {
+        pressed -> 1f
+        showClover -> 2f
+        else -> 0f
+    }
+    val morphProgressState = animateFloatAsState(
+        targetValue = target,
+        animationSpec = motionScheme.fastSpatialSpec(),
+        label = "Playback fill polygon shape",
+    )
+    val morphs = remember(fullRoundingReduction) {
+        val restNoRing = playbackPauseSquare(0f)
+        val restWithRing = playbackPauseSquare(fullRoundingReduction)
+        RingAwarePlaybackMorphs(
+            restRingBlend = ContourMappedMorph(restNoRing, restWithRing),
+            noRingToPressed = ContourMappedMorph(restNoRing, MaterialShapes.Circle, endOffsetDegrees = 30f),
+            withRingToPressed = ContourMappedMorph(restWithRing, MaterialShapes.Circle, endOffsetDegrees = 30f),
+            pressedToChecked = ContourMappedMorph(
+                MaterialShapes.Circle,
+                playbackClover6Sided(),
+                startOffsetDegrees = 30f,
+                endOffsetDegrees = 60f,
+            ),
         )
+    }
+    return remember(morphs, morphProgressState, ringSizeProvider) {
+        RingAwarePlaybackFillShape(
+            morphs = morphs,
+            morphProgressProvider = { morphProgressState.value },
+            ringSizeProvider = ringSizeProvider,
+        )
+    }
+}
+
+private class RingAwarePlaybackMorphs(
+    val restRingBlend: ContourMappedMorph,
+    val noRingToPressed: ContourMappedMorph,
+    val withRingToPressed: ContourMappedMorph,
+    val pressedToChecked: ContourMappedMorph,
+)
+
+private class RingAwarePlaybackFillShape(
+    private val morphs: RingAwarePlaybackMorphs,
+    private val morphProgressProvider: () -> Float,
+    private val ringSizeProvider: () -> Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val progress = morphProgressProvider()
+        val ringFraction = ringSizeProvider().coerceIn(0f, 1f)
+        val normalized = when {
+            progress > 1f -> morphs.pressedToChecked.pathAt((progress - 1f).coerceIn(0f, 1f))
+            progress <= 0.001f -> morphs.restRingBlend.pathAt(ringFraction)
+            ringFraction >= 0.5f -> morphs.withRingToPressed.pathAt(progress.coerceIn(0f, 1f))
+            else -> morphs.noRingToPressed.pathAt(progress.coerceIn(0f, 1f))
+        }
+        return normalizedPathOutline(normalized, size)
+    }
+}
+
+private fun Modifier.morphingButtonIconSize(): Modifier = layout { measurable, constraints ->
+    val iconConstraints = if (constraints.hasBoundedWidth && constraints.hasBoundedHeight) {
+        val diameter = minOf(constraints.maxWidth, constraints.maxHeight)
+        val iconPx = (diameter * MORPHING_BUTTON_ICON_RATIO).roundToInt().coerceAtLeast(1)
+        Constraints.fixed(iconPx, iconPx)
+    } else {
+        constraints
+    }
+    val placeable = measurable.measure(iconConstraints)
+    layout(placeable.width, placeable.height) {
+        placeable.place(0, 0)
     }
 }
