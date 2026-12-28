@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.time.Duration.Companion.milliseconds
 import dev.brahmkshatriya.echo.app.ui.components.echoLazyItemAnimation
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.Tab
