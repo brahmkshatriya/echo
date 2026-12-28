@@ -392,7 +392,7 @@ private class SheetDraggableState(
     }
 }
 
-private fun computeSheetTarget(
+internal fun computeSheetTarget(
     currentOffset: Float,
     velocity: Float,
     partialAnchor: Float,

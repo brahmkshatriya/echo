@@ -13,7 +13,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compute nightly version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_version="$(sed -n 's/^VERSION=//p' gradle.properties | tail -n1 | tr -d '\r')"
+          short_hash="$(git rev-parse --short=6 HEAD)"
+          nightly_version="${base_version}-${short_hash}"
+          echo "Nightly version: $nightly_version"
+          echo "version=$nightly_version" >> "$GITHUB_OUTPUT"
+
   android:
+    needs: prepare
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -29,7 +47,9 @@ jobs:
           compile_sdk=$(python3 -c 'import tomllib; print(tomllib.load(open("gradle/libs.versions.toml", "rb"))["versions"]["compileSdk"])')
           sdkmanager "platforms;android-$compile_sdk" 'build-tools;37.0.0'
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew :apps:android:assembleRelease
+      - env:
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./gradlew "-PVERSION=$NIGHTLY_VERSION" :apps:android:assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: echo-android-apk
@@ -38,6 +58,7 @@ jobs:
           retention-days: 14
 
   web:
+    needs: prepare
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -46,7 +67,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew :apps:web:wasmJsBrowserDistribution
+      - env:
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./gradlew "-PVERSION=$NIGHTLY_VERSION" :apps:web:wasmJsBrowserDistribution
       - name: Package web distribution
         run: |
           cd apps/web/build/dist/wasmJs/productionExecutable
@@ -59,6 +82,7 @@ jobs:
           retention-days: 14
 
   linux:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +112,7 @@ jobs:
           TARGET_ARCH: ${{ matrix.arch }}
           APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
           GRADLE_TASK: ${{ matrix.task }}
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.gradle" "$HOME/.konan"
@@ -103,6 +128,7 @@ jobs:
             -e "TARGET_ARCH=$TARGET_ARCH" \
             -e "APPIMAGE_ARCH=$APPIMAGE_ARCH" \
             -e "GRADLE_TASK=$GRADLE_TASK" \
+            -e "NIGHTLY_VERSION=$NIGHTLY_VERSION" \
             -e "GRADLE_USER_HOME=$HOME/.gradle" \
             -e "KONAN_DATA_DIR=$HOME/.konan" \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
@@ -131,7 +157,7 @@ jobs:
                   libwpewebkit-2.0-dev:arm64 libsoup-3.0-dev:arm64 libglib2.0-dev:arm64 \
                   libgstreamer1.0-dev:arm64 libgstreamer-plugins-base1.0-dev:arm64 \
                   libpulse-dev:arm64 libdbus-1-dev:arm64 libfontconfig1-dev:arm64 \
-                  libfreetype-dev:arm64 libgl-dev:arm64 libegl-dev:arm64 \
+                  libfreetype-dev:arm64 libgl-dev:arm64 libopengl-dev:arm64 libegl-dev:arm64 \
                   libwayland-dev:arm64 libx11-dev:arm64 libxkbcommon-dev:arm64 \
                   libpng-dev:arm64 zlib1g-dev:arm64 libsdl3-dev:arm64
                 export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
@@ -140,11 +166,11 @@ jobs:
                 apt-get update -qq
                 apt-get install -y -qq --no-install-recommends \
                   ca-certificates curl file git patchelf pkgconf \
-                  openjdk-21-jdk-headless binutils \
+                  openjdk-21-jdk-headless binutils gcc \
                   libwpewebkit-2.0-dev libsoup-3.0-dev libglib2.0-dev \
                   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
                   libpulse-dev libdbus-1-dev libfontconfig1-dev \
-                  libfreetype-dev libgl-dev libegl-dev \
+                  libfreetype-dev libgl-dev libopengl-dev libegl-dev \
                   libwayland-dev libx11-dev libxkbcommon-dev \
                   libpng-dev zlib1g-dev libsdl3-dev
                 export LINUX_X64_NATIVE_LIBRARY_DIRS=/usr/lib/x86_64-linux-gnu
@@ -167,7 +193,7 @@ jobs:
               export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
               export PATH="$JAVA_HOME/bin:$PATH"
 
-              ./gradlew --no-daemon --stacktrace --no-configuration-cache ":apps:desktop:$GRADLE_TASK"
+              ./gradlew --no-daemon --stacktrace --no-configuration-cache "-PVERSION=$NIGHTLY_VERSION" ":apps:desktop:$GRADLE_TASK"
             '
       - uses: actions/upload-artifact@v4
         with:
@@ -177,6 +203,7 @@ jobs:
           retention-days: 14
 
   windows:
+    needs: prepare
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v6
@@ -185,7 +212,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - run: .\gradlew.bat :apps:desktop:packageWindowsX64ReleaseZip
+      - env:
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
+        run: .\gradlew.bat "-PVERSION=$env:NIGHTLY_VERSION" :apps:desktop:packageWindowsX64ReleaseZip
       - uses: actions/upload-artifact@v4
         with:
           name: echo-windows-x64
@@ -194,6 +223,7 @@ jobs:
           retention-days: 14
 
   macos:
+    needs: prepare
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
@@ -203,7 +233,9 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
       - run: brew install sdl3
-      - run: ./gradlew :apps:desktop:packageMacosArm64ReleaseDmg
+      - env:
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./gradlew "-PVERSION=$NIGHTLY_VERSION" :apps:desktop:packageMacosArm64ReleaseDmg
       - uses: actions/upload-artifact@v4
         with:
           name: echo-macos-arm64
@@ -212,6 +244,7 @@ jobs:
           retention-days: 14
 
   ios:
+    needs: prepare
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
@@ -220,7 +253,15 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Stamp nightly iOS version
+        env:
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $NIGHTLY_VERSION" apps/ios/iosApp/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $NIGHTLY_VERSION" apps/ios/EchoShareExtension/Info.plist
       - name: Build unsigned iOS device app
+        env:
+          ORG_GRADLE_PROJECT_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           xcodebuild -project apps/ios/iosApp.xcodeproj -scheme iosApp \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \

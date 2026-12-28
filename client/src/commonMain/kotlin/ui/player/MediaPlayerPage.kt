@@ -113,6 +113,21 @@ private fun VideoPlayerItem(
             if (active) presentation.overlayMounted = false
         }
     }
+    val openQueueFromAnchor: () -> Unit = {
+        val parent = anchors.root
+        val button = anchors.queueButton
+        if (parent != null && button != null && parent.isAttached && button.isAttached) {
+            transition.openFrom(parent.localBoundingBoxOf(button, clipBounds = false))
+        }
+    }
+    val updateQueueAnchor: (LayoutCoordinates) -> Unit = { button ->
+        anchors.queueButton = button
+        val parent = anchors.root
+        if (active && parent != null && parent.isAttached && button.isAttached) {
+            transition.updateAnchor(parent.localBoundingBoxOf(button, clipBounds = false))
+        }
+    }
+
     Box(Modifier.fillMaxSize().onGloballyPositioned { anchors.root = it }) {
         Column(
             Modifier.fillMaxSize()
@@ -182,30 +197,8 @@ private fun VideoPlayerItem(
                     media = media,
                 )
                 QueueButton(
-                    onClick = {
-                        val parent = anchors.root
-                        val button = anchors.queueButton
-                        if (
-                            parent != null &&
-                            button != null &&
-                            parent.isAttached &&
-                            button.isAttached
-                        ) {
-                            transition.openFrom(
-                                parent.localBoundingBoxOf(button, clipBounds = false),
-                            )
-                        }
-                    },
-                    modifier =
-                        Modifier.onGloballyPositioned { button ->
-                            anchors.queueButton = button
-                            val parent = anchors.root
-                            if (active && parent != null && parent.isAttached && button.isAttached) {
-                                transition.updateAnchor(
-                                    parent.localBoundingBoxOf(button, clipBounds = false),
-                                )
-                            }
-                        },
+                    onClick = openQueueFromAnchor,
+                    modifier = Modifier.onGloballyPositioned(updateQueueAnchor),
                 )
             }
         }

@@ -197,32 +197,32 @@ public object EchoPermissionEnforcer {
         declaredShared: EchoSharedPermissions = EchoSharedPermissions(),
         policy: EchoExtensionPermissionPolicy = EchoExtensionPermissionPolicy.Default,
     ): EchoEffectivePermissions {
-        val (crossPerm, deniedIds) = resolveCrossExtension(declared.extensions, policy.extensions)
-        val (httpAllowed, httpDenied) = resolvePatterns(
+        val [crossPerm, deniedIds] = resolveCrossExtension(declared.extensions, policy.extensions)
+        val [httpAllowed, httpDenied] = resolvePatterns(
             declared = declared.http,
             policy = policy.http,
             normalize = ::normalizeHostPattern,
             isCovered = ::isHostPatternCoveredBy,
         )
-        val (webViewAllowed, webViewDenied) = resolvePatterns(
+        val [webViewAllowed, webViewDenied] = resolvePatterns(
             declared = declared.webView,
             policy = policy.webView,
             normalize = ::normalizeHostPattern,
             isCovered = ::isHostPatternCoveredBy,
         )
-        val (webSocketAllowed, webSocketDenied) = resolvePatterns(
+        val [webSocketAllowed, webSocketDenied] = resolvePatterns(
             declared = declared.webSocket,
             policy = policy.webSocket,
             normalize = ::normalizeHostPattern,
             isCovered = ::isHostPatternCoveredBy,
         )
-        val (tcpAllowed, tcpDenied) = resolvePatterns(
+        val [tcpAllowed, tcpDenied] = resolvePatterns(
             declared = declared.tcp,
             policy = policy.tcp,
             normalize = ::normalizeEndpointPattern,
             isCovered = ::isEndpointPatternCoveredBy,
         )
-        val (udpAllowed, udpDenied) = resolvePatterns(
+        val [udpAllowed, udpDenied] = resolvePatterns(
             declared = declared.udp,
             policy = policy.udp,
             normalize = ::normalizeEndpointPattern,

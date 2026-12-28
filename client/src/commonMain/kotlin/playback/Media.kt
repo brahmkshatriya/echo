@@ -76,6 +76,9 @@ data class PlayableMedia(
         }
     }
 
+    val startPositionMs: Float
+        get() = sourceTrack?.startMs?.takeIf { it > 0L }?.toFloat() ?: 0f
+
     val availableQualities: List<MediaQuality>
         get() = when {
             qualities.isNotEmpty() && (
@@ -345,7 +348,7 @@ internal fun extractStreamableBitDepth(streamable: Streamable): Int? =
 internal fun formatStreamableLabel(streamable: Streamable): String {
     val bitrateLabel = normalizeBitrateToBps(streamable.bitrate)?.let { formatBitrateKbps(it) }
     val codec = resolveAudioCodecName(mimeType = streamable.mimeType).takeUnless { it == "Audio" }
-    val bitDepth = extractStreamableBitDepth(streamable)?.let { "${it}-bit" }
+    val bitDepth = extractStreamableBitDepth(streamable)?.let { "$it-bit" }
     return listOfNotNull(codec, bitDepth, bitrateLabel).joinToString(" · ")
         .ifBlank { streamable.kind.name }
 }
@@ -402,13 +405,18 @@ internal fun PlayableMedia.withUpdatedTrackMetadata(
     } else {
         headers
     }
+    val mergedTrack = if (track.startMs == null && sourceTrack?.startMs != null) {
+        track.copy(startMs = sourceTrack.startMs)
+    } else {
+        track
+    }
     return copy(
-        title = track.title.ifBlank { title },
-        artist = track.artists.joinToString(", ") { it.name }.ifBlank { artist },
-        album = track.album?.title ?: album,
+        title = mergedTrack.title.ifBlank { title },
+        artist = mergedTrack.artists.joinToString(", ") { it.name }.ifBlank { artist },
+        album = mergedTrack.album?.title ?: album,
         artworkUri = resolvedArtworkUri,
-        durationMs = track.durationMs ?: durationMs,
+        durationMs = mergedTrack.durationMs ?: durationMs,
         headers = resolvedHeaders,
-        sourceTrack = track,
+        sourceTrack = mergedTrack,
     )
 }

@@ -275,7 +275,8 @@ internal class ItemMoreSheetController(
         }
         if (gen != actions.generation) return
         val caps = capabilities
-        val resolvedTrack = (currentTarget as? MoreSheetTarget.Media)?.item as? Track
+        val resolvedMedia = (currentTarget as? MoreSheetTarget.Media)?.item
+        val resolvedTrack = resolvedMedia as? Track
         actions.loadActionStates(
             handle = activeHandle,
             supportsLike = caps.supportsLike,
@@ -283,6 +284,11 @@ internal class ItemMoreSheetController(
             supportsFollow = caps.supportsFollow,
             supportsHide = caps.supportsHide,
             actionableFor = ::actionableFor,
+            followCountTarget = when {
+                caps.supportsFollow -> actionableFor(ItemAction.Follow)
+                resolvedMedia is Artist && Capability.Follow in activeHandle.capabilities -> resolvedMedia
+                else -> null
+            },
             gen = gen,
             overwriteWithNull = forceReload,
             session = session,
@@ -555,7 +561,7 @@ internal fun rememberItemMoreSheetController(
     return controller
 }
 
-private fun canHydrateTarget(
+internal fun canHydrateTarget(
     target: MoreSheetTarget,
     handle: EchoExtensionHandle?,
 ): Boolean {
@@ -571,7 +577,7 @@ private fun canHydrateTarget(
     }
 }
 
-private fun resolveCapabilities(
+internal fun resolveCapabilities(
     target: MoreSheetTarget,
     caps: Set<Capability>,
 ): ItemMoreCapabilities = when (target) {
@@ -654,7 +660,7 @@ private fun resolveFeedCapabilities(
     )
 }
 
-private fun matchingActionTargets(target: MoreSheetTarget): Set<ActionTarget> = when (target) {
+internal fun matchingActionTargets(target: MoreSheetTarget): Set<ActionTarget> = when (target) {
     is MoreSheetTarget.Category -> setOf(ActionTarget.Category)
     is MoreSheetTarget.Feed -> setOf(ActionTarget.Feed)
     is MoreSheetTarget.Media -> {
@@ -669,7 +675,7 @@ private fun matchingActionTargets(target: MoreSheetTarget): Set<ActionTarget> = 
     }
 }
 
-private fun buildTargetActionContext(target: MoreSheetTarget): ActionContext = when (target) {
+internal fun buildTargetActionContext(target: MoreSheetTarget): ActionContext = when (target) {
     is MoreSheetTarget.Category -> ActionContext(
         target = ActionTarget.Category,
         category = target.category,
@@ -691,7 +697,7 @@ private fun buildTargetActionContext(target: MoreSheetTarget): ActionContext = w
     }
 }
 
-private fun buildActionContext(
+internal fun buildActionContext(
     target: MoreSheetTarget,
     spec: CustomActionSpec,
 ): ActionContext = when (target) {
@@ -720,8 +726,8 @@ private fun buildActionContext(
     }
 }
 
-private fun buildSheetMediaSubtitle(item: MediaItem, followerCount: Long?): String? = when (item) {
-    is Artist -> followerCount?.let { "${formatCompactCount(it)} followers" }
+internal fun buildSheetMediaSubtitle(item: MediaItem, followerCount: Long?): String? = when (item) {
+    is Artist -> followerCount?.let(::formatFollowerCountLabel)
         ?: item.subtitle?.takeIf { it.isNotBlank() }
     is Track -> item.subtitle?.takeIf { it.isNotBlank() } ?: buildList {
         formatDurationMs(item.durationMs)?.let(::add)
@@ -733,7 +739,7 @@ private fun buildSheetMediaSubtitle(item: MediaItem, followerCount: Long?): Stri
     }.takeIf { it.isNotEmpty() }?.joinToString(" • ")
 }
 
-private fun formatQueuedMessage(count: Int, next: Boolean): String = when {
+internal fun formatQueuedMessage(count: Int, next: Boolean): String = when {
     next && count == 1 -> "Playing next"
     next -> "Playing $count tracks next"
     count == 1 -> "Added to queue"

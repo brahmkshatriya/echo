@@ -15,6 +15,7 @@ import androidx.core.content.edit
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaButtonReceiver
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponentOwner
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponentOwner
 import dev.brahmkshatriya.kmedianotification.MediaNotificationService
 import dev.brahmkshatriya.kmedianotification.MediaSession
 import kotlin.time.Duration.Companion.milliseconds

@@ -79,7 +79,7 @@ public data class WebCookie(
  * @property headers Initial HTTP headers sent when loading [url][dev.brahmkshatriya.echo.models.WebViewTask.url] (defaults to `emptyMap()`).
  * @property userAgent Optional custom `User-Agent` string (defaults to `null`).
  * @property profile Cookie/storage isolation mode (defaults to [WebProfile.Ephemeral][dev.brahmkshatriya.echo.models.WebProfile.Ephemeral]).
- * @property interactive When `true` (default), presents the WebView UI to the user; when `false`, requests hidden/headless execution when supported by the host.
+ * @property interactive When `true` (default), presents the WebView UI to the user; when `false`, runs the WebView hidden in the background (full browser engine, not headless) when supported by the host.
  * @property stopUrlPattern Optional regex (full or substring match) tested against navigated URLs to complete the task automatically.
  * @property captureCookieUrls Additional URLs whose cookies are collected in [WebViewResult.cookies][dev.brahmkshatriya.echo.models.WebViewResult.cookies] upon completion (cookies for [WebViewResult.finalUrl][dev.brahmkshatriya.echo.models.WebViewResult.finalUrl] are also captured automatically; URLs with zero cookies are omitted).
  * @property userScripts Non-blank JavaScript snippets injected at document-end into the main frame of loaded pages.

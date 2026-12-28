@@ -107,7 +107,7 @@ import dev.brahmkshatriya.echo.app.ui.feed.MediaCoverCornerRadius
 import dev.brahmkshatriya.echo.app.ui.feed.MediaCoverOutlineWidth
 import dev.brahmkshatriya.echo.app.ui.feed.SmallMediaCoverCornerRadius
 import dev.brahmkshatriya.echo.app.ui.feed.circleCoverOutline
-import dev.brahmkshatriya.echo.app.ui.feed.formatCompactCount
+import dev.brahmkshatriya.echo.app.ui.feed.formatFollowerCountLabel
 import dev.brahmkshatriya.echo.app.ui.feed.mediaTypeIcon
 import dev.brahmkshatriya.echo.app.ui.feed.mediaTypeLabel
 import dev.brahmkshatriya.echo.app.ui.feed.rememberExtractedCoverPalette
@@ -1056,7 +1056,7 @@ private fun buildHeaderSubtitleText(item: MediaItem, followerCount: Long?): Stri
         ?: item.subtitle?.takeIf { it.isNotBlank() }
         ?: item.trackCount?.let { "$it ${trackCountUnitLabel(item, it)}" }
     is Artist -> when {
-        followerCount != null -> "${formatCompactCount(followerCount)} followers"
+        followerCount != null -> formatFollowerCountLabel(followerCount)
         else -> item.subtitle?.takeIf { it.isNotBlank() }
     }
 }

@@ -68,6 +68,8 @@ import dev.brahmkshatriya.echo.app.platform.hasTouchInput
 import dev.brahmkshatriya.echo.app.playback.MAX_PLAYBACK_VOLUME
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.playback.RepeatMode
+import dev.brahmkshatriya.echo.app.playback.sliderPositionToVolume
+import dev.brahmkshatriya.echo.app.playback.volumeToSliderPosition
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
 import dev.brahmkshatriya.echo.app.ui.components.MorphingProgressIconButton
 import dev.brahmkshatriya.echo.app.ui.components.SquigglySlider
@@ -98,9 +100,6 @@ import echo.client.generated.resources.ic_skip_previous_32
 import echo.client.generated.resources.ic_volume_off
 import echo.client.generated.resources.ic_volume_up
 import org.jetbrains.compose.resources.painterResource
-import kotlin.math.expm1
-import kotlin.math.ln
-import kotlin.math.ln1p
 import kotlin.math.roundToInt
 
 @Composable
@@ -544,16 +543,6 @@ fun PlayerSlider(
 }
 
 internal const val VOLUME_SLIDER_STEP = 0.05f
-
-// A 40 dB logarithmic taper, shifted so the left endpoint is exactly mute.
-private val VolumeSliderLogSpan = 40f * ln(10f) / 20f
-private val VolumeSliderGainSpan = expm1(VolumeSliderLogSpan)
-
-internal fun volumeToSliderPosition(volume: Float): Float =
-    if (volume > 1f) volume else ln1p(volume * VolumeSliderGainSpan) / VolumeSliderLogSpan
-
-internal fun sliderPositionToVolume(position: Float): Float =
-    if (position > 1f) position else expm1(position * VolumeSliderLogSpan) / VolumeSliderGainSpan
 
 internal fun stepPlaybackVolume(currentVolume: Float, deltaSteps: Int): Float {
     val currentPos = volumeToSliderPosition(currentVolume.coerceAtLeast(0f))

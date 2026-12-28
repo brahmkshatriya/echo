@@ -45,18 +45,14 @@ internal fun reportErrorOrFallback(
     subtitle: String? = null,
     onRetry: (() -> Unit)? = null,
 ) {
-    if (errorReporter != null) {
-        errorReporter.report(
-            error = error,
-            fallbackMessage = fallbackMessage,
-            header = header,
-            extensionId = extensionId,
-            subtitle = subtitle,
-            onRetry = onRetry,
-        )
-    } else {
-        onFallbackMessage(error.message ?: fallbackMessage)
-    }
+    errorReporter?.report(
+        error = error,
+        fallbackMessage = fallbackMessage,
+        header = header,
+        extensionId = extensionId,
+        subtitle = subtitle,
+        onRetry = onRetry,
+    ) ?: onFallbackMessage(error.message ?: fallbackMessage)
 }
 
 /**

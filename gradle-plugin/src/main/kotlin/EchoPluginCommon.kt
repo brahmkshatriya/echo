@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.gradle
 
 import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.api.artifacts.component.ModuleComponentSelector
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.FileCollection
 import org.gradle.api.problems.Problems
@@ -14,7 +15,25 @@ import java.io.File
 import java.security.MessageDigest
 
 internal fun echoSdkVersion(): String =
-    EchoWasmExtensionPlugin::class.java.`package`?.implementationVersion ?: "0.1.0"
+    EchoWasmExtensionPlugin::class.java.`package`?.implementationVersion ?: "1.0.0"
+
+internal fun Project.configureKtorWasiSubstitution(ktorVersion: String) {
+    configurations.matching {
+        it.name.startsWith("wasmWasi") || it.name.startsWith("wasmtime")
+    }.configureEach {
+        resolutionStrategy.dependencySubstitution {
+            all {
+                val selector = requested as? ModuleComponentSelector ?: return@all
+                if (selector.group == "io.ktor") {
+                    useTarget(
+                        "dev.brahmkshatriya.ktorwasi:${selector.module}:$ktorVersion",
+                        "Use Wasm/WASI-enabled Ktor artifacts",
+                    )
+                }
+            }
+        }
+    }
+}
 
 internal fun Project.defaultEchoAssetDirs(): ConfigurableFileCollection = files(
     layout.projectDirectory.dir("src/commonMain/resources"),
@@ -63,9 +82,7 @@ internal fun Project.registerEchoDocsTask(sdkVersion: String) {
 internal fun Project.createExtensionSnapshotsProvider(
     ext: EchoExtensionRepoConfig<*>,
 ): Provider<List<EchoExtensionSnapshot>> = providers.provider {
-    ext.declaredExtensions.entries.sortedBy { it.key }.map { (_, item) ->
-        buildExtensionSnapshot(item)
-    }
+    ext.declaredExtensions.entries.sortedBy { it.key }.map { buildExtensionSnapshot(it.value) }
 }
 
 internal fun buildExtensionSnapshot(item: EchoExtensionConfig): EchoExtensionSnapshot {

@@ -150,6 +150,9 @@ data class ManagedExtension(
     val activeAccount: Account?
         get() = activeAccountId?.let { id -> accounts.firstOrNull { it.id == id } }
 
+    val sdkVersion: String?
+        get() = manifest.sdkVersion?.trim()?.takeIf(String::isNotEmpty)
+
     val isLoaded: Boolean
         get() = state is ExtensionLoadState.Loaded && handle != null
 
@@ -309,7 +312,8 @@ data class ExtensionSnackbarMessage(
 )
 
 /**
- * Pending interactive WebView authentication or scraping request awaiting completion in UI.
+ * Pending foreground (`interactive = true`) or hidden background (`interactive = false`) WebView
+ * request awaiting completion in the host UI layer.
  */
 data class ActiveWebViewRequest(
     val id: Long,

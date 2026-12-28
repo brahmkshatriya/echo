@@ -39,7 +39,19 @@ import java.util.Calendar
 import java.util.WeakHashMap
 
 class AndroidPlatform : Platform {
-    override val name = "Android ${Build.VERSION.SDK_INT}"
+    override val name: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+    override val deviceName: String = buildAndroidDeviceName()
+}
+
+private fun buildAndroidDeviceName(): String {
+    val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+    val model = Build.MODEL?.trim().orEmpty()
+    return when {
+        model.isEmpty() -> manufacturer.ifEmpty { "Android Device" }
+        manufacturer.isEmpty() -> model
+        model.startsWith(manufacturer, ignoreCase = true) -> model
+        else -> "$manufacturer $model"
+    }
 }
 
 actual fun getPlatform(): Platform = AndroidPlatform()
@@ -214,6 +226,9 @@ actual fun currentLocalMinute(): Int = Calendar.getInstance().get(Calendar.MINUT
 
 internal actual fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float =
     -scrollDeltaY * 64.dp.toPx()
+
+internal actual val hiddenWebViewHostMode: HiddenWebViewHostMode =
+    HiddenWebViewHostMode.OffscreenClipped
 
 internal actual fun echoPlatformLog(
     level: EchoLogLevel,

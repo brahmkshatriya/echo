@@ -5,7 +5,6 @@ package dev.brahmkshatriya.echo.app.platform
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.OsFamily
 import kotlin.native.Platform as NativePlatform
-import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
@@ -82,17 +81,15 @@ internal fun desktopEnsureDirectories(path: String) {
     FileSystem.SYSTEM.createDirectories(path.toPath())
 }
 
-internal fun desktopIsExistingDirectory(path: String): Boolean {
-    if (path.isBlank()) return false
-    return runCatching { FileSystem.SYSTEM.metadataOrNull(path.toPath())?.isDirectory == true }
-        .getOrDefault(false)
-}
+internal fun desktopIsExistingDirectory(path: String): Boolean =
+    path.isNotBlank() &&
+        runCatching { FileSystem.SYSTEM.metadataOrNull(path.toPath())?.isDirectory == true }
+            .getOrDefault(false)
 
-internal fun desktopIsExistingRegularFile(path: String): Boolean {
-    if (path.isBlank()) return false
-    return runCatching { FileSystem.SYSTEM.metadataOrNull(path.toPath())?.isRegularFile == true }
-        .getOrDefault(false)
-}
+internal fun desktopIsExistingRegularFile(path: String): Boolean =
+    path.isNotBlank() &&
+        runCatching { FileSystem.SYSTEM.metadataOrNull(path.toPath())?.isRegularFile == true }
+            .getOrDefault(false)
 
 internal fun desktopListDirectoryEntries(path: String): List<String> =
     runCatching {
@@ -181,7 +178,6 @@ internal fun desktopDeleteQuietly(path: Path) {
  * from `/dev/urandom` on Unix and using Kotlin's OS-CSPRNG-backed `Uuid.random()` (`BCryptGenRandom`
  * on Windows) as primary on Windows and fallback elsewhere.
  */
-@OptIn(ExperimentalUuidApi::class)
 internal fun generateDesktopCsprngHex(byteCount: Int = 16): String {
     require(byteCount > 0) { "byteCount must be positive" }
     if (NativePlatform.osFamily != OsFamily.WINDOWS) {

@@ -81,7 +81,7 @@ internal class ExtensionSettingsHostState(
     ) {
         val actionId = "${extension.id}:${item.key}"
         if (actionId in runningActionKeys) return
-        runningActionKeys = runningActionKeys + actionId
+        runningActionKeys += actionId
         scope.launch {
             try {
                 val result = extensionComponent.invokeSettingAction(extension.id, item.key)
@@ -94,7 +94,7 @@ internal class ExtensionSettingsHostState(
                     reportActionError(extension, item, err, onMessage, errorReporter)
                 }
             } finally {
-                runningActionKeys = runningActionKeys - actionId
+                runningActionKeys -= actionId
             }
         }
     }
@@ -107,18 +107,14 @@ internal class ExtensionSettingsHostState(
         errorReporter: AppErrorReporter?,
     ) {
         val fallback = "Failed to run ${item.title}"
-        if (errorReporter != null) {
-            errorReporter.report(
-                error = err,
-                fallbackMessage = fallback,
-                header = "Extension Error",
-                extensionId = extension.id,
-                subtitle = formatExtensionSubtitle(extension),
-                onRetry = { invokeSettingAction(extension, item, onMessage, errorReporter) },
-            )
-        } else {
-            onMessage(err.message ?: fallback)
-        }
+        errorReporter?.report(
+            error = err,
+            fallbackMessage = fallback,
+            header = "Extension Error",
+            extensionId = extension.id,
+            subtitle = formatExtensionSubtitle(extension),
+            onRetry = { invokeSettingAction(extension, item, onMessage, errorReporter) },
+        ) ?: onMessage(err.message ?: fallback)
     }
 }
 

@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.app.extensions
 
 import androidx.compose.runtime.snapshotFlow
+import dev.brahmkshatriya.echo.app.playback.MAX_PLAYBACK_VOLUME
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
 import dev.brahmkshatriya.echo.app.playback.PlaybackResumptionSnapshot
 import dev.brahmkshatriya.echo.app.playback.PlayerQueue
@@ -34,6 +35,9 @@ internal const val QUEUE_PREFETCH_THRESHOLD: Int = 3
 internal const val MAX_EMPTY_QUEUE_PAGES: Int = 5
 private const val MAX_SYNCED_MEDIA_GENERATION_ENTRIES: Int = 256
 private const val MAX_FAVOURITE_LOCK_ENTRIES: Int = 64
+private const val PLAYBACK_STATE_NAMESPACE: String = "playback_state"
+private const val KEY_PLAYBACK_VOLUME: String = "playback_volume_v1"
+private const val KEY_LAST_AUDIBLE_VOLUME: String = "last_audible_volume_v1"
 
 internal data class QueuePagerState(
     val extensionId: String,
@@ -136,7 +140,6 @@ internal class ExtensionPlaybackPersistence(
                 positionMs = saved.positionMs,
                 durationMs = saved.durationMs,
                 radioEnabled = saved.radioEnabled,
-                resumePositions = saved.resumePositions,
             )
         }
         val entries = session.entries
@@ -153,6 +156,14 @@ internal class ExtensionPlaybackPersistence(
             startIndex = startIndex,
             startPositionMs = startPositionMs,
         )
+    }
+
+    suspend fun ensureReadyForPlayback() {
+        restorationDone.await()
+        extensions.initialize()
+        withContext(extensions.uiDispatcher) {
+            ensurePlayerEngineBoundForResumption()
+        }
     }
 
     private suspend fun ensurePlayerEngineBoundForResumption() {
@@ -349,6 +360,17 @@ internal class ExtensionPlaybackPersistence(
             }
         }
 
+        // Persist playback volume across app restarts regardless of keepPlayerQueue.
+        scope.launch {
+            restorationDone.await()
+            snapshotFlow { session.volume.floatValue to session.lastAudibleVolume.floatValue }
+                .distinctUntilChanged()
+                .collectLatest { [vol, lastAudible] ->
+                    delay(250.milliseconds)
+                    persistPlaybackVolume(vol, lastAudible)
+                }
+        }
+
         // Keep OS media-button resumption eligibility synchronized immediately on queue changes.
         scope.launch {
             restorationDone.await()
@@ -417,6 +439,7 @@ internal class ExtensionPlaybackPersistence(
                     preventClipping = initialSettings.replayGainPreventClipping,
                 ),
             )
+            restorePersistedVolume()
             if (initialSettings.keepPlayerQueue) {
                 val saved = extensions.database.playback.loadSnapshot()
                 if (saved != null && !session.hasQueue) {
@@ -426,12 +449,38 @@ internal class ExtensionPlaybackPersistence(
                         positionMs = saved.positionMs,
                         durationMs = saved.durationMs,
                         radioEnabled = saved.radioEnabled,
-                        resumePositions = saved.resumePositions,
                     )
                 }
             }
             onResumableStateChanged?.invoke(keepPlayerQueue && session.hasQueue)
         }.logWarnOnFailure("EchoPlayback") { t -> "Failed to restore saved queue: ${t.message}" }
+    }
+
+    private suspend fun restorePersistedVolume() {
+        runCatchingNonCancellation {
+            val kv = extensions.storage.keyValue(PLAYBACK_STATE_NAMESPACE)
+            val savedLastAudible = kv.getString(KEY_LAST_AUDIBLE_VOLUME)?.toFloatOrNull()
+            val savedVolume = kv.getString(KEY_PLAYBACK_VOLUME)?.toFloatOrNull()
+            if (savedLastAudible != null && savedLastAudible.isFinite() && savedLastAudible > 0f) {
+                session.engine.lastAudibleVolume.floatValue = savedLastAudible.coerceIn(0.01f, MAX_PLAYBACK_VOLUME)
+            }
+            if (savedVolume != null && savedVolume.isFinite()) {
+                session.setVolume(savedVolume.coerceIn(0f, MAX_PLAYBACK_VOLUME))
+            }
+        }.logWarnOnFailure("EchoPlayback") { t -> "Failed to restore saved volume: ${t.message}" }
+    }
+
+    private suspend fun persistPlaybackVolume(volume: Float, lastAudibleVolume: Float) {
+        runCatchingNonCancellation {
+            val kv = extensions.storage.keyValue(PLAYBACK_STATE_NAMESPACE)
+            kv.putString(KEY_PLAYBACK_VOLUME, volume.coerceIn(0f, MAX_PLAYBACK_VOLUME).toString())
+            if (lastAudibleVolume > 0f) {
+                kv.putString(
+                    KEY_LAST_AUDIBLE_VOLUME,
+                    lastAudibleVolume.coerceIn(0.01f, MAX_PLAYBACK_VOLUME).toString(),
+                )
+            }
+        }.logWarnOnFailure("EchoPlayback") { t -> "Failed to persist playback volume: ${t.message}" }
     }
 
     private suspend fun persistStructuralQueues(queues: List<PlayerQueue>) {
@@ -463,7 +512,6 @@ internal class ExtensionPlaybackPersistence(
                     positionMs = posMs,
                     durationMs = durMs,
                     radioEnabled = signal.radioEnabled,
-                    resumePositions = session.snapshotResumePositions(),
                 ),
             )
         }.logWarnOnFailure("EchoPlayback") { t -> "Failed to persist queue: ${t.message}" }
@@ -506,7 +554,6 @@ internal class ExtensionPlaybackPersistence(
         runCatchingNonCancellation {
             extensions.database.playback.savePosition(
                 currentEntryId = entryId,
-                mediaId = media.id,
                 positionMs = posMs,
                 durationMs = durMs,
             )
@@ -607,7 +654,7 @@ internal class ExtensionPlaybackPersistence(
         val handle = extensions.get(extensionId)?.handle
         if (handle == null) {
             if (wasAccountSwitch) {
-                session.setFavouriteLocal(media.id, false)
+                session.setFavouriteLocal(media.id, favourite = false)
             }
             return
         }
@@ -641,7 +688,7 @@ internal class ExtensionPlaybackPersistence(
         val canSyncLike = Capability.Like in caps
         if (!canReloadTrack && !canSyncLike) {
             if (clearFavouriteOnFailure) {
-                session.setFavouriteLocal(mediaId, false)
+                session.setFavouriteLocal(mediaId, favourite = false)
             }
             return
         }
@@ -665,7 +712,7 @@ internal class ExtensionPlaybackPersistence(
             if (liked != null) {
                 session.setFavouriteLocal(mediaId, liked)
             } else if (clearFavouriteOnFailure) {
-                session.setFavouriteLocal(mediaId, false)
+                session.setFavouriteLocal(mediaId, favourite = false)
             }
         }
     }

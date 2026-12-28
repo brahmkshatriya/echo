@@ -52,7 +52,7 @@ internal class BuiltEchoRuntime<out F : FeedItem>(
     val linkResolver: (suspend (String) -> DeepLinkTarget?)?,
 )
 
-private fun <A, F : FeedItem> FeedScope<F>.bindFeed(
+internal fun <A, F : FeedItem> FeedScope<F>.bindFeed(
     arg: A,
     tabsLoader: suspend (A) -> List<Tab>,
     pageLoader: suspend (A, Tab?, String?) -> FeedPage<F>,
@@ -61,7 +61,7 @@ private fun <A, F : FeedItem> FeedScope<F>.bindFeed(
     page { tab, cursor -> pageLoader(arg, tab, cursor) }
 }
 
-private fun <A, F : FeedItem> FeedScope<F>.bindValidatedFeed(
+internal fun <A, F : FeedItem> FeedScope<F>.bindValidatedFeed(
     arg: A,
     tabsLoader: suspend (A) -> List<Tab>,
     pageLoader: suspend (A, Tab?, String?) -> FeedPage<FeedItem>,

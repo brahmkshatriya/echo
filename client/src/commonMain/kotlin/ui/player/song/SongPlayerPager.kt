@@ -175,20 +175,7 @@ internal class SongPlayerPagerState(initialProgress: Float = 0f) : ScrollableSta
         try {
             coroutineScope {
                 scrollAnimation = coroutineContext[Job]
-                launch {
-                    try {
-                        // Child-input capture ends with this non-spring animation.
-                        animate(
-                            initialValue = offset,
-                            targetValue = target,
-                            animationSpec = tween(250, easing = FastOutSlowInEasing),
-                        ) { value, _ -> scrollScope.scrollBy(value - offset) }
-                    } finally {
-                        if (animationToken == token) {
-                            isCaptureAnimating = false
-                        }
-                    }
-                }
+                launch { animateCaptureOffset(scrollScope, target, token) }
                 animate(
                     initialValue = visualStart,
                     targetValue = target,
@@ -206,6 +193,25 @@ internal class SongPlayerPagerState(initialProgress: Float = 0f) : ScrollableSta
                 scrollAnimation = null
                 animatedVisualOffset = Float.NaN
                 isSnapping = false
+                isCaptureAnimating = false
+            }
+        }
+    }
+
+    private suspend fun animateCaptureOffset(
+        scrollScope: ScrollScope,
+        target: Float,
+        token: Long,
+    ) {
+        try {
+            // Child-input capture ends with this non-spring animation.
+            animate(
+                initialValue = offset,
+                targetValue = target,
+                animationSpec = tween(250, easing = FastOutSlowInEasing),
+            ) { value, _ -> scrollScope.scrollBy(value - offset) }
+        } finally {
+            if (animationToken == token) {
                 isCaptureAnimating = false
             }
         }
@@ -308,20 +314,18 @@ internal fun SongPlayerPager(
             ) = state.scroll(scrollPriority) {
                 val pagerScope = this
                 var revealingChrome = false
-                block(object : ScrollScope {
+                val revealScope = object : ScrollScope {
                     override fun scrollBy(pixels: Float): Float {
-                        if (chromeRevealScroll.consume(
-                                pixels,
-                                currentChromeCollapsed,
-                                currentOnExpandChrome
-                            )
-                        ) {
-                            revealingChrome = true
-                        }
-                        if (revealingChrome && pixels > 0f) return pixels
-                        return pagerScope.scrollBy(pixels)
+                        val consumed = chromeRevealScroll.consume(
+                            pixels,
+                            currentChromeCollapsed,
+                            currentOnExpandChrome,
+                        )
+                        if (consumed) revealingChrome = true
+                        return if (revealingChrome && pixels > 0f) pixels else pagerScope.scrollBy(pixels)
                     }
-                })
+                }
+                block(revealScope)
             }
         }
     }
@@ -386,6 +390,29 @@ internal fun SongPlayerPager(
             state.animateTo(state.snapProgress(wheelDirection), animationSpec)
         }
     }
+    val wheelSnapModifier = Modifier.pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Scroll || event.changes.any { it.isConsumed }) {
+                    continue
+                }
+                val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                if (delta != 0f) {
+                    wheelDirection = delta
+                    wheelGeneration++
+                }
+            }
+        }
+    }
+    val hiddenListTouchBlocker = Modifier.clearAndSetSemantics {}.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        }
+    }
     Layout(
         modifier = modifier
             .scrollable(
@@ -412,35 +439,13 @@ internal fun SongPlayerPager(
                     }
                 }
             }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.type != PointerEventType.Scroll ||
-                            event.changes.any { it.isConsumed }
-                        ) continue
-                        val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                        if (delta != 0f) {
-                            wheelDirection = delta
-                            wheelGeneration++
-                        }
-                    }
-                }
-            },
+            .then(wheelSnapModifier),
         content = {
             Box { hero() }
             Box { bar() }
             Box(
                 Modifier.playerScrollFade { listAlpha.value }
-                    .then(if (listVisible) Modifier else Modifier.clearAndSetSemantics {}
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                                }
-                            }
-                        })
+                    .then(if (listVisible) Modifier else hiddenListTouchBlocker),
             ) {
                 if (listVisible || listMounted) list()
             }

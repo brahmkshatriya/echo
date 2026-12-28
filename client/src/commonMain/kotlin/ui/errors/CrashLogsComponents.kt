@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -480,7 +479,6 @@ private fun CrashFilterChip(
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CrashLogListCardContent(
     entry: CrashLogEntry,

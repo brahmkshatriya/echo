@@ -13,9 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
@@ -23,6 +21,7 @@ import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.ui.feed.ItemMoreBottomSheet
 import dev.brahmkshatriya.echo.app.ui.feed.MoreSheetTarget
 import dev.brahmkshatriya.echo.app.ui.player.components.MoreButton
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -116,7 +115,7 @@ class PlayerSkipNavigator(
     }
 
     private suspend fun finishSkipEntrance(entryId: Int) {
-        val reachedTarget = withTimeoutOrNull(1_500L) {
+        val reachedTarget = withTimeoutOrNull(1_500.milliseconds) {
             snapshotFlow { skipSettlementState(entryId) }.first { it != null }
         } == true
         if (reachedTarget) {
@@ -152,25 +151,20 @@ class PlayerSkipNavigator(
 }
 
 /**
- * Only fades and blurs pixels, never translates the page's pointer targets. Manual horizontal
- * swipes still use the normal pager slide transition.
+ * Only fades pixels on programmatic/button skips, never translates pointer targets or applies
+ * blur. Blur is reserved exclusively for manual horizontal swiping/scrolling in the pager.
  */
 fun Modifier.animatedSkipEntrance(
     navigator: PlayerSkipNavigator?,
     entryId: Int,
-    effectProgress: () -> Float = { 1f },
 ): Modifier = graphicsLayer {
     if (navigator?.enteringEntryId == entryId) {
-        // Fade on every skip, including when collapsed. Only blur is gated
-        // by sheet expansion so the mini-player remains sharp.
         val remaining = (1f - navigator.entryProgress).coerceIn(0f, 1f)
         alpha = 1f - remaining * 0.28f
-        val blur = 18.dp.toPx() * remaining * effectProgress().coerceIn(0f, 1f)
-        renderEffect = if (blur > 0.5f) BlurEffect(blur, blur, TileMode.Decal) else null
     } else {
         alpha = 1f
-        renderEffect = null
     }
+    renderEffect = null
 }
 
 @Composable

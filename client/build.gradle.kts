@@ -12,11 +12,14 @@ plugins {
     `maven-publish`
 }
 
-group = property("GROUP").toString() + ".client"
-version = property("VERSION").toString()
+group = property("GROUP").toString()
+version = providers.gradleProperty("VERSION")
+    .orElse(providers.environmentVariable("ECHO_APP_VERSION"))
+    .orElse("0.1.0")
+    .get()
 
 wasmtimeHost {
-    bundleComposeRuntime(projects.host, "files/echo/wasmtime/runtime")
+    bundleComposeRuntime(projects.host, "files/wasm")
 }
 
 kotlin {
@@ -67,7 +70,15 @@ kotlin {
 
         desktopNativeMain.dependencies {
             api(libs.compose.native.desktop)
+            implementation(libs.wasmtime.worker)
             implementation(libs.ktor.network)
+            implementation(libs.link.opener)
+        }
+
+        matching { it.name == "skiaTargetMain" }.configureEach {
+            dependencies {
+                implementation(libs.skiko.ganesh)
+            }
         }
 
         commonTest.dependencies {

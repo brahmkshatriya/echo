@@ -68,6 +68,7 @@ import dev.brahmkshatriya.echo.protocol.encodeStreamRequest
 import dev.brahmkshatriya.echo.protocol.encodeWire
 import dev.brahmkshatriya.echo.protocol.encodeWireRequest
 import dev.brahmkshatriya.echo.protocol.toModel
+import dev.brahmkshatriya.echo.sandbox.CrossExtensionCallStack
 import dev.brahmkshatriya.echo.sandbox.EchoCrossExtensionGuard
 import dev.brahmkshatriya.echo.sandbox.executeForwardedHttpRequest
 import dev.brahmkshatriya.echo.sandbox.normalizeEchoStoragePath
@@ -98,6 +99,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -121,6 +123,16 @@ public object CrossExtensionGuard {
         targetId: String,
         maxDepth: Int = MAX_CROSS_EXTENSION_DEPTH,
     ): List<String> = EchoCrossExtensionGuard.validateNextHop(currentStack, callerId, targetId, maxDepth)
+}
+
+public fun interface EchoWasmExtensionLoader {
+    public suspend fun load(
+        extensionId: String,
+        extensionName: String,
+        wasmBytes: ByteArray,
+        services: WasmtimeHostServices,
+        limits: WasmtimeLimits,
+    ): WasmtimeLoadedExtension<EchoWasmBridgeWasmtimeProxy>
 }
 
 public class EchoWasmHostConfig(
@@ -148,6 +160,7 @@ public class EchoWasmHostConfig(
     public val enforceWebViewPermissions: Boolean = true,
     public val enforceWebSocketPermissions: Boolean = true,
     public val enforceSocketPermissions: Boolean = true,
+    public val wasmExtensionLoader: EchoWasmExtensionLoader? = null,
 )
 
 private class WasmRemoteSeekableByteStream(
@@ -248,6 +261,9 @@ public class LoadedWasmEchoExtension internal constructor(
 
     internal suspend fun invokeRaw(request: ByteArray): ByteArray =
         loaded.api.invoke(request)
+
+    internal fun pauseExecutionDeadline(): AutoCloseable? =
+        loaded.pauseExecutionDeadline()
 
     private suspend inline fun <T> onWorker(crossinline block: suspend () -> T): T =
         withContext(Dispatchers.Default) { block() }
@@ -630,8 +646,7 @@ private class CrossExtensionStreamRegistry {
     }
 
     suspend fun isGranted(targetInstanceId: Long, streamHandle: Long): Boolean {
-        if (closed) return false
-        return lock.withLock {
+        return !closed && lock.withLock {
             !closed && (targetInstanceId to streamHandle) in grantedHandles
         }
     }
@@ -712,6 +727,7 @@ public class WasmExtensionManager(
     @Volatile
     private var extensions: Map<String, LoadedWasmEchoExtension> = emptyMap()
     private val loadingIds = hashSetOf<String>()
+    private val activeCrossExtensionCallers = mutableMapOf<String, MutableList<String>>()
     private var nextInstanceId: Long = 1L
     private val extensionStorageByScope = linkedMapOf<String, EchoStorage>()
     private val sharedStorageByPackage = linkedMapOf<String, EchoStorage>()
@@ -847,6 +863,10 @@ public class WasmExtensionManager(
         val packageScopeKey = "pkg:$safePackageId"
         val crossExtStreams = CrossExtensionStreamRegistry()
 
+        var callbackHandle: Long? = null
+        var loadedWasm: WasmtimeLoadedExtension<EchoWasmBridgeWasmtimeProxy>? = null
+        var loadedExt: LoadedWasmEchoExtension? = null
+
         val callbackHandler = WasmtimeHostResourceHandler { _, payload ->
             handleHostCallback(
                 manifest = manifest,
@@ -854,14 +874,11 @@ public class WasmExtensionManager(
                 extensionScopeKey = extensionScopeKey,
                 packageScopeKey = packageScopeKey,
                 permissionsProvider = permissionsProvider,
+                loadedWasmProvider = { loadedWasm },
                 crossExtStreams = crossExtStreams,
                 rawPayload = payload,
             )
         }
-
-        var callbackHandle: Long? = null
-        var loadedWasm: WasmtimeLoadedExtension<EchoWasmBridgeWasmtimeProxy>? = null
-        var loadedExt: LoadedWasmEchoExtension? = null
         try {
             val registeredCallbackHandle = remoteResources.register(
                 handler = callbackHandler,
@@ -899,7 +916,13 @@ public class WasmExtensionManager(
             )
 
             val wasm = withContext(Dispatchers.Default) {
-                loadWasmtimeExtension(
+                config.wasmExtensionLoader?.load(
+                    extensionId = extId,
+                    extensionName = entry.name,
+                    wasmBytes = wasmBytes,
+                    services = hostServices,
+                    limits = config.limits,
+                ) ?: loadWasmtimeExtension(
                     wasm = wasmBytes,
                     runtime = config.runtime,
                     manifest = null,
@@ -963,7 +986,7 @@ public class WasmExtensionManager(
                 if (closed) {
                     true
                 } else {
-                    extensions = extensions + (extId to ext)
+                    extensions += (extId to ext)
                     if (closed) {
                         extensions = emptyMap()
                         true
@@ -1028,6 +1051,7 @@ public class WasmExtensionManager(
         extensionScopeKey: String,
         packageScopeKey: String,
         permissionsProvider: () -> EchoEffectivePermissions,
+        loadedWasmProvider: () -> WasmtimeLoadedExtension<EchoWasmBridgeWasmtimeProxy>?,
         crossExtStreams: CrossExtensionStreamRegistry,
         rawPayload: ByteArray,
     ): ByteArray = try {
@@ -1038,6 +1062,7 @@ public class WasmExtensionManager(
             extensionScopeKey = extensionScopeKey,
             packageScopeKey = packageScopeKey,
             permissionsProvider = permissionsProvider,
+            loadedWasmProvider = loadedWasmProvider,
             crossExtStreams = crossExtStreams,
             req = req,
         )
@@ -1057,6 +1082,7 @@ public class WasmExtensionManager(
         extensionScopeKey: String,
         packageScopeKey: String,
         permissionsProvider: () -> EchoEffectivePermissions,
+        loadedWasmProvider: () -> WasmtimeLoadedExtension<EchoWasmBridgeWasmtimeProxy>?,
         crossExtStreams: CrossExtensionStreamRegistry,
         req: EchoHostCallbackRequest,
     ): ByteArray {
@@ -1143,10 +1169,20 @@ public class WasmExtensionManager(
                 encodeWire(requireStorage(req.shared).list(req.area, cleanDir))
             }
             is EchoHostCallbackRequest.MessageShow -> {
-                encodeWire(config.messageSink.show(entry.id, req.text, req.actionLabel))
+                val actionClicked = withPausedExecutionDeadline(entry.id, loadedWasmProvider()) {
+                    config.messageSink.show(entry.id, req.text, req.actionLabel)
+                }
+                encodeWire(actionClicked)
             }
             is EchoHostCallbackRequest.WebViewRun -> {
-                encodeWire(handleWebViewRun(entry, permissionsProvider(), req.task))
+                val result = if (req.task.interactive) {
+                    withPausedExecutionDeadline(entry.id, loadedWasmProvider()) {
+                        handleWebViewRun(entry, permissionsProvider(), req.task)
+                    }
+                } else {
+                    handleWebViewRun(entry, permissionsProvider(), req.task)
+                }
+                encodeWire(result)
             }
             EchoHostCallbackRequest.ExtList -> {
                 encodeWire(visibleRemoteExtensions(entry, permissionsProvider()))
@@ -1187,6 +1223,58 @@ public class WasmExtensionManager(
                 ByteArray(0)
             }
         }
+    }
+
+    private suspend fun <T> withPausedExecutionDeadline(
+        extensionId: String,
+        currentLoadedWasm: WasmtimeLoadedExtension<EchoWasmBridgeWasmtimeProxy>?,
+        block: suspend () -> T,
+    ): T {
+        val handles = pauseExtensionChainDeadlines(extensionId, currentLoadedWasm)
+        return try {
+            block()
+        } finally {
+            handles.forEach { handle ->
+                try {
+                    handle.close()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private suspend fun pauseExtensionChainDeadlines(
+        extensionId: String,
+        currentLoadedWasm: WasmtimeLoadedExtension<EchoWasmBridgeWasmtimeProxy>?,
+    ): List<AutoCloseable> {
+        val contextCallers = currentCoroutineContext()[CrossExtensionCallStack]?.stack.orEmpty()
+        val targetIds = lock.withLock {
+            val ids = linkedSetOf(extensionId)
+            ids.addAll(contextCallers)
+            val queue = ArrayDeque(ids)
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                val upstream = activeCrossExtensionCallers[current].orEmpty()
+                for (callerId in upstream) {
+                    if (ids.add(callerId)) queue.addLast(callerId)
+                }
+            }
+            ids
+        }
+        val handles = mutableListOf<AutoCloseable>()
+        var pausedCurrent = false
+        val snapshot = extensions
+        for (id in targetIds) {
+            val loaded = snapshot[id]
+            if (loaded != null) {
+                loaded.pauseExecutionDeadline()?.let { handles += it }
+                if (id == extensionId) pausedCurrent = true
+            }
+        }
+        if (!pausedCurrent && currentLoadedWasm != null) {
+            currentLoadedWasm.pauseExecutionDeadline()?.let { handles += it }
+        }
+        return handles
     }
 
     private suspend fun handleWebViewRun(
@@ -1243,8 +1331,23 @@ public class WasmExtensionManager(
         } catch (_: Throwable) {
             false
         }
-        val envelopeBytes = EchoCrossExtensionGuard.withCrossExtensionHop(entry.id, target.info.id) {
-            target.invokeRaw(req.request)
+        lock.withLock {
+            activeCrossExtensionCallers.getOrPut(target.info.id) { mutableListOf() }.add(entry.id)
+        }
+        val envelopeBytes = try {
+            EchoCrossExtensionGuard.withCrossExtensionHop(entry.id, target.info.id) {
+                target.invokeRaw(req.request)
+            }
+        } finally {
+            withContext(NonCancellable) {
+                lock.withLock {
+                    val callers = activeCrossExtensionCallers[target.info.id]
+                    callers?.remove(entry.id)
+                    if (callers != null && callers.isEmpty()) {
+                        activeCrossExtensionCallers.remove(target.info.id)
+                    }
+                }
+            }
         }
         if (isTrackStream) {
             grantReturnedRawStreams(crossExtStreams, target.instanceId, envelopeBytes)
@@ -1443,21 +1546,21 @@ public class WasmExtensionManager(
                 if (!sameOriginForCredentials(currentUrl, nextUrl)) {
                     baseHeaders = stripCrossOriginHeaders(baseHeaders)
                 }
-                val (nextMethod, nextBody, stripContentType) = nextRedirectRequest(statusCode, currentMethod, currentBody)
-                if (stripContentType) {
-                    baseHeaders = baseHeaders.filterNot { (name, _) ->
+                val redirect = nextRedirectRequest(statusCode, currentMethod, currentBody)
+                if (redirect.third) {
+                    baseHeaders = baseHeaders.filterNot { [name, _] ->
                         name.equals(HttpHeaders.ContentType, ignoreCase = true)
                     }
                 }
                 currentUrl = nextUrl
-                currentMethod = nextMethod
-                currentBody = nextBody
+                currentMethod = redirect.first
+                currentBody = redirect.second
                 continue
             }
             val bodyBytes = response.readBoundedBodyBytes(maxResponseBytes)
             return WasmtimeHttpResponse(
                 statusCode = statusCode,
-                headers = response.headers.entries().flatMap { (name, values) ->
+                headers = response.headers.entries().flatMap { [name, values] ->
                     values.map { value -> WasmtimeHttpHeader(name, value) }
                 },
                 body = bodyBytes,
@@ -1504,7 +1607,7 @@ public class WasmExtensionManager(
     }
 
     private fun stripCrossOriginHeaders(headers: List<Pair<String, String>>): List<Pair<String, String>> =
-        headers.filterNot { (name, _) ->
+        headers.filterNot { [name, _] ->
             name.equals(HttpHeaders.Authorization, ignoreCase = true) ||
                 name.equals(HttpHeaders.ProxyAuthorization, ignoreCase = true) ||
                 name.equals(HttpHeaders.Cookie, ignoreCase = true)

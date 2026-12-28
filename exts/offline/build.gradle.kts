@@ -1,5 +1,3 @@
-import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
-
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.kotlinxSerialization)
@@ -26,7 +24,6 @@ kotlin {
     desktopNative()
     iosArm64()
 
-    @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         browser()
     }

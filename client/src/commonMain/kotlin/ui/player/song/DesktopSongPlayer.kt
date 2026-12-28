@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.ButtonGroupScope
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -289,6 +290,23 @@ internal fun DesktopPlayerBottomBar(
     content: @Composable () -> Unit,
 ) {
     val showKineticShapes = presentation.mode == PlayerPresentationMode.Kinetic
+    val tickerItem: ButtonGroupScope.() -> Unit = {
+        customItem(
+            {
+                Box(Modifier.weight(1f).height(playerBottomBarControlSize)) { content() }
+            },
+            { menu ->
+                DropdownMenuItem(
+                    text = { Text("Lyrics") },
+                    enabled = interactive,
+                    onClick = {
+                        menu.dismiss()
+                        onTickerClick()
+                    },
+                )
+            },
+        )
+    }
     PlayerIconButtonGroup(
         buttons = listOf(
             DesktopPlayerTab.Info to Res.drawable.ic_info,
@@ -308,22 +326,6 @@ internal fun DesktopPlayerBottomBar(
         modifier = modifier.height(playerBottomBarHeight)
             .padding(horizontal = PlayerQueueRowHorizontalPadding, vertical = 8.dp)
             .selectableGroup(),
-        middleItem = {
-            customItem(
-                {
-                    Box(Modifier.weight(1f).height(playerBottomBarControlSize)) { content() }
-                },
-                { menu ->
-                    DropdownMenuItem(
-                        text = { Text("Lyrics") },
-                        enabled = interactive,
-                        onClick = {
-                            menu.dismiss()
-                            onTickerClick()
-                        },
-                    )
-                },
-            )
-        },
+        middleItem = tickerItem,
     )
 }

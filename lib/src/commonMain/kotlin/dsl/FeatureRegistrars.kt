@@ -26,7 +26,7 @@ import dev.brahmkshatriya.echo.models.WebProfile
 import dev.brahmkshatriya.echo.models.WebViewResult
 import dev.brahmkshatriya.echo.models.WebViewTask
 
-private fun <T : Any> requireDeclared(
+internal fun <T : Any> requireDeclared(
     value: T?,
     dslErrors: MutableList<String>,
     errorMessage: String,

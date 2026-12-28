@@ -1,5 +1,8 @@
 package dev.brahmkshatriya.echo.app.ui.components
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.mikepenz.hypnoticcanvas.RuntimeEffect
 import com.mikepenz.hypnoticcanvas.shaders.Shader
@@ -60,6 +63,8 @@ internal class WavyGrainyShader(
     )
     internal var grainIntensity = grainIntensity
         private set
+    internal var materialVersion by mutableIntStateOf(0)
+        private set
 
     internal fun updateMotion(motion: DeviceMotion, deltaSeconds: Float, beatLevel: Float) {
         flow.update(motion, deltaSeconds, beatLevel)
@@ -118,6 +123,15 @@ internal class WavyGrainyShader(
         vividPaletteFlow: Boolean = this.vividPaletteFlow,
         tones: FluidToneRange? = this.tones,
     ) {
+        val changed =
+            this.colorA != colorA ||
+                this.colorB != colorB ||
+                this.colorC != colorC ||
+                this.grainIntensity != grainIntensity ||
+                this.artworkGrade != artworkGrade ||
+                this.vividPaletteFlow != vividPaletteFlow ||
+                this.tones != tones
+        if (!changed) return
         this.colorA = colorA
         this.colorB = colorB
         this.colorC = colorC
@@ -125,6 +139,7 @@ internal class WavyGrainyShader(
         this.artworkGrade = artworkGrade
         this.vividPaletteFlow = vividPaletteFlow
         this.tones = tones
+        materialVersion++
         val runtimeEffect = this.runtimeEffect ?: return
         applyMaterialUniforms(runtimeEffect)
     }

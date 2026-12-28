@@ -503,7 +503,7 @@ internal class SearchViewModel(
 
 private val SearchDefaultButtons = FeedButtons.None
 
-private fun searchDataSource(
+internal fun searchDataSource(
     handle: EchoExtensionHandle,
     query: String,
 ): HandleFeedDataSource = HandleFeedDataSource(

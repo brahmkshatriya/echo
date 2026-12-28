@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.ui.shortcuts.mouseModalBackNavigation
 import kotlin.math.roundToInt
 
 /**
@@ -97,7 +98,9 @@ internal fun EchoModalBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        modifier = modifier.clampSheetBottomWhileSettling(sheetState, settleClampState),
+        modifier = modifier
+            .mouseModalBackNavigation(dismissEnabled = properties.shouldDismissOnBackPress)
+            .clampSheetBottomWhileSettling(sheetState, settleClampState),
         sheetState = sheetState,
         sheetMaxWidth = sheetMaxWidth,
         sheetGesturesEnabled = sheetGesturesEnabled,

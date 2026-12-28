@@ -1,7 +1,9 @@
 package dev.brahmkshatriya.echo.app.errors
 
 import dev.brahmkshatriya.echo.app.platform.ECHO_APP_NAME
+import dev.brahmkshatriya.echo.app.platform.ECHO_SDK_VERSION
 import dev.brahmkshatriya.echo.app.platform.currentEpochMillis
+import dev.brahmkshatriya.echo.app.platform.getPlatform
 import dev.brahmkshatriya.echo.app.storage.CrashLogEntry
 import dev.brahmkshatriya.echo.app.storage.CrashLogSource
 import dev.brahmkshatriya.echo.app.ui.errors.ErrorDetailsRequest
@@ -100,7 +102,10 @@ internal fun CrashLogEntry.sourceDisplayName(resolvedExtensionName: String? = nu
             ?: "Extension"
     }
 
-internal fun CrashLogEntry.toErrorDetailsRequest(resolvedExtensionName: String? = null): ErrorDetailsRequest {
+internal fun CrashLogEntry.toErrorDetailsRequest(
+    resolvedExtensionName: String? = null,
+    resolvedExtensionSdkVersion: String? = null,
+): ErrorDetailsRequest {
     val timeLabel = formatUtcIsoTimestamp(createdAtMs)
     val baseSubtitle = subtitle?.takeIf(String::isNotBlank)
         ?: when (source) {
@@ -117,7 +122,7 @@ internal fun CrashLogEntry.toErrorDetailsRequest(resolvedExtensionName: String? 
     return ErrorDetailsRequest(
         header = header,
         title = title,
-        details = formatCrashLogDocument(this, resolvedExtensionName),
+        details = formatCrashLogDocument(this, resolvedExtensionName, resolvedExtensionSdkVersion),
         subtitle = combinedSubtitle,
     )
 }
@@ -125,19 +130,26 @@ internal fun CrashLogEntry.toErrorDetailsRequest(resolvedExtensionName: String? 
 internal fun formatCrashLogDocument(
     entry: CrashLogEntry,
     resolvedExtensionName: String? = null,
+    resolvedExtensionSdkVersion: String? = null,
 ): String = buildString {
     appendLine("Crash Log #${entry.id}")
     appendLine("Timestamp: ${formatUtcIsoTimestamp(entry.createdAtMs)}")
     appendLine("Source: ${entry.source.label}")
     appendLine("Category: ${entry.kind.label}")
+    appendLine("App: $ECHO_APP_NAME ${entry.appVersion}")
+    appendLine("SDK: $ECHO_SDK_VERSION")
+    appendLine("Platform: ${entry.platform}")
+    appendLine("Device: ${getPlatform().deviceName}")
     if (entry.source == CrashLogSource.Extension || !entry.extensionId.isNullOrBlank()) {
         val name = entry.sourceDisplayName(resolvedExtensionName)
         val idPart = entry.extensionId?.let { " ($it)" }.orEmpty()
         val versionPart = entry.extensionVersion?.takeIf(String::isNotBlank)?.let { " v$it" }.orEmpty()
         appendLine("Extension: $name$idPart$versionPart")
+        val extSdk = resolvedExtensionSdkVersion?.trim()?.takeIf(String::isNotEmpty)
+        if (extSdk != null && !extSdk.equals(ECHO_SDK_VERSION, ignoreCase = true)) {
+            appendLine("Extension SDK: $extSdk")
+        }
     }
-    appendLine("App: $ECHO_APP_NAME ${entry.appVersion}")
-    appendLine("Platform: ${entry.platform}")
     appendLine("Header: ${entry.header}")
     appendLine("Title: ${entry.title}")
     entry.subtitle?.takeIf(String::isNotBlank)?.let { appendLine("Context: $it") }
@@ -153,7 +165,12 @@ internal fun extractCrashPreviewLine(entry: CrashLogEntry): String? {
         .filter { it.isNotEmpty() }
     for (line in lines) {
         if (line.equals(normalizedTitle, ignoreCase = true)) continue
+        if (line.startsWith("App:", ignoreCase = true)) continue
+        if (line.startsWith("SDK:", ignoreCase = true)) continue
+        if (line.startsWith("Platform:", ignoreCase = true)) continue
+        if (line.startsWith("Device:", ignoreCase = true)) continue
         if (line.startsWith("Extension:", ignoreCase = true)) continue
+        if (line.startsWith("Extension SDK:", ignoreCase = true)) continue
         if (line.startsWith("Timestamp:", ignoreCase = true)) continue
         return line
     }

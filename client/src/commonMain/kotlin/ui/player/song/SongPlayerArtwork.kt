@@ -124,6 +124,7 @@ internal fun SongPlayerArtwork(
     expandedAlpha: () -> Float,
     onClick: () -> Unit,
     desktop: Boolean = false,
+    passThroughCover: Boolean = false,
 ) {
     val sheet = LocalPlayerSheet.current
     val coverMaxSize = (if (desktop) MAX_DESKTOP_SONG_COVER_SIZE else MAX_PLAYER_ARTWORK_SIZE).dp
@@ -193,12 +194,19 @@ internal fun SongPlayerArtwork(
             } else expanded
         }
     }
-    val interactive by remember(sheet, expandedAlpha, compact, coverAvailable, shareMiniPlayer) {
+    val interactive by remember(
+        sheet,
+        expandedAlpha,
+        compact,
+        coverAvailable,
+        shareMiniPlayer,
+        passThroughCover,
+    ) {
         derivedStateOf {
             val expansion = sheet?.progressState?.value ?: 1f
             (shareMiniPlayer && expansion <= 0.1f) ||
-                    (expansion > 0.9f && expandedAlpha() > 0.5f && currentHeroAtTop() &&
-                            (compact || coverAvailable))
+                (expansion > 0.9f && expandedAlpha() > 0.5f && currentHeroAtTop() &&
+                    (compact || (coverAvailable && !passThroughCover)))
         }
     }
     val clickModifier = if (interactive) Modifier.clickable {

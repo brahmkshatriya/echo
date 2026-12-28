@@ -222,7 +222,7 @@ class ExtensionComponent(
         resolveDefaultWebViewRequester = {
             extensions.firstOrNull { Capability.Auth in it.capabilities }?.id ?: "extension"
         },
-        onRunWebView = { extId, task -> nativeHost.runInteractiveWebView(extId, task) },
+        onRunWebView = { extId, task -> nativeHost.runWebView(extId, task) },
         onShowMessage = { extId, text, actionLabel -> nativeHost.showExtensionSnackbar(extId, text, actionLabel) },
         onEmitEvent = { extId, event -> nativeHost.emitExtensionEvent(extId, event) },
     )
@@ -301,6 +301,9 @@ class ExtensionComponent(
 
     val activeWebViewRequest: ActiveWebViewRequest?
         get() = nativeHost.activeWebViewRequest
+
+    val backgroundWebViewRequests: SnapshotStateList<ActiveWebViewRequest>
+        get() = nativeHost.backgroundWebViewRequests
 
     val extensionSearchHistory: List<String>
         get() = registryStore.extensionSearchHistory

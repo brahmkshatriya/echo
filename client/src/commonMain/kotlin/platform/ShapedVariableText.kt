@@ -8,10 +8,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
@@ -191,24 +193,48 @@ fun ShapedVariableText(
                     }
                 }
                 if (halo != null && halo.strength > 0f) {
-                    val haloColor = halo.color.takeOrElse { color }
-                    val from = (halo.startPosition - start).coerceIn(0, value.length)
-                    val to = (halo.endPositionExclusive - start).coerceIn(from, value.length)
-                    if (to > from) {
-                        val bounds = layout.getPathForRange(from, to).getBounds()
-                        val radius = baseStyle.fontSize.toPx() * 0.18f * halo.strength
-                        clipRect(
-                            origin.x + bounds.left - radius, origin.y + bounds.top - radius,
-                            origin.x + bounds.right + radius, origin.y + bounds.bottom + radius
-                        ) {
-                            drawText(
-                                layout, haloColor, topLeft = origin, alpha = halo.strength * 0.4f,
-                                shadow = Shadow(haloColor, blurRadius = radius)
-                            )
-                        }
-                    }
+                    drawShapedTextHalo(
+                        layout = layout,
+                        origin = origin,
+                        start = start,
+                        valueLength = value.length,
+                        fallbackColor = color,
+                        halo = halo,
+                        fontSizePx = baseStyle.fontSize.toPx(),
+                    )
                 }
             }
         }
+    }
+}
+
+private fun DrawScope.drawShapedTextHalo(
+    layout: TextLayoutResult,
+    origin: Offset,
+    start: Int,
+    valueLength: Int,
+    fallbackColor: Color,
+    halo: LyricsBloom,
+    fontSizePx: Float,
+) {
+    val haloColor = halo.color.takeOrElse { fallbackColor }
+    val from = (halo.startPosition - start).coerceIn(0, valueLength)
+    val to = (halo.endPositionExclusive - start).coerceIn(from, valueLength)
+    if (to <= from) return
+    val bounds = layout.getPathForRange(from, to).getBounds()
+    val radius = fontSizePx * 0.18f * halo.strength
+    clipRect(
+        origin.x + bounds.left - radius,
+        origin.y + bounds.top - radius,
+        origin.x + bounds.right + radius,
+        origin.y + bounds.bottom + radius,
+    ) {
+        drawText(
+            layout,
+            haloColor,
+            topLeft = origin,
+            alpha = halo.strength * 0.4f,
+            shadow = Shadow(haloColor, blurRadius = radius),
+        )
     }
 }

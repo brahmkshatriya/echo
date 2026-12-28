@@ -9,10 +9,6 @@ import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.readLine
 import io.ktor.utils.io.writeStringUtf8
-import kotlin.concurrent.Volatile
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,11 +18,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.posix.getpid
+import kotlin.concurrent.Volatile
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 internal const val DESKTOP_LINK_IPC_FILE: String = "echo-link-ipc.lock"
 
 sealed interface DesktopIpcCommand {
     data class OpenUrl(val url: String) : DesktopIpcCommand
+    data class PlayFiles(val paths: List<String>) : DesktopIpcCommand
     data class Install(val target: String) : DesktopIpcCommand
     data class Uninstall(val idOrPackageId: String) : DesktopIpcCommand
     data object ListExtensions : DesktopIpcCommand
@@ -50,8 +51,12 @@ object DesktopLinkIpc {
 
     suspend fun tryForwardUrl(url: String): Boolean {
         val cleanUrl = url.trim()
-        if (cleanUrl.isEmpty()) return false
-        return trySendCommand(DesktopIpcCommand.OpenUrl(cleanUrl)) is DesktopIpcResponse.Ok
+        return cleanUrl.isNotEmpty() && trySendCommand(DesktopIpcCommand.OpenUrl(cleanUrl)) is DesktopIpcResponse.Ok
+    }
+
+    suspend fun tryForwardPlayFiles(paths: List<String>): Boolean {
+        val cleanPaths = paths.map(String::trim).filter(String::isNotEmpty)
+        return cleanPaths.isNotEmpty() && trySendCommand(DesktopIpcCommand.PlayFiles(cleanPaths)) is DesktopIpcResponse.Ok
     }
 
     suspend fun trySendCommand(
@@ -185,7 +190,10 @@ private fun readLock(): Pair<Int, String>? {
 
 private fun defaultTimeoutFor(command: DesktopIpcCommand): Duration = when (command) {
     is DesktopIpcCommand.Install, is DesktopIpcCommand.Uninstall -> 120.seconds
-    is DesktopIpcCommand.ListExtensions, is DesktopIpcCommand.OpenUrl, DesktopIpcCommand.ShowWindow -> 5.seconds
+    is DesktopIpcCommand.ListExtensions,
+    is DesktopIpcCommand.OpenUrl,
+    is DesktopIpcCommand.PlayFiles,
+    DesktopIpcCommand.ShowWindow -> 5.seconds
 }
 
 private fun escapeIpcField(value: String): String = buildString(value.length) {
@@ -225,6 +233,8 @@ private fun unescapeIpcField(value: String): String = buildString(value.length) 
 
 private fun encodeCommand(token: String, command: DesktopIpcCommand): String = when (command) {
     is DesktopIpcCommand.OpenUrl -> "$token\tURL\t${escapeIpcField(command.url)}"
+    is DesktopIpcCommand.PlayFiles ->
+        "$token\tPLAY\t${command.paths.joinToString("\t", transform = ::escapeIpcField)}"
     is DesktopIpcCommand.Install -> "$token\tINSTALL\t${escapeIpcField(command.target)}"
     is DesktopIpcCommand.Uninstall -> "$token\tUNINSTALL\t${escapeIpcField(command.idOrPackageId)}"
     DesktopIpcCommand.ListExtensions -> "$token\tLIST"
@@ -238,6 +248,11 @@ private fun decodeCommand(line: String, expectedToken: String): DesktopIpcComman
     val payload = parts.getOrNull(2)?.let(::unescapeIpcField)?.trim().orEmpty()
     return when (verb) {
         "URL" -> payload.takeIf(String::isNotEmpty)?.let(DesktopIpcCommand::OpenUrl)
+        "PLAY" -> parts.drop(2)
+            .map { unescapeIpcField(it).trim() }
+            .filter(String::isNotEmpty)
+            .takeIf(List<String>::isNotEmpty)
+            ?.let(DesktopIpcCommand::PlayFiles)
         "INSTALL" -> payload.takeIf(String::isNotEmpty)?.let(DesktopIpcCommand::Install)
         "UNINSTALL" -> payload.takeIf(String::isNotEmpty)?.let(DesktopIpcCommand::Uninstall)
         "LIST" -> DesktopIpcCommand.ListExtensions

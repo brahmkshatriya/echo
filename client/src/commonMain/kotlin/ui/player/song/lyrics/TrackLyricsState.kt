@@ -95,17 +95,18 @@ internal fun rememberTrackLyricsState(
     fun startSearchJob(block: suspend () -> Unit) {
         searchJobHolder.job?.cancel()
         isSearching = true
-        lateinit var currentJob: Job
-        currentJob = scope.launch(start = CoroutineStart.LAZY) {
+        var currentJobRef: Job? = null
+        val currentJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 block()
             } finally {
-                if (searchJobHolder.job === currentJob) {
+                if (searchJobHolder.job === currentJobRef) {
                     searchJobHolder.job = null
                     isSearching = false
                 }
             }
         }
+        currentJobRef = currentJob
         searchJobHolder.job = currentJob
         currentJob.start()
     }

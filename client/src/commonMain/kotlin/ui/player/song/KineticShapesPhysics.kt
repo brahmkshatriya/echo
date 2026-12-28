@@ -274,7 +274,7 @@ class KineticShapeBody(
     }
 }
 
-private class ShapeContact(
+internal class ShapeContact(
     var nx: Float = 0f,
     var ny: Float = 0f,
     var depth: Float = 0f,
@@ -282,7 +282,7 @@ private class ShapeContact(
     var py: Float = 0f,
 )
 
-private fun contact(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact): Boolean {
+internal fun contact(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact): Boolean {
     if (a.maxX < b.minX || a.minX > b.maxX || a.maxY < b.minY || a.minY > b.maxY) return false
     val dx = b.x - a.x
     val dy = b.y - a.y
@@ -357,7 +357,7 @@ private fun contact(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact)
     return true
 }
 
-private fun resolve(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact, dp: Float) {
+internal fun resolve(a: KineticShapeBody, b: KineticShapeBody, hit: ShapeContact, dp: Float) {
     val sumMass = a.inverseMass + b.inverseMass
     val correction = (hit.depth - 0.03f * dp).coerceAtLeast(0f) * 0.92f / sumMass
     a.translateBy(-hit.nx * correction * a.inverseMass, -hit.ny * correction * a.inverseMass)

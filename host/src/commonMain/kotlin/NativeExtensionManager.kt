@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-public const val ECHO_NATIVE_ABI_VERSION: String = "echo-0.0.1-kt2.5.0-cmp1.14.0"
+public const val ECHO_NATIVE_ABI_VERSION: String = "echo-0.1.0-kt2.5.0-cmp1.14.0"
 
 public sealed interface AbiCompatibilityResult {
     public data object Compatible : AbiCompatibilityResult

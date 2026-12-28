@@ -35,11 +35,25 @@ import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.asException
 import dev.brahmkshatriya.echo.models.extractTracks
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal const val SHUFFLE_MIN_TRACK_COUNT = 1_000
+private const val SHUFFLE_LOADING_SNACKBAR_DELAY_MS = 2_000L
+private const val MAX_SHUFFLE_PAGES = 200
+private const val MAX_CONSECUTIVE_EMPTY_SHUFFLE_PAGES = 4
+
+data class SeededTrackPage(
+    val initialTracks: List<Track>,
+    val nextCursor: String?,
+    val loadPage: (suspend (cursor: String) -> FeedPage<Track>)?,
+)
 
 val LocalExtensionPlaybackBridge = staticCompositionLocalOf<ExtensionPlaybackBridge> {
     error("The app entry point must provide an extension playback bridge")
@@ -140,6 +154,10 @@ class ExtensionPlaybackBridge(
 
     suspend fun handlePlaybackResumption(forPlayback: Boolean): PlaybackResumptionSnapshot? =
         persistence.handlePlaybackResumption(forPlayback)
+
+    suspend fun ensureReadyForPlayback() {
+        persistence.ensureReadyForPlayback()
+    }
 
     /**
      * Converts a domain [Track] into a lazy [PlayableMedia] whose actual stream URI is resolved
@@ -307,6 +325,9 @@ class ExtensionPlaybackBridge(
     /**
      * Loads the first non-empty page from [loadPage], starts playback immediately, and registers
      * a lazy queue pager to append subsequent pages automatically as the queue nears its end.
+     *
+     * When [shuffle] is `true`, collects up to at least [SHUFFLE_MIN_TRACK_COUNT] tracks before
+     * shuffling so the shuffled queue spans more than just the first page.
      */
     suspend fun playPagedTracks(
         extensionId: String,
@@ -317,7 +338,16 @@ class ExtensionPlaybackBridge(
         loadPage: suspend (cursor: String?) -> FeedPage<Track>,
     ): Result<Unit> = runDetached {
         runCatchingNonCancellation {
-            val firstPage = loadFirstNonEmptyTrackPage(loadPage)
+            val firstPage = if (shuffle) {
+                loadTrackPagesForShuffle(
+                    initialTracks = emptyList(),
+                    initialNextCursor = null,
+                    loadFirst = true,
+                    loadPage = loadPage,
+                )
+            } else {
+                loadFirstNonEmptyTrackPage(loadPage)
+            }
             require(firstPage.items.isNotEmpty()) { "'$queueTitle' returned no playable tracks" }
             withContext(extensions.uiDispatcher) {
                 applyFirstPagedTracksOnUi(
@@ -328,6 +358,54 @@ class ExtensionPlaybackBridge(
                     source = source,
                     firstPage = firstPage,
                     loadPage = loadPage,
+                )
+            }
+        }
+    }
+
+    /**
+     * Starts playback from an already-loaded feed seed, paginating further up to at least
+     * [SHUFFLE_MIN_TRACK_COUNT] tracks when [shuffle] is enabled and [seed] has more pages.
+     */
+    suspend fun playSeededTracks(
+        extensionId: String,
+        seed: SeededTrackPage,
+        queueTitle: String,
+        shuffle: Boolean = false,
+        startIndex: Int = 0,
+        source: QueueSource? = null,
+    ): Result<Unit> = runDetached {
+        runCatchingNonCancellation {
+            val loader = seed.loadPage
+            val resolvedPage = if (
+                shuffle &&
+                loader != null &&
+                seed.nextCursor != null &&
+                seed.initialTracks.size < SHUFFLE_MIN_TRACK_COUNT
+            ) {
+                loadTrackPagesForShuffle(
+                    initialTracks = seed.initialTracks,
+                    initialNextCursor = seed.nextCursor,
+                    loadFirst = false,
+                    loadPage = { cursor ->
+                        if (cursor == null) FeedPage(emptyList(), null) else loader(cursor)
+                    },
+                )
+            } else {
+                FeedPage(items = seed.initialTracks, nextCursor = seed.nextCursor)
+            }
+            require(resolvedPage.items.isNotEmpty()) { "'$queueTitle' returned no playable tracks" }
+            withContext(extensions.uiDispatcher) {
+                applyFirstPagedTracksOnUi(
+                    extensionId = extensionId,
+                    queueTitle = queueTitle,
+                    shuffle = shuffle,
+                    startIndex = startIndex,
+                    source = source,
+                    firstPage = resolvedPage,
+                    loadPage = { cursor ->
+                        if (cursor == null || loader == null) FeedPage(emptyList(), null) else loader(cursor)
+                    },
                 )
             }
         }
@@ -708,6 +786,51 @@ class ExtensionPlaybackBridge(
             if (e.error == EchoError.NotSupported) null else throw e
         }
         return page?.items.orEmpty().extractTracks()
+    }
+
+    private suspend fun loadTrackPagesForShuffle(
+        initialTracks: List<Track>,
+        initialNextCursor: String?,
+        loadFirst: Boolean,
+        loadPage: suspend (cursor: String?) -> FeedPage<Track>,
+    ): FeedPage<Track> = coroutineScope {
+        val loadingNoticeJob = launch {
+            delay(SHUFFLE_LOADING_SNACKBAR_DELAY_MS.milliseconds)
+            extensions.postMessage("echo", "Loading tracks to shuffle…")
+        }
+        try {
+            val collected = ArrayList<Track>(initialTracks.size.coerceAtLeast(64))
+            collected.addAll(initialTracks)
+            val seenCursors = HashSet<String>()
+            var cursor: String? = initialNextCursor
+            var shouldFetchFirst = loadFirst
+            var pagesLoaded = 0
+            var consecutiveEmpty = 0
+
+            while (collected.size < SHUFFLE_MIN_TRACK_COUNT && pagesLoaded < MAX_SHUFFLE_PAGES) {
+                if (!shouldFetchFirst && cursor == null) break
+                val requestCursor = if (shouldFetchFirst) null else cursor
+                shouldFetchFirst = false
+                if (requestCursor != null && !seenCursors.add(requestCursor)) {
+                    cursor = null
+                    break
+                }
+                val page = loadPage(requestCursor)
+                pagesLoaded++
+                if (page.items.isEmpty()) {
+                    consecutiveEmpty++
+                } else {
+                    consecutiveEmpty = 0
+                    collected.addAll(page.items)
+                }
+                val next = page.nextCursor?.takeIf { it.isNotBlank() && it != requestCursor }
+                cursor = next
+                if (next == null || consecutiveEmpty >= MAX_CONSECUTIVE_EMPTY_SHUFFLE_PAGES) break
+            }
+            FeedPage(items = collected, nextCursor = cursor)
+        } finally {
+            loadingNoticeJob.cancel()
+        }
     }
 
     private suspend fun loadFirstNonEmptyTrackPage(

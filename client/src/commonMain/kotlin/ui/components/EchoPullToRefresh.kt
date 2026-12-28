@@ -471,7 +471,7 @@ private class PullToRefreshAnimationJobs {
     var hoverJob: Job? = null
 }
 
-private fun anchorListTopIfNeeded(state: EchoPullToRefreshState, list: LazyListState?) {
+internal fun anchorListTopIfNeeded(state: EchoPullToRefreshState, list: LazyListState?) {
     if (list == null) return
     val topIndex = if (state.isInlineSlotActive) 1 else 0
     if (list.firstVisibleItemIndex <= topIndex && list.firstVisibleItemScrollOffset == 0) {
@@ -479,7 +479,7 @@ private fun anchorListTopIfNeeded(state: EchoPullToRefreshState, list: LazyListS
     }
 }
 
-private fun updateDragMeasurements(
+internal fun updateDragMeasurements(
     state: EchoPullToRefreshState,
     thresholdPx: Float,
     inlineHeightPx: Float,
@@ -909,7 +909,7 @@ private fun GraphicsLayerScope.applyPullToRefreshIndicatorTransform(
 }
 
 @Composable
-private fun EchoPullToRefreshInlineSpacer(
+internal fun EchoPullToRefreshInlineSpacer(
     state: EchoPullToRefreshState,
 ) {
     DisposableEffect(state) {
@@ -983,16 +983,15 @@ private fun Modifier.trackPullToRefreshInputType(allowTouchPull: BooleanArray): 
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                when (event.type) {
-                    PointerEventType.Scroll,
-                    PointerEventType.PanStart,
-                    PointerEventType.PanMove,
-                    PointerEventType.PanEnd -> allowTouchPull[0] = false
-                    else -> {
-                        val pressed = event.changes.firstOrNull { it.pressed }
-                        if (pressed != null) {
-                            allowTouchPull[0] = pressed.type != PointerType.Mouse
-                        }
+                val isScrollOrPan = event.type == PointerEventType.Scroll ||
+                    event.type == PointerEventType.PanStart ||
+                    event.type == PointerEventType.PanMove ||
+                    event.type == PointerEventType.PanEnd
+                if (isScrollOrPan) {
+                    allowTouchPull[0] = false
+                } else {
+                    event.changes.firstOrNull { it.pressed }?.let { pressed ->
+                        allowTouchPull[0] = pressed.type != PointerType.Mouse
                     }
                 }
             }

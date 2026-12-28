@@ -40,7 +40,13 @@ internal suspend fun hydrateMediaItemFromHandle(
 ): MediaItem {
     val caps = handle.capabilities
     return when (item) {
-        is Track -> if (Capability.TrackLoad in caps) handle.loadTrack(item) else item
+        is Track -> if (Capability.TrackLoad in caps) {
+            handle.loadTrack(item).let { loaded ->
+                if (loaded.startMs == null && item.startMs != null) loaded.copy(startMs = item.startMs) else loaded
+            }
+        } else {
+            item
+        }
         is Album -> if (Capability.AlbumLoad in caps) handle.loadAlbum(item) else item
         is Artist -> if (Capability.ArtistLoad in caps) handle.loadArtist(item) else item
         is Playlist -> if (Capability.PlaylistLoad in caps) handle.loadPlaylist(item) else item
@@ -95,6 +101,7 @@ internal class MediaActionsController(
         supportsFollow: Boolean,
         supportsHide: Boolean,
         actionableFor: (ItemAction) -> Actionable?,
+        followCountTarget: Actionable? = if (supportsFollow) actionableFor(ItemAction.Follow) else null,
         gen: Long = generation,
         overwriteWithNull: Boolean = false,
         session: PlayerSession? = null,
@@ -113,8 +120,8 @@ internal class MediaActionsController(
             else actionableFor(ItemAction.Follow)?.let { runCatchingNonCancellation { handle.isFollowing(it) }.getOrNull() }
         }
         val countDeferred = async {
-            if (!supportsFollow) null
-            else actionableFor(ItemAction.Follow)?.let { runCatchingNonCancellation { handle.followCount(it) }.getOrNull() }
+            if (followCountTarget == null || Capability.Follow !in handle.capabilities) null
+            else runCatchingNonCancellation { handle.followCount(followCountTarget) }.getOrNull()
         }
         val hiddenDeferred = async {
             if (!supportsHide) null

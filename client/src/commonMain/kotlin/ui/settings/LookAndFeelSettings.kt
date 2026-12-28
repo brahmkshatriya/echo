@@ -63,8 +63,12 @@ import dev.brahmkshatriya.echo.app.settings.DynamicPageColorMode
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
 import dev.brahmkshatriya.echo.app.settings.LocalNativeTitleBarSupported
 import dev.brahmkshatriya.echo.app.settings.LocalTrayIconSupported
+import dev.brahmkshatriya.echo.app.settings.MAX_UI_ZOOM_PERCENT
+import dev.brahmkshatriya.echo.app.settings.MIN_UI_ZOOM_PERCENT
 import dev.brahmkshatriya.echo.app.settings.TrayIconColor
+import dev.brahmkshatriya.echo.app.settings.UI_ZOOM_PERCENT_STEP
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.components.EchoSliderSettingRow
 import dev.brahmkshatriya.echo.app.ui.components.EchoSwitchSettingRow
 import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
@@ -250,6 +254,12 @@ internal fun SettingsLookPage(
     val onToggleBouncyAnimations: (Boolean) -> Unit = remember(settingsStore) {
         { enabled -> settingsStore?.update { it.copy(bouncyAnimationsEnabled = enabled) } }
     }
+    val onCommitUiZoomPercent: (Int) -> Unit = remember(settingsStore) {
+        { percent ->
+            val clamped = percent.coerceIn(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT)
+            settingsStore?.update { it.copy(uiZoomPercent = clamped) }
+        }
+    }
 
     val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
 
@@ -304,6 +314,12 @@ internal fun SettingsLookPage(
             cardElevation = cardElevation,
             onToggleKineticShapes = onToggleKineticShapes,
             onToggleBouncyAnimations = onToggleBouncyAnimations,
+        )
+        lookDisplayGroup(
+            listState = listState,
+            settings = settings,
+            cardElevation = cardElevation,
+            onCommitUiZoomPercent = onCommitUiZoomPercent,
         )
         if (nativeTitleBarSupported || trayIconSupported) {
             lookDesktopGroup(
@@ -649,6 +665,41 @@ private fun LazyListScope.lookVisualsGroup(
                     onCheckedChange = { enabled -> motionEffects.setEnabled(enabled) },
                 )
             }
+        }
+    }
+}
+
+private fun LazyListScope.lookDisplayGroup(
+    listState: LazyListState,
+    settings: AppSettingsSnapshot,
+    cardElevation: CardElevation,
+    onCommitUiZoomPercent: (Int) -> Unit,
+) {
+    val cardModifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding)
+    settingsSectionHeading(listState, "look-display-header", "Display", topSpace = true)
+    materialGroup(
+        lazyListState = listState,
+        roundedCornerRadius = MaterialGroupDefaults.OuterRadius,
+        gap = MaterialGroupDefaults.CardGap,
+        defaultCardColors = { MaterialGroupDefaults.surfaceCardColors() },
+    ) {
+        card(
+            key = "look-ui-zoom",
+            contentType = "settings-slider",
+            elevation = cardElevation,
+            modifier = cardModifier,
+        ) {
+            EchoSliderSettingRow(
+                title = "Zoom (DPI)",
+                summary = "Adjust interface scale across the app",
+                value = settings.uiZoomPercent.coerceIn(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT),
+                min = MIN_UI_ZOOM_PERCENT,
+                max = MAX_UI_ZOOM_PERCENT,
+                step = UI_ZOOM_PERCENT_STEP,
+                stateKey = "look-ui-zoom",
+                valueLabel = { percent -> "$percent%" },
+                onValueCommit = onCommitUiZoomPercent,
+            )
         }
     }
 }

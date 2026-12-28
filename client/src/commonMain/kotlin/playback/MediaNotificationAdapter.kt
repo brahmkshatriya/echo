@@ -77,7 +77,7 @@ class MediaNotificationAdapter(
                 }
             }
             onSkipToEntry { it.toIntOrNull()?.let(player::selectEntry) }
-            onSetVolume { player.setVolume(it.toFloat()) }
+            onSetVolume { player.setVolume(sliderPositionToVolume(it.toFloat())) }
             onSetLiked { request ->
                 val entryId = request.entryId?.toIntOrNull() ?: player.currentEntryId
                 player.setFavourite(entryId, request.liked)
@@ -167,7 +167,7 @@ class MediaNotificationAdapter(
             return artworkRequest.artwork
         }
         return try {
-            withTimeoutOrNull(RESUMPTION_ARTWORK_TIMEOUT_MS) {
+            withTimeoutOrNull(RESUMPTION_ARTWORK_TIMEOUT_MS.milliseconds) {
                 images.await().loadNotificationArtwork(source)
             }
         } catch (cancelled: CancellationException) {
@@ -244,7 +244,7 @@ class MediaNotificationAdapter(
                 availableActions = actions,
                 buttons = notificationButtons,
                 liked = state.favourite.takeIf { state.media != null },
-                volume = state.volume.coerceAtMost(1f).toDouble(),
+                volume = volumeToSliderPosition(state.volume).coerceAtMost(1f).toDouble(),
                 shuffle = state.shuffle,
                 repeatMode =
                     when (state.repeatMode) {

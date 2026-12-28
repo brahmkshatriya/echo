@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
+import dev.brahmkshatriya.echo.app.extensions.SeededTrackPage
 import dev.brahmkshatriya.echo.app.playback.QueueSource
 import dev.brahmkshatriya.echo.app.ui.ExtensionDetail
 import dev.brahmkshatriya.echo.app.ui.Feed
@@ -63,6 +64,7 @@ import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import dev.brahmkshatriya.echo.app.ui.errors.ErrorDetailsRequest
 import dev.brahmkshatriya.echo.app.ui.errors.LocalAppErrorReporter
 import dev.brahmkshatriya.echo.app.ui.errors.LocalOpenErrorDetails
+import dev.brahmkshatriya.echo.app.ui.errors.ensureSharedErrorMetadata
 import dev.brahmkshatriya.echo.app.ui.errors.formatExtensionSubtitle
 import dev.brahmkshatriya.echo.app.ui.extensions.LocalExtensionAuthController
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
@@ -136,6 +138,7 @@ internal data class FeedActions(
         shelfMore: FeedRef?,
     ) -> Unit,
     val onPlayFeedTracks: (feed: FeedRef, title: String, shuffle: Boolean, activeQuery: FeedQuery?) -> Unit,
+    val onPlaySeededTracks: (seed: SeededTrackPage, title: String, shuffle: Boolean) -> Unit = { _, _, _ -> },
     val onOpenMore: (target: MoreSheetTarget) -> Unit,
     val onOpenFeed: (
         ref: FeedRef,
@@ -212,10 +215,15 @@ internal fun playFeedSectionTracks(
     title: String,
     shuffle: Boolean,
     actions: FeedActions,
+    controller: FeedController? = null,
 ) {
     val custom = state.buttons.customTracks
     if (custom != null) {
         actions.onPlayFeedTracks(custom, title, shuffle, state.activeCustomQuery)
+        return
+    }
+    if (controller != null && state.nextCursor != null) {
+        actions.onPlaySeededTracks(controller.createTrackPaginationSeed(), title, shuffle)
         return
     }
     val tracks = state.extractedTracks
@@ -436,7 +444,7 @@ internal fun rememberFeedListLayoutContext(
     return layout
 }
 
-private fun computeResponsiveColumns(
+internal fun computeResponsiveColumns(
     viewportWidthPx: Int,
     thresholdPx: Int,
     outerPadPx: Int,
@@ -450,7 +458,7 @@ private fun computeResponsiveColumns(
     return ((inner + gapPx) / (minCellPx + gapPx)).coerceIn(minColumnsWhenActive, maxColumns)
 }
 
-private fun computeTrackGridColumns(
+internal fun computeTrackGridColumns(
     viewportWidthPx: Int,
     twoColPx: Int,
     threeColPx: Int,
@@ -671,6 +679,29 @@ internal fun rememberFeedActions(
             }
         }
 
+        fun launchSeededTracks(
+            seed: SeededTrackPage,
+            title: String,
+            shuffle: Boolean,
+        ) {
+            val resolvedSource = resolveSource(shelfTitle = title, shelfMore = null)
+            scope.launch {
+                val err = playbackBridge.playSeededTracks(
+                    extensionId = extensionId,
+                    seed = seed,
+                    queueTitle = title.ifBlank { queueTitleFallback },
+                    shuffle = shuffle,
+                    source = resolvedSource,
+                ).exceptionOrNull() ?: return@launch
+                reportActionFailure(
+                    err = err,
+                    fallback = "Could not start playback",
+                    subtitle = title.takeIf { it.isNotBlank() },
+                    retry = { launchSeededTracks(seed, title, shuffle) },
+                )
+            }
+        }
+
         FeedActions(
             onItemClick = ::handleItemClick,
             onOpenMedia = ::openMedia,
@@ -687,6 +718,7 @@ internal fun rememberFeedActions(
                 )
             },
             onPlayFeedTracks = ::launchFeedTracks,
+            onPlaySeededTracks = ::launchSeededTracks,
             onOpenMore = { target -> latestOnOpenMoreSheet(target) },
             onOpenFeed = ::openFeed,
             onOpenLogin = {
@@ -706,12 +738,13 @@ internal fun rememberFeedActions(
                 )
             },
             onViewError = { title, details ->
+                val ext = extensionComponent.get(extensionId)
                 openErrorDetails(
                     ErrorDetailsRequest(
                         header = "Extension Error",
                         title = title,
-                        details = details,
-                        subtitle = formatExtensionSubtitle(extensionComponent.get(extensionId)),
+                        details = ensureSharedErrorMetadata(details, ext),
+                        subtitle = formatExtensionSubtitle(ext),
                     ),
                 )
             },

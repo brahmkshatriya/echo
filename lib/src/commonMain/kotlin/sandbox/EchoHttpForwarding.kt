@@ -16,6 +16,7 @@ import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.contentType
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
 
 private val EXPLICIT_SCHEME_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
 
@@ -50,7 +51,7 @@ public suspend fun executeForwardedHttpRequest(
     return client.request(url) {
         this.method = HttpMethod.parse(method)
         headers {
-            for ((name, value) in headers) {
+            for ([name, value] in headers) {
                 if (!isManagedHttpHeader(name)) {
                     append(name, value)
                 }
@@ -75,6 +76,8 @@ public suspend fun HttpResponse.readBoundedBodyBytes(maxBytes: Long): ByteArray 
     if (declaredLength != null && declaredLength > limit.toLong()) {
         try {
             bodyAsChannel().cancel()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Throwable) {
         }
         throw EchoError.Custom(
@@ -96,6 +99,8 @@ public suspend fun HttpResponse.readBoundedBodyBytes(maxBytes: Long): ByteArray 
         if (total + read > limit) {
             try {
                 channel.cancel()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
             }
             throw EchoError.Custom(
@@ -172,8 +177,8 @@ public fun sameOriginForCredentials(currentUrl: String, nextUrl: String): Boolea
     if (currentScheme == "https" && nextScheme != "https") return false
     val currentHost = EchoSandboxPermissions.extractHttpHost(currentUrl) ?: return false
     val nextHost = EchoSandboxPermissions.extractHttpHost(nextUrl) ?: return false
-    if (currentHost != nextHost) return false
-    return extractEffectiveHttpPort(currentUrl, currentScheme) == extractEffectiveHttpPort(nextUrl, nextScheme)
+    return currentHost == nextHost &&
+        extractEffectiveHttpPort(currentUrl, currentScheme) == extractEffectiveHttpPort(nextUrl, nextScheme)
 }
 
 private fun extractEffectiveHttpPort(url: String, scheme: String): Int {

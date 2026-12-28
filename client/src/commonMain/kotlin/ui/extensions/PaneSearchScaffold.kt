@@ -246,7 +246,6 @@ internal fun EchoPaneSearchInputField(
 ) {
     val activeQuery = scaffoldState.searchTextFieldState.text.toString()
     val hasActiveQuery = activeQuery.isNotEmpty()
-    val showClearButton = hasActiveQuery
 
     SearchBarDefaults.InputField(
         textFieldState = if (expanded) {
@@ -300,10 +299,10 @@ internal fun EchoPaneSearchInputField(
                 onBackClick = scaffoldState::collapse,
             )
         },
-        trailingIcon = if (showClearButton || extraTrailingActions != null) {
+        trailingIcon = if (hasActiveQuery || extraTrailingActions != null) {
             {
                 PaneSearchTrailingIcons(
-                    showClearButton = showClearButton,
+                    showClearButton = hasActiveQuery,
                     onClear = { scaffoldState.searchTextFieldState.clearText() },
                     extraTrailingActions = extraTrailingActions,
                 )

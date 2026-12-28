@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.app.extensions
 
 import androidx.compose.runtime.Composable
+import dev.brahmkshatriya.echo.host.EchoWasmExtensionLoader
 import dev.brahmkshatriya.echo.host.NativeExtensionLoader
 import dev.brahmkshatriya.echo.manifest.EchoManifest
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
@@ -71,6 +72,8 @@ expect suspend fun readLocalExtensionFile(path: String): PickedExtensionFile
 expect fun currentHostNativeFormats(): List<EchoPackageFormat>
 
 expect fun createPlatformNativeExtensionLoader(): NativeExtensionLoader?
+
+expect fun createPlatformWasmExtensionLoader(): EchoWasmExtensionLoader?
 
 @Composable
 expect fun rememberExtensionFilePicker(onResult: (Result<List<PickedExtensionFile>>?) -> Unit): () -> Unit

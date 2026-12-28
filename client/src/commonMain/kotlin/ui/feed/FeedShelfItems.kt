@@ -344,7 +344,7 @@ internal fun ShelfHeaderRow(
             }
             if (hasSubtitle) {
                 Text(
-                    text = subtitle.orEmpty(),
+                    text = subtitle,
                     style = typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
                     maxLines = 1,

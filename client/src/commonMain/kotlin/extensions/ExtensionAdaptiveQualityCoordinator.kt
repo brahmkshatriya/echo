@@ -26,6 +26,7 @@ import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.asException
 import dev.brahmkshatriya.knetworkquality.NetworkQualityMonitor
 import dev.brahmkshatriya.knetworkquality.createNetworkQualityMonitor
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -411,7 +412,7 @@ internal class ExtensionAdaptiveQualityCoordinator(
         bufferingSinceMark = TimeSource.Monotonic.markNow()
         stallWatchJob?.cancel()
         stallWatchJob = scope.launch {
-            delay(AUTO_STALL_TRIGGER_MS)
+            delay(AUTO_STALL_TRIGGER_MS.milliseconds)
             if (bufferingSinceMark != null) {
                 monitor.recordStall()
                 evaluateActiveAdaptiveQuality(
@@ -494,9 +495,8 @@ internal class ExtensionAdaptiveQualityCoordinator(
             )
         }
 
-    private fun isRemoteMediaQuality(quality: MediaQuality): Boolean {
-        if (quality.source is PlayableSource.LocalFile || quality.source is PlayableSource.Raw) return false
-        if (quality.uri.isNotBlank() && isLocalMediaUri(quality.uri)) return false
-        return true
-    }
+    private fun isRemoteMediaQuality(quality: MediaQuality): Boolean =
+        quality.source !is PlayableSource.LocalFile &&
+            quality.source !is PlayableSource.Raw &&
+            (quality.uri.isBlank() || !isLocalMediaUri(quality.uri))
 }

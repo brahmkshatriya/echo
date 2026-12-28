@@ -10,11 +10,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalPlatformAccentColor
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
+import androidx.compose.ui.window.NativeDesktopProcess
 import androidx.compose.ui.window.TitleBar
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
@@ -53,15 +54,25 @@ import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.extensions.formatInstalledExtensionsSummary
 import dev.brahmkshatriya.echo.app.extensions.installDesktopExtensionTarget
+import dev.brahmkshatriya.echo.app.extensions.playDesktopLocalAudioFiles
+import dev.brahmkshatriya.echo.app.platform.LocalWindowAttentionRequester
 import dev.brahmkshatriya.echo.app.platform.LocalWindowFullscreenControl
+import dev.brahmkshatriya.echo.app.platform.WindowAttentionRequester
 import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
+import dev.brahmkshatriya.echo.app.platform.clearDesktopWindowAttention
+import dev.brahmkshatriya.echo.app.platform.createPlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.installFatalCrashHandler
+import dev.brahmkshatriya.echo.app.platform.requestDesktopWindowAttention
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
-import dev.brahmkshatriya.echo.app.playback.createPlaybackComponent
+import dev.brahmkshatriya.echo.app.settings.AppSettingsStore
+import dev.brahmkshatriya.echo.app.settings.DEFAULT_UI_ZOOM_PERCENT
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
 import dev.brahmkshatriya.echo.app.settings.LocalNativeTitleBarSupported
 import dev.brahmkshatriya.echo.app.settings.LocalTrayIconSupported
+import dev.brahmkshatriya.echo.app.settings.MAX_UI_ZOOM_PERCENT
+import dev.brahmkshatriya.echo.app.settings.MIN_UI_ZOOM_PERCENT
 import dev.brahmkshatriya.echo.app.settings.TrayIconColor
+import dev.brahmkshatriya.echo.app.settings.UI_ZOOM_PERCENT_STEP
 import dev.brahmkshatriya.echo.app.settings.createAppSettingsStore
 import dev.brahmkshatriya.echo.app.ui.App
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
@@ -71,7 +82,6 @@ import dev.brahmkshatriya.echo.app.ui.shortcuts.LocalEchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.shortcuts.resolveDesktopWindowFallbackShortcut
 import dev.brahmkshatriya.echo.app.ui.shortcuts.resolveDesktopWindowPreviewShortcut
 import dev.brahmkshatriya.echo.app.ui.shortcuts.toEchoKeyStroke
-import dev.brahmkshatriya.echo.app.ui.theme.LocalDensityMultiplier
 import dev.brahmkshatriya.echo.app.ui.theme.LocalOnDarkThemeChanged
 import dev.brahmkshatriya.echo.app.ui.theme.LocalPlatformSystemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.PlatformSystemTheme
@@ -81,23 +91,22 @@ import echo.client.generated.resources.Res
 import echo.client.generated.resources.app_name
 import echo.client.generated.resources.ic_app_icon
 import echo.client.generated.resources.ic_app_logo
+import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private const val INITIAL_DENSITY_MULTIPLIER = 1f
-private const val DENSITY_SCROLL_STEP = 0.005f
-private const val DENSITY_KEY_STEP = 0.1f
-private const val MIN_DENSITY_MULTIPLIER = 0.5f
-private const val MAX_DENSITY_MULTIPLIER = 2f
+private const val ZOOM_KEY_STEP_PERCENT = 10
 private const val MIN_WINDOW_SIZE_DP = 256
 private const val DESKTOP_SHUTDOWN_TIMEOUT_MS = 1_500L
 
 fun main(args: Array<String>) {
+    NativeDesktopProcess.setCurrentProcessName("echo")
     installFatalCrashHandler()
     val launch = when (val outcome = DesktopExtensionCli.run(args)) {
         is DesktopCliOutcome.Exit -> exitProcess(outcome.code)
@@ -142,13 +151,12 @@ fun main(args: Array<String>) {
             onNavigateBack = escapeNavigationInput::back
         }
     }
-    var densityMultiplier by remember { mutableFloatStateOf(INITIAL_DENSITY_MULTIPLIER) }
     val systemDarkTheme = isSystemInDarkTheme()
     var resolvedDarkTheme by remember { mutableStateOf(systemDarkTheme) }
     val windowState =
         rememberWindowState(
             position = WindowPosition.Aligned(Alignment.Center),
-            size = DpSize((960 * INITIAL_DENSITY_MULTIPLIER).dp, (640 * INITIAL_DENSITY_MULTIPLIER).dp),
+            size = DpSize(960.dp, 640.dp),
         )
     val fullscreenControl = remember(windowState) {
         var placementBeforeFullscreen = WindowPlacement.Floating
@@ -186,13 +194,18 @@ fun main(args: Array<String>) {
         windowVisible = true
         windowState.isMinimized = false
     }
-    LaunchedEffect(extensions, appScope) {
+    LaunchedEffect(extensions, playback, appScope) {
         DesktopLinkIpc.startServer(appScope) { command ->
             DesktopExtensionCli.handleIpcCommand(
                 extensions = extensions,
+                session = playback.session,
                 showWindow = { appScope.launch { showWindow() } },
                 command = command,
             )
+        }
+        if (launch.initialPlayFiles.isNotEmpty()) {
+            playbackBridge.ensureReadyForPlayback()
+            playDesktopLocalAudioFiles(playback.session, launch.initialPlayFiles)
         }
         for (target in launch.initialInstallTargets) {
             installDesktopExtensionTarget(extensions, target).fold(
@@ -260,11 +273,10 @@ fun main(args: Array<String>) {
                 shortcutController = shortcutController,
                 onQuit = ::exitApplication,
                 onCloseOrHide = { if (traySupported) hideWindow() else exitApplication() },
-                onAdjustZoom = { delta ->
-                    densityMultiplier = (densityMultiplier + delta)
-                        .coerceIn(MIN_DENSITY_MULTIPLIER, MAX_DENSITY_MULTIPLIER)
+                onAdjustZoom = { deltaPercent -> adjustDesktopZoom(settingsStore, deltaPercent) },
+                onResetZoom = {
+                    settingsStore.update { it.copy(uiZoomPercent = DEFAULT_UI_ZOOM_PERCENT) }
                 },
-                onResetZoom = { densityMultiplier = INITIAL_DENSITY_MULTIPLIER },
             )
         },
         onKeyEvent = { event ->
@@ -305,10 +317,16 @@ fun main(args: Array<String>) {
         val onDarkThemeChanged: (Boolean) -> Unit = remember {
             { dark -> resolvedDarkTheme = dark }
         }
+        val attentionRequester = rememberDesktopWindowAttentionRequester(
+            windowKey = window,
+            appScope = appScope,
+            isHiddenOrMinimized = { !windowVisible || windowState.isMinimized },
+            showWindow = showWindow,
+            requestWindowFocus = window::requestFocus,
+        )
         CompositionLocalProvider(
             LocalPlatformSystemTheme provides systemTheme,
             LocalOnDarkThemeChanged provides onDarkThemeChanged,
-            LocalDensityMultiplier provides densityMultiplier,
             LocalAppSettings provides settingsStore,
             LocalNativeTitleBarSupported provides true,
             LocalTrayIconSupported provides traySupported,
@@ -316,15 +334,13 @@ fun main(args: Array<String>) {
             LocalExtensionComponent provides extensions,
             LocalExtensionPlaybackBridge provides playbackBridge,
             LocalWindowFullscreenControl provides fullscreenControl,
+            LocalWindowAttentionRequester provides attentionRequester,
             LocalEchoShortcutController provides shortcutController,
         ) {
             Box(
-                Modifier.fillMaxSize().onCtrlScrollDensityChange {
-                    densityMultiplier =
-                        (densityMultiplier - it * DENSITY_SCROLL_STEP).coerceIn(
-                            MIN_DENSITY_MULTIPLIER,
-                            MAX_DENSITY_MULTIPLIER,
-                        )
+                Modifier.fillMaxSize().onCtrlScrollDensityChange { scrollY ->
+                    val stepDelta = (-scrollY * UI_ZOOM_PERCENT_STEP).roundToInt()
+                    if (stepDelta != 0) adjustDesktopZoom(settingsStore, stepDelta)
                 }
             ) {
                 App()
@@ -334,12 +350,52 @@ fun main(args: Array<String>) {
     }
 }
 
+@Composable
+private fun rememberDesktopWindowAttentionRequester(
+    windowKey: Any,
+    appScope: CoroutineScope,
+    isHiddenOrMinimized: () -> Boolean,
+    showWindow: () -> Unit,
+    requestWindowFocus: () -> Unit,
+): WindowAttentionRequester = remember(windowKey, appScope) {
+    object : WindowAttentionRequester {
+        override fun requestAttention(reason: String?) {
+            val needsUnhide = isHiddenOrMinimized()
+            if (needsUnhide) {
+                showWindow()
+            }
+            appScope.launch {
+                if (needsUnhide) {
+                    withFrameNanos {}
+                }
+                requestWindowFocus()
+                requestDesktopWindowAttention()
+            }
+        }
+
+        override fun clearAttention() {
+            clearDesktopWindowAttention()
+        }
+    }
+}
+
+private fun adjustDesktopZoom(
+    settingsStore: AppSettingsStore,
+    deltaPercent: Int,
+) {
+    settingsStore.update { current ->
+        val next = (current.uiZoomPercent + deltaPercent)
+            .coerceIn(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT)
+        current.copy(uiZoomPercent = next)
+    }
+}
+
 private fun handleDesktopPreviewKey(
     event: KeyEvent,
     shortcutController: EchoShortcutController,
     onQuit: () -> Unit,
     onCloseOrHide: () -> Unit,
-    onAdjustZoom: (Float) -> Unit,
+    onAdjustZoom: (Int) -> Unit,
     onResetZoom: () -> Unit,
 ): Boolean {
     val stroke = event.toEchoKeyStroke()
@@ -353,11 +409,11 @@ private fun handleDesktopPreviewKey(
             return true
         }
         DesktopWindowShortcutAction.ZoomIn -> {
-            onAdjustZoom(DENSITY_KEY_STEP)
+            onAdjustZoom(ZOOM_KEY_STEP_PERCENT)
             return true
         }
         DesktopWindowShortcutAction.ZoomOut -> {
-            onAdjustZoom(-DENSITY_KEY_STEP)
+            onAdjustZoom(-ZOOM_KEY_STEP_PERCENT)
             return true
         }
         DesktopWindowShortcutAction.ResetZoom -> {

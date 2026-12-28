@@ -1044,6 +1044,7 @@ private fun SearchFeedBody(
                     title = submittedQuery.ifBlank { extension.name },
                     shuffle = false,
                     actions = actions,
+                    controller = viewModel.controller,
                 )
             },
             onShuffleAll = {
@@ -1052,6 +1053,7 @@ private fun SearchFeedBody(
                     title = submittedQuery.ifBlank { extension.name },
                     shuffle = true,
                     actions = actions,
+                    controller = viewModel.controller,
                 )
             },
             fillViewport = true,

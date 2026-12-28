@@ -17,7 +17,7 @@ internal const val FLUID_GRID_VISIBLE_INTERVALS = FLUID_GRID_SIZE - 1 - FLUID_GR
 private const val FLUID_NODES = FLUID_GRID_SIZE * FLUID_GRID_SIZE
 private const val TWO_PI = (2.0 * PI).toFloat()
 
-private fun wrapPhase(value: Float): Float {
+internal fun wrapPhase(value: Float): Float {
     val wrapped = value % TWO_PI
     return if (wrapped < 0f) wrapped + TWO_PI else wrapped
 }

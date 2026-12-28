@@ -240,19 +240,16 @@ private fun handleSearchKeyEvent(
     event: KeyEvent,
     onCloseSearch: () -> Unit,
     onSubmitSearch: () -> Unit,
-): Boolean {
-    if (event.type != KeyEventType.KeyDown) return false
-    return when (event.key) {
-        Key.Escape -> {
-            onCloseSearch()
-            true
-        }
-        Key.Enter -> {
-            onSubmitSearch()
-            true
-        }
-        else -> false
+): Boolean = event.type == KeyEventType.KeyDown && when (event.key) {
+    Key.Escape -> {
+        onCloseSearch()
+        true
     }
+    Key.Enter -> {
+        onSubmitSearch()
+        true
+    }
+    else -> false
 }
 
 @Composable

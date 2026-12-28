@@ -447,5 +447,5 @@ internal fun formatHexColor(argb: Long): String {
     val r = ((rgb shr 16) and 0xFF).toString(16).padStart(2, '0')
     val g = ((rgb shr 8) and 0xFF).toString(16).padStart(2, '0')
     val b = (rgb and 0xFF).toString(16).padStart(2, '0')
-    return "#${r}${g}${b}".uppercase()
+    return "#$r$g$b".uppercase()
 }

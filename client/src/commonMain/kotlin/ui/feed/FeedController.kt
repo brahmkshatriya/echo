@@ -3,6 +3,7 @@ package dev.brahmkshatriya.echo.app.ui.feed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.brahmkshatriya.echo.app.extensions.SeededTrackPage
 import dev.brahmkshatriya.echo.app.platform.EchoLogLevel
 import dev.brahmkshatriya.echo.app.platform.echoPlatformLog
 import dev.brahmkshatriya.echo.app.storage.CachedFeedSnapshot
@@ -16,6 +17,7 @@ import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.FeedSearch
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Tab
+import dev.brahmkshatriya.echo.models.extractTracks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -250,6 +252,51 @@ internal class FeedController(
             onLoadError?.invoke(t, classified)
             state = state.copy(isAppending = false, appendError = classified)
         }
+    }
+
+    fun createTrackPaginationSeed(): SeededTrackPage {
+        val snapshot = state
+        val currentSource = source
+        val nextCursor = snapshot.nextCursor
+        if (currentSource == null || nextCursor == null) {
+            return SeededTrackPage(
+                initialTracks = snapshot.extractedTracks,
+                nextCursor = null,
+                loadPage = null,
+            )
+        }
+        val activeTab = snapshot.selectedTab
+        val customRef = snapshot.activeCustomFeedRef
+        val buttons = snapshot.buttons
+        val searchQuery = snapshot.searchQuery
+        val sortId = snapshot.sortId
+        val isReversed = snapshot.isReversed
+        val selectedFilters = snapshot.selectedFilters
+        val excludedFilters = snapshot.excludedFilters
+        return SeededTrackPage(
+            initialTracks = snapshot.extractedTracks,
+            nextCursor = nextCursor,
+            loadPage = { cursor ->
+                val page = if (customRef != null) {
+                    currentSource.loadCustomFeed(customRef, cursor)
+                } else {
+                    currentSource.loadPage(activeTab, cursor)
+                }
+                val transformed = transformFeedItems(
+                    rawItems = page.items,
+                    buttons = buttons,
+                    searchQuery = searchQuery,
+                    sortId = sortId,
+                    isReversed = isReversed,
+                    selectedFilters = selectedFilters,
+                    excludedFilters = excludedFilters,
+                )
+                FeedPage(
+                    items = transformed.extractTracks(),
+                    nextCursor = page.nextCursor?.takeIf { it.isNotBlank() && it != cursor },
+                )
+            },
+        )
     }
 
     fun setSearchExpanded(expanded: Boolean) {
@@ -492,7 +539,7 @@ internal class FeedController(
                     )
                     if (gen != generation) return@launch
                     if (resolved.items.isNotEmpty()) {
-                        items = items + resolved.items
+                        items += resolved.items
                     }
                     cursor = resolved.nextCursor
                     pagesLoaded++
@@ -796,7 +843,7 @@ internal class FeedController(
             appendError = null,
             searchQuery = if (resetSearch) "" else state.searchQuery,
             submittedSearchQuery = if (resetSearch) "" else state.submittedSearchQuery,
-            isSearchExpanded = if (resetSearch) false else state.isSearchExpanded,
+            isSearchExpanded = !resetSearch && state.isSearchExpanded,
             sortId = if (preserveLocalTransforms) state.sortId else snapshot.defaultSelection.sortId,
             isReversed = if (preserveLocalTransforms) state.isReversed else snapshot.defaultSelection.isReversed,
             selectedFilters = if (preserveLocalTransforms) state.selectedFilters else snapshot.defaultSelection.filters,
@@ -846,7 +893,7 @@ internal class FeedController(
             appendError = null,
             searchQuery = if (resetSearch) "" else state.searchQuery,
             submittedSearchQuery = if (resetSearch) "" else state.submittedSearchQuery,
-            isSearchExpanded = if (resetSearch) false else state.isSearchExpanded,
+            isSearchExpanded = !resetSearch && state.isSearchExpanded,
             buttons = buttons,
             activeCustomFeedRef = null,
             activeCustomQuery = null,
@@ -899,12 +946,12 @@ internal class FeedController(
     }
 }
 
-private data class ResolvedAppendPage(
+internal data class ResolvedAppendPage(
     val items: List<FeedItem>,
     val nextCursor: String?,
 )
 
-private suspend fun fetchNextNonEmptyPage(
+internal suspend fun fetchNextNonEmptyPage(
     currentSource: FeedDataSource,
     activeTab: Tab?,
     customRef: FeedRef?,

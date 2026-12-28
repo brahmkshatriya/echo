@@ -173,7 +173,7 @@ class PlayerArtworkStore(
         priority: DecodePriority,
     ): ImageBitmap {
         val existingDecode = pendingDecodes.entries
-            .firstOrNull { (decodeKey, _) -> decodeKey.model == model && decodeKey.size >= size }
+            .firstOrNull { [decodeKey, _] -> decodeKey.model == model && decodeKey.size >= size }
             ?.value
         if (existingDecode != null) return existingDecode.await()
         val decodeKey = DecodeKey(model, size)

@@ -61,6 +61,7 @@ import dev.brahmkshatriya.echo.app.extensions.roleLabel
 import dev.brahmkshatriya.echo.app.ui.components.ExpandableMarkdownText
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
 import dev.brahmkshatriya.echo.app.ui.components.rememberInAppLinkOpener
+import dev.brahmkshatriya.echo.app.ui.errors.formatErrorEnvironmentHeader
 import dev.brahmkshatriya.echo.host.EchoAvailableUpdate
 import dev.brahmkshatriya.echo.manifest.EchoAdultContent
 import dev.brahmkshatriya.echo.manifest.EchoAuthor
@@ -445,7 +446,14 @@ internal fun formatExtensionErrorDetails(
     extension: ManagedExtension,
     error: ExtensionLoadState.Error,
 ): String = buildString {
-    appendLine("${extension.name} (${extension.id})")
+    appendLine(
+        formatErrorEnvironmentHeader(
+            extensionId = extension.id,
+            extensionName = extension.name,
+            extensionVersion = extension.version,
+            extensionSdkVersion = extension.sdkVersion,
+        ),
+    )
     appendLine("Package: ${extension.packageId} v${extension.version} (${extension.versionCode})")
     appendLine("Runtime: ${extension.runtime.name} · Source: ${extension.source.label}")
     if (error.abiIncompatible) appendLine("ABI incompatible: true")

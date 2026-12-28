@@ -39,6 +39,10 @@ private const val MAX_AUDIO_FADE_SECONDS = (MAX_AUDIO_FADE_DURATION_MS / 1_000L)
 internal const val DEFAULT_SLEEP_TIMER_MINUTES = 5
 private const val MIN_SLEEP_TIMER_MINUTES = 1
 private const val MAX_SLEEP_TIMER_MINUTES = 24 * 60
+const val MIN_UI_ZOOM_PERCENT = 50
+const val MAX_UI_ZOOM_PERCENT = 200
+const val DEFAULT_UI_ZOOM_PERCENT = 100
+const val UI_ZOOM_PERCENT_STEP = 5
 
 @Serializable
 enum class AppThemeMode(val label: String) {
@@ -155,9 +159,13 @@ data class AppSettingsSnapshot(
     val sleepTimerMinutes: Int = DEFAULT_SLEEP_TIMER_MINUTES,
     val trayIconColor: TrayIconColor = TrayIconColor.Colored,
     val nativeTitleBar: Boolean = false,
+    val uiZoomPercent: Int = DEFAULT_UI_ZOOM_PERCENT,
 ) {
     val customSeedColor: Color
         get() = Color(customSeedArgb)
+
+    val uiZoomMultiplier: Float
+        get() = uiZoomPercent.coerceIn(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT) / 100f
 
     internal fun sanitized(): AppSettingsSnapshot = copy(
         audioFadeSeconds = audioFadeSeconds.coerceIn(0, MAX_AUDIO_FADE_SECONDS),
@@ -167,6 +175,7 @@ data class AppSettingsSnapshot(
             MAX_REPLAY_GAIN_PREAMP_DB,
         ),
         sleepTimerMinutes = sleepTimerMinutes.coerceIn(MIN_SLEEP_TIMER_MINUTES, MAX_SLEEP_TIMER_MINUTES),
+        uiZoomPercent = uiZoomPercent.coerceIn(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT),
     )
 }
 

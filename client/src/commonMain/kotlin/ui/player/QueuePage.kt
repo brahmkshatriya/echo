@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.zIndex
+import kotlin.time.Duration.Companion.milliseconds
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
 import dev.brahmkshatriya.echo.app.playback.PlayerQueue
@@ -1202,7 +1203,7 @@ private fun settleQueueDrag(
                 }
             }
             // A newly revealed neighbor can still be moving when the dragged row finishes landing.
-            withTimeoutOrNull(QUEUE_DRAG_SETTLE_WAIT_TIMEOUT_MS) {
+            withTimeoutOrNull(QUEUE_DRAG_SETTLE_WAIT_TIMEOUT_MS.milliseconds) {
                 snapshotFlow {
                     getDrag() !== active ||
                         (!neighborPosition.isRunning && neighborPosition.value == targetIndex.toFloat())
@@ -1252,7 +1253,7 @@ private suspend fun commitSettledQueueMove(
     val expectedKeys = controls.queues.flatMap { queue ->
         listOf("queue-group-${queue.id}") + queue.entryIds.map { "queue-entry-$it" }
     }
-    withTimeoutOrNull(QUEUE_DRAG_SETTLE_WAIT_TIMEOUT_MS) {
+    withTimeoutOrNull(QUEUE_DRAG_SETTLE_WAIT_TIMEOUT_MS.milliseconds) {
         snapshotFlow {
             if (getDrag() !== active) return@snapshotFlow true
             val layout = listState.layoutInfo

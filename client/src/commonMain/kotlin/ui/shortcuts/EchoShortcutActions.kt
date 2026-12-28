@@ -13,10 +13,12 @@ import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.ui.Settings
 import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
+import dev.brahmkshatriya.echo.app.ui.components.ContentOverlayHost
 import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
 import dev.brahmkshatriya.echo.app.ui.components.popToMain
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
@@ -58,9 +60,38 @@ internal fun ShortcutTextInputTracker(
             }
         else -> Modifier
     }
+    BindFallbackNavigationBackInput(controller)
     InterceptPlatformTextInput(interceptor) {
-        Box(Modifier.fillMaxSize().then(keyModifier)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(keyModifier)
+                .mouseHistoryNavigation(
+                    enabled = controller.handlePointerHistoryNavigation,
+                    onBack = { controller.dispatch(EchoShortcutAction.NavigateBack) },
+                    onForward = { controller.dispatch(EchoShortcutAction.NavigateForward) },
+                ),
+        ) {
             content()
+        }
+    }
+}
+
+@Composable
+private fun BindFallbackNavigationBackInput(controller: EchoShortcutController) {
+    val owner = LocalNavigationEventDispatcherOwner.current ?: return
+    val input = remember { ProgrammaticNavigationInput() }
+    DisposableEffect(controller, owner, input) {
+        if (controller.onNavigateBack != null) return@DisposableEffect onDispose {}
+        val dispatcher = owner.navigationEventDispatcher
+        val callback: () -> Boolean = input::back
+        dispatcher.addInput(input)
+        controller.onNavigateBack = callback
+        onDispose {
+            if (controller.onNavigateBack === callback) {
+                controller.onNavigateBack = null
+            }
+            dispatcher.removeInput(input)
         }
     }
 }
@@ -71,7 +102,9 @@ internal fun BindAppContentShortcuts(
     session: PlayerSession,
     betterSheet: BetterSheet,
     presentation: PlayerPresentationState,
+    windowOverlayHost: ContentOverlayHost,
     backStack: NavBackStack<NavKey>,
+    forwardHistory: NavForwardHistory,
     searchExpandSignal: MainSearchExpandSignal,
     fullscreenControl: WindowFullscreenControl?,
 ) {
@@ -83,7 +116,9 @@ internal fun BindAppContentShortcuts(
         session,
         betterSheet,
         presentation,
+        windowOverlayHost,
         backStack,
+        forwardHistory,
         searchExpandSignal,
         fullscreenControl,
     ) {
@@ -94,7 +129,9 @@ internal fun BindAppContentShortcuts(
                 session = session,
                 betterSheet = betterSheet,
                 presentation = presentation,
+                windowOverlayHost = windowOverlayHost,
                 backStack = backStack,
+                forwardHistory = forwardHistory,
                 searchExpandSignal = searchExpandSignal,
                 fullscreenControl = fullscreenControl,
             )
@@ -112,7 +149,9 @@ internal fun executeEchoShortcutAction(
     session: PlayerSession,
     betterSheet: BetterSheet,
     presentation: PlayerPresentationState,
+    windowOverlayHost: ContentOverlayHost,
     backStack: NavBackStack<NavKey>,
+    forwardHistory: NavForwardHistory,
     searchExpandSignal: MainSearchExpandSignal,
     fullscreenControl: WindowFullscreenControl?,
 ): Boolean = when (action) {
@@ -186,6 +225,13 @@ internal fun executeEchoShortcutAction(
         true
     }
     EchoShortcutAction.NavigateBack -> executeFallbackBack(betterSheet, presentation, backStack)
+    EchoShortcutAction.NavigateForward -> executeNavigateForward(
+        controller = controller,
+        betterSheet = betterSheet,
+        windowOverlayHost = windowOverlayHost,
+        backStack = backStack,
+        forwardHistory = forwardHistory,
+    )
     EchoShortcutAction.RefreshActivePage -> controller.triggerActivePageRefresh()
 }
 
@@ -319,3 +365,16 @@ private fun executeFallbackBack(
     }
     return false
 }
+
+private fun executeNavigateForward(
+    controller: EchoShortcutController,
+    betterSheet: BetterSheet,
+    windowOverlayHost: ContentOverlayHost,
+    backStack: NavBackStack<NavKey>,
+    forwardHistory: NavForwardHistory,
+): Boolean =
+    controller.allowAppShortcuts &&
+        !controller.hasActiveModal &&
+        !betterSheet.isExpandedState.value &&
+        !windowOverlayHost.hasEntries &&
+        forwardHistory.navigateForward(backStack, ::isSameAppDestination)

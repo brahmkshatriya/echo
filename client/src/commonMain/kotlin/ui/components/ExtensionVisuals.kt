@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -122,6 +123,7 @@ fun ExtensionIcon(
                 bitmap = decodedBitmap,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Medium,
                 modifier = modifier,
             )
         }

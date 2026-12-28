@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.delay
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val LOGO_TOTAL_DURATION_MS = 1750
 private const val LOGO_VIEWPORT_MIN = 20f
@@ -166,7 +167,7 @@ internal fun EchoAnimatedLogo(
     LaunchedEffect(replayTrigger) {
         timelineMs.snapTo(0f)
         if (replayTrigger == 0) {
-            delay(LOGO_MOUNT_DELAY_MS)
+            delay(LOGO_MOUNT_DELAY_MS.milliseconds)
         }
         timelineMs.animateTo(
             targetValue = LOGO_TOTAL_DURATION_MS.toFloat(),

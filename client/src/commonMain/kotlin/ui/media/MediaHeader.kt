@@ -53,6 +53,7 @@ import dev.brahmkshatriya.echo.app.ui.components.playbackTrackClover6Sided
 import dev.brahmkshatriya.echo.app.ui.feed.formatCompactCount
 import dev.brahmkshatriya.echo.app.ui.feed.formatDurationMs
 import dev.brahmkshatriya.echo.app.ui.feed.formatPartialDate
+import dev.brahmkshatriya.echo.app.ui.feed.isFollowerCountSubtitle
 import dev.brahmkshatriya.echo.app.ui.feed.playabilityReason
 import dev.brahmkshatriya.echo.app.ui.feed.trackCountUnitLabel
 import dev.brahmkshatriya.echo.app.ui.player.artwork.LocalPlayerFavouriteAccent
@@ -637,7 +638,9 @@ private fun buildInfoPrimaryLine(item: MediaItem, followerCount: Long?): String?
             }
             is Artist -> {
                 if (followerCount != null) {
-                    item.subtitle?.takeIf { it.isNotBlank() }?.let(::add)
+                    item.subtitle
+                        ?.takeIf { it.isNotBlank() && !isFollowerCountSubtitle(it) }
+                        ?.let(::add)
                 }
             }
             is Track -> {

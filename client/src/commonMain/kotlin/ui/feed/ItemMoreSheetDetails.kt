@@ -477,7 +477,9 @@ private fun MutableList<SheetMetadataEntry>.appendMediaMetadata(
         }
         is Artist -> {
             followerCount?.let { add(SheetMetadataEntry("Followers", formatCompactCount(it))) }
-            item.subtitle?.takeIf { it.isNotBlank() }?.let { add(SheetMetadataEntry("Info", it)) }
+            item.subtitle
+                ?.takeIf { it.isNotBlank() && (followerCount == null || !isFollowerCountSubtitle(it)) }
+                ?.let { add(SheetMetadataEntry("Info", it)) }
         }
     }
 }

@@ -339,9 +339,16 @@ object LrcLyricsParser {
 
         val lines =
             entries.mapIndexed { index, entry ->
-                val nextStartMs = entries.getOrNull(index + 1)?.startMs
+                var nextStartMs: Long? = null
+                for (i in (index + 1) until entries.size) {
+                    val candidate = entries[i].startMs
+                    if (candidate > entry.startMs) {
+                        nextStartMs = candidate
+                        break
+                    }
+                }
                 val endMs = entry.explicitEndMs
-                    ?: nextStartMs?.coerceAtLeast(entry.startMs)
+                    ?: nextStartMs
                     ?: (entry.startMs + 4_000L)
                 LineLyric(startMs = entry.startMs, endMs = endMs, text = entry.text)
             }
@@ -383,5 +390,5 @@ object LrcLibLyricsParser {
     }
 }
 
-private val JsonPrimitive.contentOrNull: String?
+internal val JsonPrimitive.contentOrNull: String?
     get() = if (isString) content else content.takeIf { it != "null" }

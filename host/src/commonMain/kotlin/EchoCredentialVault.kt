@@ -91,7 +91,7 @@ public class InMemoryEchoCredentialVault : EchoCredentialVault {
     ): List<WasmtimeHttpHeader> {
         val binding = lock.withLock { bindings[scopeKey to name] }
             ?: throw EchoError.Unauthorized.asException("Unknown credential binding '$name'")
-        val (headerName, headerValue) = resolveBoundHttpHeader(
+        val [headerName, headerValue] = resolveBoundHttpHeader(
             name = name,
             url = url,
             headerName = binding.headerName,
@@ -107,7 +107,7 @@ public class InMemoryEchoCredentialVault : EchoCredentialVault {
         url: String,
     ): List<WasmtimeHttpHeader>? {
         val binding = lock.withLock { bindings[scopeKey to name] } ?: return null
-        val (headerName, headerValue) = resolveBoundHttpHeaderOrNull(
+        val [headerName, headerValue] = resolveBoundHttpHeaderOrNull(
             url = url,
             headerName = binding.headerName,
             headerValue = binding.headerValue,

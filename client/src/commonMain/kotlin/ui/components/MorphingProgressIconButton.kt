@@ -69,7 +69,7 @@ private class VisibleOutlineArc {
     var hasDrawn = false
 }
 
-private fun forwardOutlineStart(
+internal fun forwardOutlineStart(
     sourceStart: Float,
     sourceSweep: Float,
     targetStart: Float,

@@ -491,8 +491,12 @@ private fun MainExtensionFeedBody(
                 guardLive { viewModel.toggleInlineToggleFilter(group) }
             },
             onResetFilterAndSort = { guardLive(viewModel::resetFilterAndSort) },
-            onPlayAll = { playFeedSectionTracks(feedState, extension.name, shuffle = false, actions = actions) },
-            onShuffleAll = { playFeedSectionTracks(feedState, extension.name, shuffle = true, actions = actions) },
+            onPlayAll = {
+                playFeedSectionTracks(feedState, extension.name, shuffle = false, actions = actions, controller = viewModel.controller)
+            },
+            onShuffleAll = {
+                playFeedSectionTracks(feedState, extension.name, shuffle = true, actions = actions, controller = viewModel.controller)
+            },
             fillViewport = true,
             endSpacerMinHeight = endSpacerMinHeight,
             emptyTitle = emptyTitle,

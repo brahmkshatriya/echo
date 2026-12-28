@@ -157,6 +157,24 @@ internal fun LyricsSyncDeck(
         if (offsetMs != 0L) animateOffsetTo(0L)
     }
 
+    val tickerFadeModifier = Modifier
+        .fillMaxWidth()
+        .height(44.dp)
+        .padding(horizontal = 8.dp)
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithCache {
+            val fadeBrush = Brush.horizontalGradient(
+                0f to Color.Transparent,
+                0.06f to Color.Black,
+                0.94f to Color.Black,
+                1f to Color.Transparent,
+            )
+            onDrawWithContent {
+                drawContent()
+                drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+            }
+        }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -164,25 +182,7 @@ internal fun LyricsSyncDeck(
         contentColor = colorScheme.onSurface,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .padding(horizontal = 8.dp)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithCache {
-                        val fadeBrush = Brush.horizontalGradient(
-                            0f to Color.Transparent,
-                            0.06f to Color.Black,
-                            0.94f to Color.Black,
-                            1f to Color.Transparent,
-                        )
-                        onDrawWithContent {
-                            drawContent()
-                            drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
-                        }
-                    },
-            ) {
+            Box(modifier = tickerFadeModifier) {
                 LyricsTicker(
                     lyrics = selectedLyrics.lyrics,
                     timingIndex = timingIndex,

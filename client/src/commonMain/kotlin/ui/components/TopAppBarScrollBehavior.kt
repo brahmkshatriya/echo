@@ -123,8 +123,8 @@ internal fun rememberResponsiveTopAppBarScrollBehavior(
     val canExpand = remember(listStateProvider, reverseLayout) {
         {
             val listState = listStateProvider()
-            if (listState == null) true
-            else if (reverseLayout) !listState.canScrollForward else !listState.canScrollBackward
+            listState == null ||
+                if (reverseLayout) !listState.canScrollForward else !listState.canScrollBackward
         }
     }
     return if (hideWhenCompact) {

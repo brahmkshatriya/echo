@@ -64,7 +64,7 @@ private const val VISIBLE_PANE_EPSILON = 0.001f
 private const val ALPHA_VISIBILITY_THRESHOLD = 0.001f
 private const val SCALE_VISIBILITY_THRESHOLD = 0.0001f
 
-private fun FiniteAnimationSpec<Float>.withVisibilityThreshold(
+internal fun FiniteAnimationSpec<Float>.withVisibilityThreshold(
     threshold: Float,
 ): FiniteAnimationSpec<Float> = if (this is SpringSpec<Float>) {
     SpringSpec(
@@ -76,7 +76,7 @@ private fun FiniteAnimationSpec<Float>.withVisibilityThreshold(
     this
 }
 
-private fun boundarySpatialSpec(
+internal fun boundarySpatialSpec(
     baseSpec: FiniteAnimationSpec<Float>,
     targetFraction: Float,
     containerWidthPx: Int,
@@ -166,7 +166,7 @@ internal class PaneColumn<T : Any>(
     val overlayExiting = mutableStateListOf<AnimatedPaneItem<T>>().apply { addAll(overlayExiting) }
 }
 
-private data class LiveColumnSnapshot<T : Any>(
+internal data class LiveColumnSnapshot<T : Any>(
     val primary: AnimatedPaneItem<T>,
     val overlayExiting: List<AnimatedPaneItem<T>>,
     val left: Float,
@@ -175,7 +175,7 @@ private data class LiveColumnSnapshot<T : Any>(
     val width: Float get() = (right - left).coerceAtLeast(0f)
 }
 
-private data class PlannedColumnSlot<T : Any>(
+internal data class PlannedColumnSlot<T : Any>(
     val column: PaneColumn<T>,
     val startLeft: Float,
     val startRight: Float,
@@ -183,7 +183,7 @@ private data class PlannedColumnSlot<T : Any>(
     val targetRight: Float,
 )
 
-private data class MultiPaneTransitionPlan<T : Any>(
+internal data class MultiPaneTransitionPlan<T : Any>(
     val slots: List<PlannedColumnSlot<T>>,
     val startBoundaries: List<Float>,
     val targetBoundaries: List<Float>,
@@ -472,7 +472,7 @@ internal class MultiPaneTransitionState<T : Any> {
     }
 }
 
-private fun cumulativeBounds(weights: List<Float>, count: Int): FloatArray {
+internal fun cumulativeBounds(weights: List<Float>, count: Int): FloatArray {
     val result = FloatArray(count + 1)
     if (count <= 0) return result
     val safeWeights = FloatArray(count) { idx -> weights.getOrElse(idx) { 1f }.coerceAtLeast(0.05f) }
@@ -486,7 +486,7 @@ private fun cumulativeBounds(weights: List<Float>, count: Int): FloatArray {
     return result
 }
 
-private fun <T : Any> buildMultiPaneTransitionPlan(
+internal fun <T : Any> buildMultiPaneTransitionPlan(
     liveSnapshots: List<LiveColumnSnapshot<T>>,
     newEntries: List<NavEntry<T>>,
     targetWeights: List<Float>,

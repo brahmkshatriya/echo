@@ -233,7 +233,7 @@ private class StickyHeaderEdgeMaskNode(
     }
 }
 
-private fun findVisibleItemByKey(
+internal fun findVisibleItemByKey(
     visibleItems: List<LazyListItemInfo>,
     key: Any,
 ): LazyListItemInfo? {

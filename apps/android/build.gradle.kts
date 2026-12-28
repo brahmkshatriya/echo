@@ -7,7 +7,6 @@ plugins {
 group = property("GROUP").toString()
 version = property("VERSION").toString()
 
-val gitShortHash = git("rev-parse", "--short=7", "HEAD")
 val gitCommitCount = git("rev-list", "--count", "HEAD").toInt()
 val compileSdkLevels = libs.versions.compileSdk.get().split('.').map(String::toInt)
 
@@ -22,7 +21,7 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = compileSdk
         versionCode = gitCommitCount
-        versionName = "$version-$gitShortHash"
+        versionName = version.toString()
     }
 
     buildTypes {

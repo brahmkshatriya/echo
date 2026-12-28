@@ -4,10 +4,10 @@ import androidx.compose.runtime.snapshotFlow
 import dev.brahmkshatriya.echo.app.errors.recordReportedError
 import dev.brahmkshatriya.echo.app.platform.EchoLogLevel
 import dev.brahmkshatriya.echo.app.platform.echoPlatformLog
+import dev.brahmkshatriya.echo.app.platform.readLocalImageSourceBytes
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.QueueSource
-import dev.brahmkshatriya.echo.app.playback.readLocalImageSourceBytes
 import dev.brahmkshatriya.echo.app.storage.CrashLogKind
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.ImageSource
@@ -249,7 +249,7 @@ internal class ExtensionTrackerCoordinator(
         state.lastDurationMs = null
         if (prev != null) {
             notifyTrackChanged(null, trackExtensionId = prev.extensionId)
-            notifyPlayingChanged(null, false, trackExtensionId = prev.extensionId)
+            notifyPlayingChanged(null, isPlaying = false, trackExtensionId = prev.extensionId)
         }
     }
 
@@ -279,7 +279,7 @@ internal class ExtensionTrackerCoordinator(
                     positionMs = state.lastPositionMs,
                     durationMs = state.lastDurationMs ?: prev.durationMs,
                 ),
-                false,
+                isPlaying = false,
             )
         }
         state.lastEntryId = entryId

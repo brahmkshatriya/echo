@@ -1,9 +1,10 @@
 package dev.brahmkshatriya.echo.app.extensions
 
 import dev.brahmkshatriya.echo.app.errors.importPendingFatalCrashesAsync
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.installFatalCrashHandler
-import dev.brahmkshatriya.echo.app.playback.PlaybackComponent
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,7 +40,7 @@ class EchoAppRuntime(
      * so active extension-backed player decks and DB writes complete cleanly.
      */
     suspend fun closeAndJoin(flushTimeoutMs: Long = 500L) {
-        withTimeoutOrNull(flushTimeoutMs) {
+        withTimeoutOrNull(flushTimeoutMs.milliseconds) {
             runCatchingNonCancellation { playbackBridge.flushPlaybackPosition() }
         }
         playbackBridge.close()

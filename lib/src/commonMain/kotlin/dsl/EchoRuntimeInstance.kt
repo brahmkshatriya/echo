@@ -37,29 +37,29 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
-private fun unsupported(message: String? = null): Nothing =
+internal fun unsupported(message: String? = null): Nothing =
     throw if (message == null) {
         EchoError.NotSupported.asException()
     } else {
         EchoError.NotSupported.asException(message)
     }
 
-private fun <T : Any> T?.requireSupported(message: String? = null): T =
+internal fun <T : Any> T?.requireSupported(message: String? = null): T =
     this ?: unsupported(message)
 
-private suspend fun <A, F : FeedItem> BoundFeed<A, F>?.loadTabsOrEmpty(arg: A): List<Tab> =
+internal suspend fun <A, F : FeedItem> BoundFeed<A, F>?.loadTabsOrEmpty(arg: A): List<Tab> =
     this?.tabs(arg) ?: emptyList()
 
-private suspend fun <A, F : FeedItem> BoundFeed<A, F>?.loadPageOrUnsupported(
+internal suspend fun <A, F : FeedItem> BoundFeed<A, F>?.loadPageOrUnsupported(
     arg: A,
     tab: Tab?,
     cursor: String?,
 ): FeedPage<F> = this?.page(arg, tab, cursor) ?: unsupported()
 
-private suspend fun ToggleActionRegistrar?.requireToggleCheck(item: Actionable): Boolean =
+internal suspend fun ToggleActionRegistrar?.requireToggleCheck(item: Actionable): Boolean =
     this?.checkHandler.requireSupported()(item)
 
-private suspend fun ToggleActionRegistrar?.requireToggleSet(item: Actionable, active: Boolean) {
+internal suspend fun ToggleActionRegistrar?.requireToggleSet(item: Actionable, active: Boolean) {
     this?.setHandler.requireSupported()(item, active)
 }
 

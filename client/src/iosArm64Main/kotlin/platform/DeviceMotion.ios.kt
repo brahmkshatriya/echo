@@ -28,25 +28,17 @@ internal actual fun rememberDeviceMotion(enabled: Boolean): State<DeviceMotion> 
         if (active) {
             manager.accelerometerUpdateInterval = 1.0 / 30.0
             manager.startAccelerometerUpdatesToQueue(NSOperationQueue.mainQueue) { data, _ ->
-                if (active && data != null) {
-                    val rotation =
-                        when (controller.view.window?.windowScene?.interfaceOrientation) {
-                            UIInterfaceOrientationLandscapeLeft -> 270
-                            UIInterfaceOrientationPortraitUpsideDown -> 180
-                            UIInterfaceOrientationLandscapeRight -> 90
-                            else -> 0
-                        }
-                    data.acceleration.useContents {
-                        // Core Motion reports gravity in g with the opposite sign to proper acceleration.
-                        filter.update(
-                            -x.toFloat(),
-                            -y.toFloat(),
-                            -z.toFloat(),
-                            data.timestamp,
-                            rotation
-                        )
-                    }?.let { motion.value = it }
+                if (!active || data == null) return@startAccelerometerUpdatesToQueue
+                val rotation = when (controller.view.window?.windowScene?.interfaceOrientation) {
+                    UIInterfaceOrientationLandscapeLeft -> 270
+                    UIInterfaceOrientationPortraitUpsideDown -> 180
+                    UIInterfaceOrientationLandscapeRight -> 90
+                    else -> 0
                 }
+                data.acceleration.useContents {
+                    // Core Motion reports gravity in g with the opposite sign to proper acceleration.
+                    filter.update(-x.toFloat(), -y.toFloat(), -z.toFloat(), data.timestamp, rotation)
+                }?.let { motion.value = it }
             }
         }
         onPauseOrDispose {

@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -33,6 +34,7 @@ import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
 import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
 import dev.brahmkshatriya.echo.app.ui.components.LocalPaneInfo
 import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
+import dev.brahmkshatriya.echo.app.ui.components.PageMaskedContainer
 import dev.brahmkshatriya.echo.app.ui.components.effectiveCollapsedFraction
 import dev.brahmkshatriya.echo.app.ui.components.hiddenFraction
 import dev.brahmkshatriya.echo.app.ui.components.isCompactListWindow
@@ -194,66 +196,69 @@ internal fun MediaPage(
         seededFallbackKey = if (state.item.cover == null) mediaSeed else null,
         mediaSeed = mediaSeed,
     ) { pageContainerColor ->
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .topBarWheelScroll(scrollBehavior, expandOnly = true),
-            containerColor = pageContainerColor,
-            contentWindowInsets = WindowInsets(0.dp),
-            topBar = {
-                MediaCollapsingTopBar(
-                    item = state.item,
-                    followerCount = state.followerCount,
-                    extensionPackageId = extension?.packageId,
-                    isLoadingDetails = state.isLoadingDetails,
-                    coverColorKey = coverColorKey,
-                    extractedPalette = extractedCoverPalette,
-                    isPlaying = isItemCurrentlyPlaying(playback.session, extensionId, state.item),
-                    scrollBehavior = scrollBehavior,
-                    hideOnScroll = compactWindow,
-                    onBack = { backStack?.popFrom(currentNavKey) },
-                    onMore = {
-                        moreTarget = MoreSheetTarget.Media(
-                            item = state.item,
-                            isAlreadyOnItemPage = true,
-                            loaded = !state.isLoadingDetails && state.detailsError == null,
-                        )
-                    },
-                    onArtistClick = actions.onOpenMedia,
-                    isContentScrolling = { listState.isScrollInProgress },
-                )
-            },
-        ) { innerPadding ->
-            MediaPageBody(
-                viewModel = viewModel,
-                state = state,
-                extensionId = extensionId,
-                extensionName = extension?.name,
-                extensionPackageId = extension?.packageId,
-                listState = listState,
-                scrollBehavior = scrollBehavior,
-                pullToRefreshState = pullToRefreshState,
-                actions = actions,
-                onPlayPrimary = { shuffle -> viewModel.playPrimary(playbackBridge, shuffle, reportError) },
-                onToggleFollow = { viewModel.toggleFollow(reportError) },
-                onToggleSave = { viewModel.toggleSave(reportError) },
-                onToggleLike = { viewModel.toggleLike(playback.session, reportError) },
-                onToggleHide = { viewModel.toggleHide(reportError) },
-                onStartRadio = { viewModel.startRadio(playbackBridge, reportError) },
-                onShare = onShareClick,
-                onLinkClick = onLinkClick,
-                onOpenSort = { sortTarget = it },
+        val openMoreSheet: () -> Unit = {
+            moreTarget = MoreSheetTarget.Media(
+                item = state.item,
+                isAlreadyOnItemPage = true,
+                loaded = !state.isLoadingDetails && state.detailsError == null,
+            )
+        }
+        PageMaskedContainer(backgroundColor = pageContainerColor) {
+            Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
-                    .feedScaffoldBodyPadding(
-                        innerPadding = innerPadding,
-                        bottomInsets = WindowInsets.safeDrawing.paneOnly(paneInfo, bottom = true),
-                        extraTop = { 8.dp * scrollBehavior.hiddenFraction },
-                        extraBottom = 8.dp,
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .topBarWheelScroll(scrollBehavior, expandOnly = true),
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0.dp),
+                topBar = {
+                    MediaCollapsingTopBar(
+                        item = state.item,
+                        followerCount = state.followerCount,
+                        extensionPackageId = extension?.packageId,
+                        isLoadingDetails = state.isLoadingDetails,
+                        coverColorKey = coverColorKey,
+                        extractedPalette = extractedCoverPalette,
+                        isPlaying = isItemCurrentlyPlaying(playback.session, extensionId, state.item),
+                        scrollBehavior = scrollBehavior,
+                        hideOnScroll = compactWindow,
+                        onBack = { backStack?.popFrom(currentNavKey) },
+                        onMore = openMoreSheet,
+                        onArtistClick = actions.onOpenMedia,
+                        isContentScrolling = { listState.isScrollInProgress },
                     )
-                    .windowInsetsPadding(WindowInsets.safeDrawing.paneOnly(paneInfo, start = true, end = true)),
-            )
+                },
+            ) { innerPadding ->
+                MediaPageBody(
+                    viewModel = viewModel,
+                    state = state,
+                    extensionId = extensionId,
+                    extensionName = extension?.name,
+                    extensionPackageId = extension?.packageId,
+                    listState = listState,
+                    scrollBehavior = scrollBehavior,
+                    pullToRefreshState = pullToRefreshState,
+                    actions = actions,
+                    onPlayPrimary = { shuffle -> viewModel.playPrimary(playbackBridge, shuffle, reportError) },
+                    onToggleFollow = { viewModel.toggleFollow(reportError) },
+                    onToggleSave = { viewModel.toggleSave(reportError) },
+                    onToggleLike = { viewModel.toggleLike(playback.session, reportError) },
+                    onToggleHide = { viewModel.toggleHide(reportError) },
+                    onStartRadio = { viewModel.startRadio(playbackBridge, reportError) },
+                    onShare = onShareClick,
+                    onLinkClick = onLinkClick,
+                    onOpenSort = { sortTarget = it },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .feedScaffoldBodyPadding(
+                            innerPadding = innerPadding,
+                            bottomInsets = WindowInsets.safeDrawing.paneOnly(paneInfo, bottom = true),
+                            extraTop = { 8.dp * scrollBehavior.hiddenFraction },
+                            extraBottom = 8.dp,
+                        )
+                        .windowInsetsPadding(WindowInsets.safeDrawing.paneOnly(paneInfo, start = true, end = true)),
+                )
+            }
         }
 
         sortTarget?.let { target ->
@@ -315,7 +320,6 @@ private fun MediaPageBody(
     val showVisibleRelated = state.hasRelatedSection &&
         relatedState.hasVisibleSectionContent(showEmptyState = !state.hasTracksSection)
     val tracksFillsViewport = state.hasTracksSection && !showVisibleRelated
-    val relatedFillsViewport = showVisibleRelated
 
     EchoFeedListHost(
         listState = listState,
@@ -375,7 +379,7 @@ private fun MediaPageBody(
                 session = playback.session,
                 actions = actions,
                 suppressInitialLoading = isPageRefreshing,
-                fillViewport = relatedFillsViewport,
+                fillViewport = showVisibleRelated,
                 onOpenSort = { onOpenSort(MediaSortTarget.Related) },
             )
         }
@@ -531,8 +535,12 @@ private fun LazyListScope.emitMediaRelatedSection(
         onToggleInlineMultiFilter = viewModel.relatedController::toggleInlineMultiFilter,
         onToggleInlineToggleFilter = viewModel.relatedController::toggleInlineToggleFilter,
         onResetFilterAndSort = viewModel.relatedController::resetFilterAndSort,
-        onPlayAll = { playFeedSectionTracks(relatedState, state.item.title, shuffle = false, actions = actions) },
-        onShuffleAll = { playFeedSectionTracks(relatedState, state.item.title, shuffle = true, actions = actions) },
+        onPlayAll = {
+            playFeedSectionTracks(relatedState, state.item.title, shuffle = false, actions = actions, controller = viewModel.relatedController)
+        },
+        onShuffleAll = {
+            playFeedSectionTracks(relatedState, state.item.title, shuffle = true, actions = actions, controller = viewModel.relatedController)
+        },
         showEmptyState = !state.hasTracksSection,
         suppressInitialLoading = suppressInitialLoading,
         fillViewport = fillViewport,

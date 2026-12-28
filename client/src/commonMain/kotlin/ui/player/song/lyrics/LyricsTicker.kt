@@ -2,9 +2,7 @@ package dev.brahmkshatriya.echo.app.ui.player.song.lyrics
 
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,44 +10,36 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialShapes.Companion.Circle
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.platform.VariableText
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
+import dev.brahmkshatriya.echo.app.ui.components.PlayingBarsCanvas
 import dev.brahmkshatriya.echo.app.ui.player.song.LYRICS_TRANSITION_DURATION_MS
 import dev.brahmkshatriya.echo.app.ui.theme.googleSansFontFamily
-import kotlin.math.PI
-import kotlin.math.cos
 
 @Composable
 fun NoLyricsTicker() {
@@ -214,31 +204,26 @@ private fun LineLyricsMarquee(lineTiming: LineTiming, positionMs: () -> Long) {
         layout(width, height) {
             val x =
                 if (overflow == 0) (width - placeable.width) / 2
-                else {
-                    val durationMs = (line.endMs - line.startMs).coerceAtLeast(1L)
-                    val elapsedMs = (positionMs() - line.startMs).coerceIn(0L, durationMs)
-
-                    // Give both ends of an overflowing line some stationary reading time.
-                    // The travel phase still covers the entire overflow before the line ends.
-                    val startHoldMs = minOf(300L, durationMs / 5)
-                    val endHoldMs = minOf(450L, durationMs / 4)
-                    val travelMs = (durationMs - startHoldMs - endHoldMs).coerceAtLeast(1L)
-                    val travelProgress =
-                        when {
-                            elapsedMs <= startHoldMs -> 0f
-                            elapsedMs >= durationMs - endHoldMs -> 1f
-                            else ->
-                                ((elapsedMs - startHoldMs).toFloat() / travelMs.toFloat()).coerceIn(
-                                    0f,
-                                    1f,
-                                )
-                        }
-
-                    -(overflow * travelProgress).toInt()
-                }
+                else marqueeOffsetX(overflow, line, positionMs())
             placeable.placeRelative(x, y)
         }
     }
+}
+
+private fun marqueeOffsetX(overflow: Int, line: LineLyric, positionMs: Long): Int {
+    val durationMs = (line.endMs - line.startMs).coerceAtLeast(1L)
+    val elapsedMs = (positionMs - line.startMs).coerceIn(0L, durationMs)
+    // Give both ends of an overflowing line some stationary reading time.
+    // The travel phase still covers the entire overflow before the line ends.
+    val startHoldMs = minOf(300L, durationMs / 5)
+    val endHoldMs = minOf(450L, durationMs / 4)
+    val travelMs = (durationMs - startHoldMs - endHoldMs).coerceAtLeast(1L)
+    val travelProgress = when {
+        elapsedMs <= startHoldMs -> 0f
+        elapsedMs >= durationMs - endHoldMs -> 1f
+        else -> ((elapsedMs - startHoldMs).toFloat() / travelMs.toFloat()).coerceIn(0f, 1f)
+    }
+    return -(overflow * travelProgress).toInt()
 }
 
 @Composable
@@ -246,58 +231,21 @@ fun LyricsWaitingDots(
     animated: Boolean,
     modifier: Modifier = Modifier,
     reveal: Float = 1f,
+    barWidth: Dp = 4.dp,
+    barSpacing: Dp = 4.dp,
+    minHeight: Dp = 8.dp,
+    maxHeight: Dp = 20.dp,
 ) {
-    val phase = remember { Animatable(0f) }
-    val motionStrength by
-    animateFloatAsState(
-        targetValue = if (animated) 1f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "Lyrics waiting dots motion strength",
-    )
-    LaunchedEffect(animated) {
-        if (!animated) {
-            phase.snapTo(0f)
-            return@LaunchedEffect
-        }
-        while (true) {
-            val start = phase.value % 1f
-            phase.snapTo(start)
-            phase.animateTo(
-                targetValue = start + 1f,
-                animationSpec = tween(durationMillis = 900, easing = LinearEasing),
-            )
-        }
-    }
-    Row(
+    PlayingBarsCanvas(
+        animating = animated,
+        barWidth = barWidth,
+        barSpacing = barSpacing,
+        minHeight = minHeight,
+        maxHeight = maxHeight,
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val dotColor = playerItemContentColor
-        repeat(3) { index ->
-            Box(
-                Modifier.size(8.dp)
-                    .graphicsLayer {
-                        val start = 0.2f + index * 0.08f
-                        val fraction = ((reveal - start) / 0.6f).coerceIn(0f, 1f)
-                        val appearance = fraction * fraction * (3f - 2f * fraction)
-                        val pulse =
-                            (cos(phase.value * 2f * PI.toFloat() - index * 2f * PI.toFloat() / 3f) +
-                                    1f) / 2f
-                        val animatedScale = 0.55f + pulse * 0.45f
-                        val animatedAlpha = 0.55f + pulse * 0.4f
-                        val scale = 0.78f + (animatedScale - 0.78f) * motionStrength
-                        val resolvedAlpha = 0.75f + (animatedAlpha - 0.75f) * motionStrength
-                        scaleX = scale * (0.9f + 0.1f * appearance)
-                        scaleY = scaleX
-                        alpha = resolvedAlpha * appearance
-                        translationY = 6.dp.toPx() * (1f - appearance)
-                    }
-                    .clip(Circle.toShape())
-                    .background(dotColor)
-            )
-        }
-    }
+        color = playerItemContentColor.copy(alpha = 0.88f),
+        reveal = reveal,
+    )
 }
 
 @Composable

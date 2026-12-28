@@ -17,7 +17,7 @@ private fun pendingCrashesDir(): String =
     "${desktopDataDir()}${desktopPathSeparator()}pending_crashes"
 
 actual fun installFatalCrashHandler() {
-    if (!desktopCrashHandlerInstalled.compareAndSet(false, true)) return
+    if (!desktopCrashHandlerInstalled.compareAndSet(expectedValue = false, newValue = true)) return
     var previousHook: ((Throwable) -> Unit)? = null
     previousHook = setUnhandledExceptionHook { throwable ->
         try {

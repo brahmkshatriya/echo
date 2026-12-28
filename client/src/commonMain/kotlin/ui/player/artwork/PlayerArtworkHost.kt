@@ -35,11 +35,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.skydoves.landscapist.core.scheduler.DecodePriority
@@ -387,6 +389,20 @@ private fun PlayerArtworkShaderBackground(
     multiPaneAnimationTracker: MultiPaneAnimationTracker?,
     backgroundTransitionActive: () -> Boolean,
 ) {
+    val collapsedOnly = remember(sheet) {
+        derivedStateOf { (sheet?.progressState?.value ?: 1f) <= 0.01f }
+    }
+    val visibleHeight: ((Float, Density) -> Float)? = remember(sheet, collapsedOnly) {
+        sheet?.let { playerSheet ->
+            { totalHeightPx: Float, density: Density ->
+                if (!collapsedOnly.value) {
+                    totalHeightPx
+                } else {
+                    with(density) { playerSheet.peekHeight.toPx() }.coerceAtMost(totalHeightPx)
+                }
+            }
+        }
+    }
     ShaderBG(
         colorScheme = colorScheme,
         artwork = fluidArtwork,
@@ -401,6 +417,7 @@ private fun PlayerArtworkShaderBackground(
                 multiPaneAnimationTracker?.isAnimating == true ||
                 backgroundTransitionActive()
         },
+        visibleHeight = visibleHeight,
     )
 }
 
@@ -501,6 +518,7 @@ private fun PlayerArtworkLayer(
             contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
             contentScale = contentScale,
+            filterQuality = FilterQuality.Medium,
         )
         return
     }

@@ -116,7 +116,7 @@ class DesktopNativeExtensionLoader : NativeExtensionLoader {
         val baseDir = SDL_GetBasePath()?.toKString()?.takeIf(String::isNotBlank)
             ?: error(
                 "Could not determine Echo executable directory to locate " +
-                    "${NativeRuntimeLoader.HOST_MANIFEST_NAME}",
+                    NativeRuntimeLoader.HOST_MANIFEST_NAME,
             )
         val sep = desktopPathSeparator()
         return "${baseDir.trimEnd('/', '\\')}$sep${NativeRuntimeLoader.HOST_MANIFEST_NAME}"

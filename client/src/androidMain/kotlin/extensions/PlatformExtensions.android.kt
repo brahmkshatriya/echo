@@ -21,8 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import dev.brahmkshatriya.echo.app.playback.readFileBounded
-import dev.brahmkshatriya.echo.app.playback.readStreamBounded
+import dev.brahmkshatriya.echo.app.platform.readFileBounded
+import dev.brahmkshatriya.echo.app.platform.readStreamBounded
+import dev.brahmkshatriya.echo.host.EchoWasmExtensionLoader
 import dev.brahmkshatriya.echo.host.NativeExtensionLoader
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import dev.brahmkshatriya.kmpstorage.KmpStorageAndroid
@@ -175,6 +176,8 @@ actual fun currentHostNativeFormats(): List<EchoPackageFormat> =
 
 actual fun createPlatformNativeExtensionLoader(): NativeExtensionLoader? =
     AndroidNativeExtensionLoader()
+
+actual fun createPlatformWasmExtensionLoader(): EchoWasmExtensionLoader? = null
 
 private val pendingBinarySaves = ConcurrentHashMap<String, Pair<String, ByteArray>>()
 

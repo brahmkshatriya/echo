@@ -6,7 +6,11 @@ import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
+import dev.brahmkshatriya.echo.app.platform.ECHO_APP_NAME
+import dev.brahmkshatriya.echo.app.platform.ECHO_APP_VERSION
+import dev.brahmkshatriya.echo.app.platform.ECHO_SDK_VERSION
 import dev.brahmkshatriya.echo.app.platform.currentEpochMillis
+import dev.brahmkshatriya.echo.app.platform.getPlatform
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionAuthController
 import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.EchoException
@@ -54,7 +58,7 @@ private fun consumeRecentRetry(retryKey: String): Boolean {
     val previous = recentRetryTimestamps[retryKey] ?: return false
     val valid = now - previous in 0L..RECENT_RETRY_WINDOW_MS
     recentRetryTimestamps = recentRetryTimestamps
-        .filter { (key, timestamp) -> key != retryKey && now - timestamp in 0L..RECENT_RETRY_WINDOW_MS }
+        .filter { [key, timestamp] -> key != retryKey && now - timestamp in 0L..RECENT_RETRY_WINDOW_MS }
     return valid
 }
 
@@ -165,13 +169,14 @@ internal fun isHostPermissionDenied(
     if (hasPermissionDeniedThrowable(error)) return true
     if (echoError != EchoError.Unauthorized) return false
     val text = message.orEmpty()
-    if (text.isBlank()) return false
-    return (text.contains("does not have ", ignoreCase = true) && text.contains("permission", ignoreCase = true)) ||
-        (text.contains("attempted ", ignoreCase = true) && text.contains("access", ignoreCase = true)) ||
-        text.contains("not opted into shared", ignoreCase = true) ||
-        text.contains("Unknown credential binding", ignoreCase = true) ||
-        text.contains("Invalid URL for credential", ignoreCase = true) ||
-        text.contains("Credential permission denied", ignoreCase = true)
+    return text.isNotBlank() && (
+        (text.contains("does not have ", ignoreCase = true) && text.contains("permission", ignoreCase = true)) ||
+            (text.contains("attempted ", ignoreCase = true) && text.contains("access", ignoreCase = true)) ||
+            text.contains("not opted into shared", ignoreCase = true) ||
+            text.contains("Unknown credential binding", ignoreCase = true) ||
+            text.contains("Invalid URL for credential", ignoreCase = true) ||
+            text.contains("Credential permission denied", ignoreCase = true)
+        )
 }
 
 private fun hasPermissionDeniedThrowable(error: Throwable?): Boolean {
@@ -239,6 +244,8 @@ internal fun resolveErrorSnackbar(
     details: String? = null,
     extensionId: String? = null,
     extensionName: String? = null,
+    extensionVersion: String? = null,
+    extensionSdkVersion: String? = null,
     canSignIn: Boolean = false,
     canOpenPermissions: Boolean = true,
     activeAccountId: String? = null,
@@ -249,14 +256,23 @@ internal fun resolveErrorSnackbar(
     val effectiveEchoError = echoError ?: foundException?.error
     val rawText = cleanSingleLine(rawMessage ?: foundException?.message ?: error?.message)
     val effectiveSubtitle = subtitle?.takeIf { it.isNotBlank() } ?: extensionName?.takeIf { it.isNotBlank() }
-    val fullDetails = details?.takeIf { it.isNotBlank() }
-        ?: buildDiagnosticDetails(
-            summary = fallbackTitle,
+    val fullDetails = details?.takeIf { it.isNotBlank() }?.let {
+        ensureSharedErrorMetadata(
+            details = it,
             extensionId = extensionId,
             extensionName = extensionName,
-            error = error,
-            rawMessage = rawText,
+            extensionVersion = extensionVersion,
+            extensionSdkVersion = extensionSdkVersion,
         )
+    } ?: buildDiagnosticDetails(
+        summary = fallbackTitle,
+        extensionId = extensionId,
+        extensionName = extensionName,
+        extensionVersion = extensionVersion,
+        extensionSdkVersion = extensionSdkVersion,
+        error = error,
+        rawMessage = rawText,
+    )
 
     if (isHostPermissionDenied(error, effectiveEchoError, rawText)) {
         return resolvePermissionDeniedSnackbar(
@@ -566,23 +582,105 @@ internal fun formatExtensionSubtitle(extension: ManagedExtension?): String? {
         .takeIf { it.isNotBlank() }
 }
 
+internal fun formatErrorEnvironmentHeader(
+    appVersion: String = ECHO_APP_VERSION,
+    appSdkVersion: String = ECHO_SDK_VERSION,
+    platformName: String = getPlatform().name,
+    deviceName: String = getPlatform().deviceName,
+    extensionId: String? = null,
+    extensionName: String? = null,
+    extensionVersion: String? = null,
+    extensionSdkVersion: String? = null,
+): String = buildString {
+    val cleanSdk = appSdkVersion.trim()
+    appendLine("App: $ECHO_APP_NAME ${appVersion.trim()}")
+    appendLine("SDK: $cleanSdk")
+    appendLine("Platform: ${platformName.trim()}")
+    appendLine("Device: ${deviceName.trim()}")
+    val cleanExtName = extensionName?.trim()?.takeIf(String::isNotEmpty)
+    val cleanExtId = extensionId?.trim()?.takeIf(String::isNotEmpty)
+    val cleanExtVer = extensionVersion?.trim()?.takeIf { it.isNotEmpty() && it != "0.0.0" }
+    val cleanExtSdk = extensionSdkVersion?.trim()?.takeIf(String::isNotEmpty)
+    if (cleanExtName != null || cleanExtId != null || cleanExtVer != null) {
+        val label = when {
+            cleanExtName != null && cleanExtId != null -> "$cleanExtName ($cleanExtId)"
+            cleanExtName != null -> cleanExtName
+            cleanExtId != null -> cleanExtId
+            else -> "Extension"
+        }
+        val verPart = cleanExtVer?.let { " v$it" }.orEmpty()
+        appendLine("Extension: $label$verPart")
+    }
+    if (cleanExtSdk != null && !cleanExtSdk.equals(cleanSdk, ignoreCase = true)) {
+        appendLine("Extension SDK: $cleanExtSdk")
+    }
+}.trimEnd()
+
+internal fun ensureSharedErrorMetadata(
+    details: String,
+    extension: ManagedExtension? = null,
+): String = ensureSharedErrorMetadata(
+    details = details,
+    extensionId = extension?.id,
+    extensionName = extension?.name,
+    extensionVersion = extension?.version,
+    extensionSdkVersion = extension?.sdkVersion,
+)
+
+internal fun ensureSharedErrorMetadata(
+    details: String,
+    extensionId: String? = null,
+    extensionName: String? = null,
+    extensionVersion: String? = null,
+    extensionSdkVersion: String? = null,
+): String {
+    val trimmed = details.trimEnd()
+    val headerLines = trimmed.lineSequence().take(16).toList()
+    val hasEnvironment = headerLines.any { it.startsWith("App: ") } &&
+        headerLines.any { it.startsWith("SDK: ") } &&
+        headerLines.any { it.startsWith("Device: ") }
+    if (hasEnvironment) return trimmed
+    val envHeader = formatErrorEnvironmentHeader(
+        extensionId = extensionId,
+        extensionName = extensionName,
+        extensionVersion = extensionVersion,
+        extensionSdkVersion = extensionSdkVersion,
+    )
+    return if (trimmed.isEmpty()) envHeader else "$envHeader\n\n$trimmed"
+}
+
 internal fun buildDiagnosticDetails(
     summary: String,
     extensionId: String?,
     extensionName: String?,
     error: Throwable?,
     rawMessage: String? = null,
+    extensionVersion: String? = null,
+    extensionSdkVersion: String? = null,
+    includeEnvironmentHeader: Boolean = true,
 ): String = buildString {
+    if (includeEnvironmentHeader) {
+        appendLine(
+            formatErrorEnvironmentHeader(
+                extensionId = extensionId,
+                extensionName = extensionName,
+                extensionVersion = extensionVersion,
+                extensionSdkVersion = extensionSdkVersion,
+            ),
+        )
+        appendLine()
+    }
     if (summary.isNotBlank()) {
         appendLine(summary)
     }
-    if (!extensionName.isNullOrBlank() || !extensionId.isNullOrBlank()) {
+    if (!includeEnvironmentHeader && (!extensionName.isNullOrBlank() || !extensionId.isNullOrBlank())) {
         val label = when {
             !extensionName.isNullOrBlank() && !extensionId.isNullOrBlank() -> "$extensionName ($extensionId)"
             !extensionName.isNullOrBlank() -> extensionName
             else -> extensionId.orEmpty()
         }
-        appendLine("Extension: $label")
+        val verPart = extensionVersion?.trim()?.takeIf { it.isNotEmpty() && it != "0.0.0" }?.let { " v$it" }.orEmpty()
+        appendLine("Extension: $label$verPart")
     }
     val stack = error?.stackTraceToString()?.takeIf { it.isNotBlank() }
     if (stack != null) {

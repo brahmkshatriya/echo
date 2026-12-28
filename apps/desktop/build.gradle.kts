@@ -20,7 +20,7 @@ runtimeLoaderHost {
     openWorld.set(true)
     releaseMode.set(true)
     entryPoint.set("dev.brahmkshatriya.echo.main")
-    executableName.set("echo.kexe")
+    executableName.set("echo")
     executableNames.put("mingwX64", "echo.exe")
     targetLinkerOptions.put("linuxX64", listOf("-lEGL"))
     targetLinkerOptions.put("linuxArm64", listOf("-lEGL"))
@@ -60,11 +60,11 @@ runtimeLoaderHost {
             "dev.brahmkshatriya.compose.material3:material3",
             "dev.brahmkshatriya.echo:lib",
             "dev.brahmkshatriya.runtimeloader:runtime-loader",
-            "dev.brahmkshatriya.echo.client:client",
+            "dev.brahmkshatriya.echo:client",
         ),
     )
     openWorldExportSymbolFilters.put(
-        "dev.brahmkshatriya.echo.client:client",
+        "dev.brahmkshatriya.echo:client",
         listOf(
             "dev.brahmkshatriya.echo.app.extensions.ComposableFeedItem",
             "dev.brahmkshatriya.echo.app.extensions.FeedItemScope",
@@ -101,6 +101,7 @@ kotlin {
 
     targets.withType(KotlinNativeTarget::class.java).configureEach {
         binaries.withType(Executable::class.java).configureEach {
+            baseName = "echo"
             if (buildType == NativeBuildType.RELEASE) {
                 freeCompilerArgs += listOf("-Xbinary=smallBinary=true")
                 if (konanTarget.family == Family.LINUX) {
@@ -129,6 +130,7 @@ compose.resources {
 composeNativeApplication {
     applicationName.set("Echo")
     packageName.set("dev.brahmkshatriya.echo")
+    binaryName.set("echo")
     executableName.set("echo")
     description.set("Music, but better")
     categories.set(listOf("AudioVideo", "Audio", "Player"))
@@ -164,7 +166,7 @@ gradle.projectsEvaluated {
         }
         buildTask.finalizedBy(stageTask)
 
-        val executableName = if (targetName == "mingwX64") "echo.exe" else "echo.kexe"
+        val executableName = if (targetName == "mingwX64") "echo.exe" else "echo"
         tasks.register<Exec>("runEchoRuntimeLoader$suffix") {
             group = "runtime loader"
             description = "Runs the open-world runtime-loader-enabled Echo Desktop binary for $targetName."

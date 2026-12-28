@@ -17,26 +17,23 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import dev.brahmkshatriya.echo.app.platform.DeviceMotion
 import dev.brahmkshatriya.echo.app.platform.DeviceMotionInterpolator
-import dev.brahmkshatriya.echo.app.playback.PlayerBeatPlayback
+import dev.brahmkshatriya.echo.app.platform.FluidShaderSurface
 import dev.brahmkshatriya.echo.app.platform.createFluidRuntimeEffect
-import dev.brahmkshatriya.echo.app.platform.fluidGrain
-import dev.brahmkshatriya.echo.app.platform.fluidRenderDimension
 import dev.brahmkshatriya.echo.app.platform.fluidShaderSupported
-import dev.brahmkshatriya.echo.app.platform.upscaleFluidInLayout
+import dev.brahmkshatriya.echo.app.playback.PlayerBeatPlayback
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerBeat
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerMotion
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerVisualsActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlin.coroutines.coroutineContext
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Follow the display clock, reading motion and invalidating only drawing on each frame. */
 @Composable
@@ -49,6 +46,7 @@ internal fun FluidShaderBackground(
     pauseWhile: (() -> Boolean)? = null,
     lowFrameRate: () -> Boolean = { false },
     transitionActive: () -> Boolean = { false },
+    visibleHeight: ((totalHeightPx: Float, density: Density) -> Float)? = null,
 ) {
     val grain = if (fluidShaderSupported) rememberFilmGrainTile().value else null
     val effect = remember(shader, grain) {
@@ -60,10 +58,12 @@ internal fun FluidShaderBackground(
         tween(250),
         label = "Fluid artwork arrival",
     )
+    var artworkVersion by remember(effect) { mutableIntStateOf(0) }
     DisposableEffect(effect, artwork) {
         val image = artwork ?: emptyArtwork
         effect?.setTextureUniform("uArtwork", image)
         effect?.setFloatUniform("uArtworkSize", image.width.toFloat(), image.height.toFloat())
+        artworkVersion++
         onDispose {}
     }
     val active = LocalPlayerVisualsActive.current
@@ -77,70 +77,47 @@ internal fun FluidShaderBackground(
     LaunchedEffect(effect, active, motion, beat, hasPauseControl) {
         if (effect == null || !active) return@LaunchedEffect
         val interpolator = DeviceMotionInterpolator()
-        if (!hasPauseControl) {
-            runFluidMotionLoop(
-                shader = shader,
-                interpolator = interpolator,
-                motion = motion,
-                beat = beat,
-                isTransitionActive = { isTransitionActive() },
-                isLowFrameRate = { isLowFrameRate() },
-                onFrame = { frame++ },
-            )
-            return@LaunchedEffect
+        snapshotFlow {
+            val paused = hasPauseControl && currentPauseWhile?.invoke() == true
+            if (paused) FluidLoopMode.Paused
+            else if (isLowFrameRate()) FluidLoopMode.LowRate
+            else FluidLoopMode.Active
         }
-        snapshotFlow { currentPauseWhile?.invoke() == true }
             .distinctUntilChanged()
-            .collectLatest { paused ->
-                if (paused) return@collectLatest
+            .collectLatest { mode ->
+                if (mode == FluidLoopMode.Paused) return@collectLatest
                 runFluidMotionLoop(
                     shader = shader,
                     interpolator = interpolator,
                     motion = motion,
                     beat = beat,
+                    lowRate = mode == FluidLoopMode.LowRate,
                     isTransitionActive = { isTransitionActive() },
-                    isLowFrameRate = { isLowFrameRate() },
                     onFrame = { frame++ },
                 )
             }
     }
-    val drawFluid = Modifier.drawBehind {
-        frame
-        if (effect == null) drawRect(fallback)
-        else {
-            shader.applyUniforms(effect, 0f, size.width, size.height)
-            effect.setFloatUniform("uArtworkMix", artworkAmount.value * artworkInfluence)
-            drawRect(effect.build())
-        }
-    }
     if (effect == null || grain == null) {
-        Spacer(modifier.then(drawFluid))
+        val drawFallback = Modifier.drawBehind { drawRect(fallback) }
+        Spacer(modifier.then(drawFallback))
     } else {
-        // The material has already been blurred. Rasterize it into a smaller layer and
-        // upscale before applying pixel-sized grain at the display resolution.
-        Layout(
-            content = { Spacer(drawFluid) },
-            modifier = modifier.fluidGrain(grain, shader.grainIntensity),
-        ) { measurables, constraints ->
-            val width = constraints.maxWidth
-            val height = constraints.maxHeight
-            val renderWidth = fluidRenderDimension(width)
-            val renderHeight = fluidRenderDimension(height)
-            val fluid = measurables.single().measure(Constraints.fixed(renderWidth, renderHeight))
-            layout(width, height) {
-                if (upscaleFluidInLayout) {
-                    fluid.placeWithLayer(0, 0) {
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = width.toFloat() / renderWidth
-                        scaleY = height.toFloat() / renderHeight
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                } else {
-                    fluid.place(0, 0)
-                }
-            }
-        }
+        FluidShaderSurface(
+            modifier = modifier,
+            shader = shader,
+            effect = effect,
+            grain = grain,
+            artworkVersion = { artworkVersion },
+            artworkMix = { artworkAmount.value * artworkInfluence },
+            frame = { frame },
+            visibleHeight = visibleHeight,
+        )
     }
+}
+
+private enum class FluidLoopMode {
+    Paused,
+    LowRate,
+    Active,
 }
 
 private suspend fun runFluidMotionLoop(
@@ -148,21 +125,26 @@ private suspend fun runFluidMotionLoop(
     interpolator: DeviceMotionInterpolator,
     motion: State<DeviceMotion>,
     beat: State<PlayerBeatPlayback?>?,
+    lowRate: Boolean,
     isTransitionActive: () -> Boolean,
-    isLowFrameRate: () -> Boolean,
     onFrame: () -> Unit,
 ) {
     var previous = 0L
     while (coroutineContext.isActive) {
+        var sleepMs = 0L
         withFrameNanos { now ->
-            // Render at full display refresh rate (120 Hz on 120 Hz panels) when expanded and
-            // settled, 60 Hz during transitions, and 20 Hz when collapsed to the miniplayer.
+            // Render at full native display refresh rate when expanded and settled, 60 Hz during
+            // transitions, and 20 Hz when collapsed to the miniplayer.
+            val elapsed = if (previous == 0L) Long.MAX_VALUE else now - previous
             val minimumInterval = when {
-                isLowFrameRate() -> 50_000_000L
+                lowRate -> 50_000_000L
                 isTransitionActive() -> 15_000_000L
                 else -> 0L
             }
-            if (previous != 0L && now - previous < minimumInterval) {
+            if (elapsed < minimumInterval) {
+                if (lowRate) {
+                    sleepMs = ((minimumInterval - elapsed) / 1_000_000L - 4L).coerceAtLeast(0L)
+                }
                 return@withFrameNanos
             }
             val dt = if (previous == 0L) 0f else (now - previous) / 1_000_000_000f
@@ -173,6 +155,14 @@ private suspend fun runFluidMotionLoop(
                 beat?.value?.level(now) ?: 0f,
             )
             onFrame()
+            // Sleep between collapsed 20 Hz updates instead of waking the frame clock
+            // on every skipped vsync; mode transitions cancel this coroutine immediately.
+            if (lowRate) {
+                sleepMs = 42L
+            }
+        }
+        if (sleepMs > 0L) {
+            delay(sleepMs.milliseconds)
         }
     }
 }

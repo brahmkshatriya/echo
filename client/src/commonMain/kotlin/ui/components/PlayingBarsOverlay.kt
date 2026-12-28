@@ -4,6 +4,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -13,6 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -80,15 +84,25 @@ internal fun PlayingBarsBadge(
 }
 
 @Composable
-private fun PlayingBarsCanvas(
+internal fun PlayingBarsCanvas(
     animating: Boolean,
     barWidth: Dp,
     barSpacing: Dp,
     minHeight: Dp,
     maxHeight: Dp,
     modifier: Modifier = Modifier,
+    color: Color = Color.White,
+    reveal: Float = 1f,
 ) {
-    val transition = if (animating) rememberInfiniteTransition(label = "Playing cover bars") else null
+    val motionStrength = animateFloatAsState(
+        targetValue = if (animating) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "Playing bars motion strength",
+    )
+    val runTransition by remember(animating) {
+        derivedStateOf { animating || motionStrength.value > 0.001f }
+    }
+    val transition = if (runTransition) rememberInfiniteTransition(label = "Playing cover bars") else null
     val bar0 = transition?.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -129,20 +143,34 @@ private fun PlayingBarsCanvas(
             val totalWidth = widthPx * 3f + spacingPx * 2f
             val startX = (size.width - totalWidth) / 2f
             val corner = CornerRadius(widthPx / 2f, widthPx / 2f)
+            val strength = motionStrength.value
+            val slideOffsetPx = 6.dp.toPx()
             for (index in 0 until 3) {
-                val fraction = when (index) {
+                val appearance = if (reveal >= 1f) {
+                    1f
+                } else {
+                    val start = 0.2f + index * 0.08f
+                    val f = ((reveal - start) / 0.6f).coerceIn(0f, 1f)
+                    f * f * (3f - 2f * f)
+                }
+                if (appearance <= 0.001f) continue
+                val animated = when (index) {
                     0 -> bar0?.value ?: 0f
                     1 -> bar1?.value ?: 1f
                     else -> bar2?.value ?: 0f
                 }
-                val heightPx = lerp(minPx, maxPx, fraction)
-                val left = startX + index * (widthPx + spacingPx)
-                val top = (size.height - heightPx) / 2f
+                val scale = 0.6f + 0.4f * appearance
+                val drawWidth = widthPx * scale
+                val activeHeightPx = lerp(minPx, maxPx, animated)
+                val heightPx = lerp(widthPx, activeHeightPx, strength) * scale
+                val left = startX + index * (widthPx + spacingPx) + (widthPx - drawWidth) / 2f
+                val top = (size.height - heightPx) / 2f + slideOffsetPx * (1f - appearance)
+                val drawCorner = if (scale == 1f) corner else CornerRadius(drawWidth / 2f, drawWidth / 2f)
                 drawRoundRect(
-                    color = Color.White,
+                    color = color.copy(alpha = color.alpha * appearance),
                     topLeft = Offset(left, top),
-                    size = Size(widthPx, heightPx),
-                    cornerRadius = corner,
+                    size = Size(drawWidth, heightPx),
+                    cornerRadius = drawCorner,
                 )
             }
         },

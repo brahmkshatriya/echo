@@ -34,7 +34,7 @@ private fun iosPendingCrashesDir(): String? {
 }
 
 actual fun installFatalCrashHandler() {
-    if (!iosCrashHandlerInstalled.compareAndSet(false, true)) return
+    if (!iosCrashHandlerInstalled.compareAndSet(expectedValue = false, newValue = true)) return
     var previousHook: ((Throwable) -> Unit)? = null
     previousHook = setUnhandledExceptionHook { throwable ->
         try {
@@ -69,7 +69,7 @@ actual suspend fun drainPendingCrashRecords(): List<PendingCrashRecord> = withCo
     val dir = iosPendingCrashesDir() ?: return@withContext emptyList()
     val fm = NSFileManager.defaultManager
     val names = fm.contentsOfDirectoryAtPath(dir, error = null)
-        ?.mapNotNull { it as? String }
+        ?.filterIsInstance<String>()
         ?.filter { it.endsWith(".json") }
         ?.sorted()
         ?: return@withContext emptyList()

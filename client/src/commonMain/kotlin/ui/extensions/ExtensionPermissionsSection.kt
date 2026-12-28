@@ -201,8 +201,8 @@ private fun isCrossExtensionNoneAllowed(
     if (declaredIds.isNotEmpty()) {
         return declaredIds.none { it !in crossPolicy.deniedIds }
     }
-    if (crossPolicy.allowAny) return false
-    return (crossPolicy.allowedIds - crossPolicy.deniedIds).none { it in installedIds }
+    return !crossPolicy.allowAny &&
+        (crossPolicy.allowedIds - crossPolicy.deniedIds).none { it in installedIds }
 }
 
 internal fun LazyListScope.extensionPermissionsGroup(

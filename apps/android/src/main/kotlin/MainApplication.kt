@@ -6,11 +6,11 @@ import dev.brahmkshatriya.echo.app.extensions.EchoAppRuntime
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponentOwner
 import dev.brahmkshatriya.echo.app.extensions.ExtensionPlaybackBridge
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponent
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponentOwner
+import dev.brahmkshatriya.echo.app.platform.createPlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.installAndroidCrashHandler
-import dev.brahmkshatriya.echo.app.playback.PlaybackComponent
-import dev.brahmkshatriya.echo.app.playback.PlaybackComponentOwner
 import dev.brahmkshatriya.echo.app.playback.PlaybackResumptionPrefs
-import dev.brahmkshatriya.echo.app.playback.createPlaybackComponent
 import dev.brahmkshatriya.echo.extensions.kmplayer.kmplayerBuiltInExtension
 import dev.brahmkshatriya.echo.offline.offlineBuiltInExtension
 import dev.brahmkshatriya.echo.offline.source.OfflineAndroid
@@ -22,15 +22,19 @@ import kotlinx.coroutines.SupervisorJob
 class MainApplication : Application(), PlaybackComponentOwner, ExtensionComponentOwner {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val runtime: EchoAppRuntime by lazy {
+    private lateinit var runtime: EchoAppRuntime
+
+    private fun createRuntime(): EchoAppRuntime {
         EchoAndroidExtensions.init(this)
         OfflineAndroid.init(this)
-        EchoAppRuntime.create(
+        return EchoAppRuntime.create(
             playback = createPlaybackComponent(
                 this,
                 R.drawable.ic_mono,
                 configureMedia = {
-                    buttonIcon = { request -> resolveNotificationIcon(request.icon, request.enabled) }
+                    buttonIcon = { request ->
+                        resolveNotificationIcon(request.icon, request.enabled)
+                    }
                 },
             ),
             builtInExtensions = listOf(
@@ -60,7 +64,7 @@ class MainApplication : Application(), PlaybackComponentOwner, ExtensionComponen
         super.onCreate()
         installAndroidCrashHandler(this)
         // Trigger runtime bootstrap (attaches playback bridge & initializes extensions).
-        checkNotNull(runtime)
+        runtime = createRuntime()
     }
 
     override val playbackComponent: PlaybackComponent

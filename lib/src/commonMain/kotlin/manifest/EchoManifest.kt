@@ -418,6 +418,7 @@ public data class EchoExtensionEntry(
  * @property runtime Execution runtime kind ([EchoRuntimeKind][dev.brahmkshatriya.echo.manifest.EchoRuntimeKind]).
  * @property protocolVersion Bridge protocol version ([dev.brahmkshatriya.echo.protocol.ECHO_BRIDGE_PROTOCOL_VERSION], currently `1`).
  * @property minEchoVersion Minimum compatible Echo host version (defaults to `"0.0.1"`).
+ * @property sdkVersion Echo SDK version this package was built against (if recorded).
  * @property abiVersion Optional native ABI stamp (required when `runtime == EchoRuntimeKind.Native`).
  * @property authors Package authors listed in Echo's info sheet.
  * @property repoUrl Optional source repository URL.
@@ -436,6 +437,7 @@ public data class EchoManifest(
     public val runtime: EchoRuntimeKind,
     public val protocolVersion: Int = 1,
     public val minEchoVersion: String = "0.0.1",
+    public val sdkVersion: String? = null,
     public val abiVersion: String? = null,
     public val authors: List<EchoAuthor> = emptyList(),
     public val repoUrl: String? = null,

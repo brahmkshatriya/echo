@@ -99,7 +99,16 @@ internal class ExtensionWasmHost(
 
     private suspend fun ensureWasmManager(): WasmExtensionManager {
         wasmManager?.let { return it }
-        val runtime = wasmRuntime ?: loadBundledOrCustomWasmRuntime().also { wasmRuntime = it }
+        val platformWasmLoader = if (wasmRuntimeLoader == null) {
+            createPlatformWasmExtensionLoader()
+        } else {
+            null
+        }
+        val runtime = if (platformWasmLoader != null) {
+            null
+        } else {
+            wasmRuntime ?: loadBundledOrCustomWasmRuntime().also { wasmRuntime = it }
+        }
         val wasmLogger = WasmtimeExtensionLogger { event ->
             val level = when (event.level) {
                 WasmtimeExtensionLogEvent.Level.Debug -> EchoLogLevel.Debug
@@ -128,6 +137,7 @@ internal class ExtensionWasmHost(
                 onEmitEvent(extId, event)
             },
             logger = wasmLogger,
+            wasmExtensionLoader = platformWasmLoader,
         )
         return WasmExtensionManager(config).also { wasmManager = it }
     }
@@ -135,9 +145,9 @@ internal class ExtensionWasmHost(
     private suspend fun loadBundledOrCustomWasmRuntime(): WasmtimeRuntime {
         wasmRuntimeLoader?.let { return it() }
         return withContext(dispatcher) {
-            val manifestText = Res.readBytes("files/echo/wasmtime/runtime/runtime.tsv").decodeToString()
+            val manifestText = Res.readBytes("files/wasm/runtime.tsv").decodeToString()
             loadWasmtimeRuntime(manifestText) { fileName ->
-                Res.readBytes("files/echo/wasmtime/runtime/$fileName")
+                Res.readBytes("files/wasm/$fileName")
             }
         }
     }

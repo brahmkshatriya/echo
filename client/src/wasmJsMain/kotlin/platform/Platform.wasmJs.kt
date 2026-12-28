@@ -17,7 +17,11 @@ import androidx.compose.ui.unit.dp
 
 private object WasmPlatform : Platform {
     override val name: String = "WebAssembly"
+    override val deviceName: String
+        get() = browserDeviceName()
 }
+
+private fun browserDeviceName(): String = js("navigator.userAgent || 'Browser'")
 
 actual fun getPlatform(): Platform = WasmPlatform
 
@@ -154,3 +158,6 @@ actual fun currentLocalMinute(): Int = jsCurrentLocalMinute().coerceIn(0, 59)
 
 internal actual fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float =
     -scrollDeltaY * 1.dp.toPx()
+
+internal actual val hiddenWebViewHostMode: HiddenWebViewHostMode =
+    HiddenWebViewHostMode.OffscreenClipped

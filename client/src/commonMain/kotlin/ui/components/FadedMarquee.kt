@@ -2,11 +2,16 @@ package dev.brahmkshatriya.echo.app.ui.components
 
 import androidx.compose.animation.core.AnimationConstants
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -31,15 +36,19 @@ private val DefaultMarqueeStartFade: Dp = 6.dp
 private val DefaultMarqueeEndFade: Dp = 10.dp
 private val DefaultMarqueeVelocity: Dp = 30.dp
 private val MinMarqueeSpacing: Dp = 24.dp
-private const val DefaultMarqueeDelayMillis: Long = 1_200L
-private const val MaxMarqueeFrameDeltaNanos: Long = 100_000_000L
-private const val NanosPerSecond: Double = 1_000_000_000.0
+private const val DEFAULT_MARQUEE_DELAY_MILLIS: Long = 1_200L
+private const val MAX_MARQUEE_FRAME_DELTA_NANOS: Long = 100_000_000L
+private const val NANOS_PER_SECOND: Double = 1_000_000_000.0
 private val MarqueeFadeInColors: List<Color> = listOf(Color.Transparent, Color.Black)
 private val MarqueeFadeOutColors: List<Color> = listOf(Color.Black, Color.Transparent)
 
 private class MarqueeMeasuredWidths {
     var availableWidthPx: Int = 0
     var contentWidthPx: Int = 0
+    var isOffscreenLayer: Boolean = false
+
+    val isOverflowing: Boolean
+        get() = availableWidthPx in 1..<contentWidthPx
 }
 
 /**
@@ -64,15 +73,18 @@ internal fun FadedMarqueeBox(
 
     val availableWidthPx = availableWidthState.intValue
     val contentWidthPx = contentWidthState.intValue
-    val overflowing = availableWidthPx > 0 && contentWidthPx > availableWidthPx
+    val overflowing = availableWidthPx in 1..<contentWidthPx
     val spacingPx = remember(availableWidthPx, density) {
         with(density) { maxOf(availableWidthPx / 3f, MinMarqueeSpacing.toPx()) }
     }
     val cyclePx = contentWidthPx + spacingPx
 
-    LaunchedEffect(active, overflowing, resetKey, contentWidthPx, availableWidthPx, density) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val effectiveActive = active && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+
+    LaunchedEffect(effectiveActive, overflowing, resetKey, contentWidthPx, availableWidthPx, density) {
         offsetPxState.floatValue = 0f
-        if (!active || !overflowing) return@LaunchedEffect
+        if (!effectiveActive || !overflowing) return@LaunchedEffect
         val velocityPxPerSec = with(density) { DefaultMarqueeVelocity.toPx() }.coerceAtLeast(1f)
         runMarqueeScrollLoop(
             cyclePx = cyclePx,
@@ -92,9 +104,9 @@ internal fun FadedMarqueeBox(
                 }
             }
             .fadedMarqueeScrollDraw(
-                overflowing = overflowing,
-                contentWidthPx = contentWidthPx,
-                cyclePx = cyclePx,
+                measured = measured,
+                availableWidthState = availableWidthState,
+                contentWidthState = contentWidthState,
                 offsetPx = { offsetPxState.floatValue },
                 startFade = startFade,
                 endFade = endFade,
@@ -122,8 +134,8 @@ private suspend fun runMarqueeScrollLoop(
     velocityPxPerSec: Float,
     onOffsetChanged: (Float) -> Unit,
 ) {
-    val delayNanos = DefaultMarqueeDelayMillis * 1_000_000L
-    val scrollDurationNanos = ((cyclePx / velocityPxPerSec) * NanosPerSecond)
+    val delayNanos = DEFAULT_MARQUEE_DELAY_MILLIS * 1_000_000L
+    val scrollDurationNanos = ((cyclePx / velocityPxPerSec) * NANOS_PER_SECOND)
         .toLong()
         .coerceAtLeast(1L)
     val periodNanos = delayNanos + scrollDurationNanos
@@ -136,7 +148,7 @@ private suspend fun runMarqueeScrollLoop(
                     lastFrameNanos = frameNanos
                     return@withFrameNanos
                 }
-                val deltaNanos = (frameNanos - lastFrameNanos).coerceIn(0L, MaxMarqueeFrameDeltaNanos)
+                val deltaNanos = (frameNanos - lastFrameNanos).coerceIn(0L, MAX_MARQUEE_FRAME_DELTA_NANOS)
                 lastFrameNanos = frameNanos
                 elapsedNanos = (elapsedNanos + deltaNanos) % periodNanos
                 val nextOffset = if (elapsedNanos < delayNanos) {
@@ -154,20 +166,28 @@ private suspend fun runMarqueeScrollLoop(
 }
 
 private fun Modifier.fadedMarqueeScrollDraw(
-    overflowing: Boolean,
-    contentWidthPx: Int,
-    cyclePx: Float,
+    measured: MarqueeMeasuredWidths,
+    availableWidthState: IntState,
+    contentWidthState: IntState,
     offsetPx: () -> Float,
     startFade: Dp,
     endFade: Dp,
 ): Modifier = graphicsLayer {
+    // Read both the synchronously measured layout widths (ready on frame 1 before draw) and the
+    // snapshot states (triggering layer updates if content width changes while outer size stays
+    // fixed) so offscreen compositing is enabled on the very first overflowing frame.
+    val stateOverflowing =
+        availableWidthState.intValue > 0 && contentWidthState.intValue > availableWidthState.intValue
+    val overflowing = measured.isOverflowing || stateOverflowing
     compositingStrategy = if (overflowing) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    measured.isOffscreenLayer = overflowing
 }.drawWithCache {
     val isRtl = layoutDirection == LayoutDirection.Rtl
     val leftFade = if (isRtl) endFade else startFade
     val rightFade = if (isRtl) startFade else endFade
     val leftPx = leftFade.toPx().coerceIn(0f, size.width / 4f)
     val rightPx = rightFade.toPx().coerceIn(0f, size.width / 4f)
+    val minSpacingPx = MinMarqueeSpacing.toPx()
     val leftBrush = if (leftPx > 0f) {
         Brush.horizontalGradient(
             colors = MarqueeFadeInColors,
@@ -191,28 +211,38 @@ private fun Modifier.fadedMarqueeScrollDraw(
     val rightSize = Size(rightPx, size.height)
 
     onDrawWithContent {
-        if (!overflowing) {
-            drawContent()
+        // Read live widths measured in the current frame's layout pass so newly overflowing text
+        // never flashes unclipped over neighboring controls before composition state catches up.
+        val currentContentWidth = measured.contentWidthPx
+        val isOverflowing = measured.isOverflowing
+        if (!isOverflowing) {
+            clipRect(left = 0f, top = 0f, right = size.width, bottom = size.height) {
+                this@onDrawWithContent.drawContent()
+            }
             return@onDrawWithContent
         }
+        val spacingPx = maxOf(size.width / 3f, minSpacingPx)
+        val cyclePx = currentContentWidth + spacingPx
         val offset = offsetPx().coerceIn(0f, cyclePx)
         drawMarqueeCopies(
             isRtl = isRtl,
-            contentWidthPx = contentWidthPx,
+            contentWidthPx = currentContentWidth,
             cyclePx = cyclePx,
             offset = offset,
         )
-        drawMarqueeEdgeFades(
-            isRtl = isRtl,
-            offset = offset,
-            leftPx = leftPx,
-            rightPx = rightPx,
-            leftBrush = leftBrush,
-            rightBrush = rightBrush,
-            leftSize = leftSize,
-            rightTopLeft = rightTopLeft,
-            rightSize = rightSize,
-        )
+        if (measured.isOffscreenLayer) {
+            drawMarqueeEdgeFades(
+                isRtl = isRtl,
+                offset = offset,
+                leftPx = leftPx,
+                rightPx = rightPx,
+                leftBrush = leftBrush,
+                rightBrush = rightBrush,
+                leftSize = leftSize,
+                rightTopLeft = rightTopLeft,
+                rightSize = rightSize,
+            )
+        }
     }
 }
 

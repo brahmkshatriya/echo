@@ -21,8 +21,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 
-private const val MAX_PERSISTED_RESUME_POSITIONS: Int = 128
-
 @Serializable
 internal data class PersistedPlayableMedia(
     val id: String,
@@ -96,7 +94,6 @@ data class PersistedPlaybackSnapshot(
     val positionMs: Long,
     val durationMs: Long,
     val radioEnabled: Boolean,
-    val resumePositions: Map<String, Float> = emptyMap(),
 )
 
 internal fun QueueSource.toPersisted(): PersistedQueueSource = when (this) {
@@ -247,22 +244,12 @@ class EchoPlaybackRepository internal constructor(
             }
             if (queues.isEmpty()) return@read null
 
-            val resumeRows = query("playback_resume_positions") {
-                orderBy("updated_at_ms", KmpDbSortOrder.Desc)
-                limit(MAX_PERSISTED_RESUME_POSITIONS)
-            }
-            val resumeMap = LinkedHashMap<String, Float>(resumeRows.size * 2)
-            for (row in resumeRows) {
-                resumeMap[row.getString("media_id")] = row.getLong("position_ms").coerceAtLeast(0L).toFloat()
-            }
-
             PersistedPlaybackSnapshot(
                 queues = queues,
                 currentEntryId = stateRow.getInt("current_entry_id"),
                 positionMs = stateRow.getLong("position_ms").coerceAtLeast(0L),
                 durationMs = stateRow.getLong("duration_ms").coerceAtLeast(0L),
                 radioEnabled = stateRow.getBoolean("radio_enabled"),
-                resumePositions = resumeMap,
             )
         }
     }
@@ -322,23 +309,6 @@ class EchoPlaybackRepository internal constructor(
                 "playable_json" to param.playableJson
                 "source_override_json" to param.sourceOverrideJson
             }
-
-            if (snapshot.resumePositions.isNotEmpty()) {
-                val recentEntries = snapshot.resumePositions.entries.toList()
-                    .takeLast(MAX_PERSISTED_RESUME_POSITIONS)
-                putAll("playback_resume_positions", recentEntries) { entry ->
-                    "media_id" to entry.key
-                    "position_ms" to entry.value.toLong().coerceAtLeast(0L)
-                    "updated_at_ms" to now
-                }
-                val overflow = query("playback_resume_positions") {
-                    orderBy("updated_at_ms", KmpDbSortOrder.Desc)
-                    offset(MAX_PERSISTED_RESUME_POSITIONS)
-                }
-                for (row in overflow) {
-                    deleteByKey("playback_resume_positions", row.getString("media_id"))
-                }
-            }
         }
     }
 
@@ -368,7 +338,6 @@ class EchoPlaybackRepository internal constructor(
 
     suspend fun savePosition(
         currentEntryId: Int,
-        mediaId: String?,
         positionMs: Long,
         durationMs: Long,
     ) {
@@ -384,13 +353,6 @@ class EchoPlaybackRepository internal constructor(
                     "current_entry_id" to currentEntryId
                     "position_ms" to clampedPos
                     "duration_ms" to resolvedDur
-                    "updated_at_ms" to now
-                }
-            }
-            if (!mediaId.isNullOrBlank()) {
-                put("playback_resume_positions") {
-                    "media_id" to mediaId
-                    "position_ms" to clampedPos
                     "updated_at_ms" to now
                 }
             }

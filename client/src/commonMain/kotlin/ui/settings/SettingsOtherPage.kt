@@ -42,6 +42,7 @@ import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
 import dev.brahmkshatriya.echo.app.ui.extensions.rememberJsonSettingsBackupHandlers
 import dev.brahmkshatriya.echo.app.ui.extensions.rememberLinkOpenerInstaller
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
+import dev.brahmkshatriya.webview.WebViewBackendAvailability
 import dev.brahmkshatriya.webview.platformWebViewBackends
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_delete
@@ -257,22 +258,25 @@ internal fun SettingsOtherPage(
     }
 
     if (webViewSheetOpen) {
-        val options = buildList {
-            add(
-                SettingsChoiceOption<String?>(
-                    value = null,
-                    title = "Automatic",
-                    subtitle = "Use the recommended WebView for this platform",
-                ),
-            )
-            webViewBackends.forEach { backend ->
+        val options = remember(webViewBackends) {
+            buildList {
                 add(
                     SettingsChoiceOption<String?>(
-                        value = backend.id.value,
-                        title = backend.displayName,
-                        subtitle = null,
+                        value = null,
+                        title = "Automatic",
+                        subtitle = "Use the recommended WebView for this platform",
                     ),
                 )
+                webViewBackends.forEach { backend ->
+                    val unavailable = backend.availability() as? WebViewBackendAvailability.Unavailable
+                    add(
+                        SettingsChoiceOption<String?>(
+                            value = backend.id.value,
+                            title = backend.displayName,
+                            subtitle = unavailable?.let { "Unavailable · ${it.reason}" },
+                        ),
+                    )
+                }
             }
         }
         SettingsChoiceSheet(

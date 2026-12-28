@@ -219,14 +219,12 @@ internal fun rememberPalettePreviewSwatches(
 }
 
 @Composable
-private fun rememberAnimatedPaletteSwatch(target: Color, label: String): Color {
-    val color by animateColorAsState(
+private fun rememberAnimatedPaletteSwatch(target: Color, label: String): Color =
+    animateColorAsState(
         targetValue = target,
         animationSpec = motionScheme.fastEffectsSpec(),
         label = label,
-    )
-    return color
-}
+    ).value
 
 @Composable
 internal fun PaletteGeneratorSection(

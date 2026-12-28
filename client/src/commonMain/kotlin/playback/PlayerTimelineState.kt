@@ -36,6 +36,7 @@ class PlayerTimelineState(
         get() = isLive || knownDurationMs - durationMs > 1_000f
     private val displayClock = PlayerPositionClock()
     private var firstSample = true
+    private var hasExplicitPosition = initialClampedPositionMs > 0f
     var positionMs by mutableFloatStateOf(initialClampedPositionMs)
         private set
     var bufferedMs by mutableStateOf<Float?>(null)
@@ -55,6 +56,7 @@ class PlayerTimelineState(
         get() = isSeeking || deferredSeekMs != null || pendingSeek != null
 
     fun previewSeek(position: Float) {
+        hasExplicitPosition = true
         isSeeking = true
         positionMs = clamp(position)
     }
@@ -75,6 +77,7 @@ class PlayerTimelineState(
     }
 
     fun resetPosition(targetMs: Float = 0f) {
+        hasExplicitPosition = true
         isSeeking = false
         displayClock.reset()
         cancelPendingSeek()
@@ -83,6 +86,7 @@ class PlayerTimelineState(
     }
 
     fun beginSeek(targetMs: Float) {
+        hasExplicitPosition = true
         displayClock.reset()
         positionMs = clamp(targetMs)
         deferredSeekMs = null
@@ -91,6 +95,7 @@ class PlayerTimelineState(
     }
 
     fun deferSeek(targetMs: Float) {
+        hasExplicitPosition = true
         positionMs = clamp(targetMs)
         pendingSeek = null
         acceptNextPlayerPosition = false
@@ -124,6 +129,7 @@ class PlayerTimelineState(
         }
         acceptNextPlayerPosition = false
         val nextPositionMs = clamp(reportedMs)
+        if (nextPositionMs > 0f) hasExplicitPosition = true
         // New samples can trail the frame-interpolated position. Hold until
         // playback catches up instead of pulling the lyrics and seekbar back.
         positionMs = if (resetPosition) nextPositionMs else maxOf(positionMs, nextPositionMs)
@@ -143,6 +149,14 @@ class PlayerTimelineState(
         if (duration != null && duration > 0L && durationMs <= 0f) {
             durationMs = duration.toFloat()
         }
+    }
+
+    fun applyInitialStartPosition(startMs: Float) {
+        if (hasExplicitPosition || startMs <= 0f || positionMs > 0f) return
+        val clamped = clamp(startMs)
+        positionMs = clamped
+        reportedPositionMs = clamped
+        hasExplicitPosition = true
     }
 
     fun updateBackend(state: PlayerDeckState) {

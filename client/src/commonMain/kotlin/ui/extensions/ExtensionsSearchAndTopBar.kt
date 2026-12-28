@@ -158,14 +158,13 @@ internal fun ExtensionsTopBar(
     onToggleAdultExtensions: (Boolean) -> Unit,
     collapsedSearchInputField: @Composable () -> Unit,
 ) {
-    val hasSubtitle = showAdultExtensions
     val extraBottom = if (isLargeScreen) EchoTopBarExpandedExtraBottom else 0.dp
     val collapsedHeight = when {
-        isLargeScreen || hasSubtitle -> EchoTopBarCollapsedHeightWithSubtitle
+        isLargeScreen || showAdultExtensions -> EchoTopBarCollapsedHeightWithSubtitle
         else -> EchoTopBarCollapsedHeight
     }
     val expandedHeight = (
-        if (hasSubtitle) EchoTopBarExpandedHeightWithSubtitle else EchoTopBarExpandedHeight
+        if (showAdultExtensions) EchoTopBarExpandedHeightWithSubtitle else EchoTopBarExpandedHeight
         ) + extraBottom
     val navIcon: (@Composable () -> Unit)? = if (showBack) {
         {
@@ -188,7 +187,7 @@ internal fun ExtensionsTopBar(
         ) { textBounds ->
             ScaledTopAppBar(
                 title = "Extensions",
-                subtitle = if (hasSubtitle) "18+ extensions" else null,
+                subtitle = if (showAdultExtensions) "18+ extensions" else null,
                 icon = {
                     Icon(
                         painter = painterResource(Res.drawable.ic_extension),

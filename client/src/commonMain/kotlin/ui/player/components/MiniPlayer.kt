@@ -244,7 +244,7 @@ private fun CollapsedPlayerContent(
             }
         }
 
-        item(priority = 30, key = "previous", preferredWidth = 44.dp) {
+        item(priority = 40, key = "previous", preferredWidth = 44.dp) {
             PreviousButton(
                 enabled = timelineState != null,
                 onClick = { navigator?.previous() ?: session.previous() },
@@ -292,7 +292,7 @@ private fun CollapsedPlayerContent(
             )
         }
 
-        item(priority = 40, key = "repeat", preferredWidth = 44.dp) {
+        item(priority = 30, key = "repeat", preferredWidth = 44.dp) {
             RepeatButton(
                 session.repeatMode,
                 { session.repeatMode = session.repeatMode.next() },

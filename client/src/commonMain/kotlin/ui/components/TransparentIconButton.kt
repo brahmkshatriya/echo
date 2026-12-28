@@ -128,16 +128,15 @@ internal fun TransparentIconButton(
                         is PressInteraction.Cancel -> interaction.press
                         else -> return@collect
                     }
-                    if (press === activePress) {
-                        activePress = null
-                        val pointer = activePointer
-                        activePointer = null
-                        val expanding = expansion
-                        fade = this@LaunchedEffect.launch {
-                            if (pointer != null) snapshotFlow { heldPointer !== pointer }.first { it }
-                            if (reveal.value == 0f) expanding?.cancel()
-                            else opacity.animateTo(0f, scheme.defaultEffectsSpec())
-                        }
+                    if (press !== activePress) return@collect
+                    activePress = null
+                    val pointer = activePointer
+                    activePointer = null
+                    val expanding = expansion
+                    fade = this@LaunchedEffect.launch {
+                        if (pointer != null) snapshotFlow { heldPointer !== pointer }.first { it }
+                        if (reveal.value == 0f) expanding?.cancel()
+                        else opacity.animateTo(0f, scheme.defaultEffectsSpec())
                     }
                 }
             }
@@ -182,6 +181,43 @@ internal fun TransparentIconButton(
             onValueChange = { onClick() },
         )
 
+    val drawOverlayModifier = Modifier.drawWithCache {
+        val contentPaint = Paint()
+        val contentBounds = Rect(Offset.Zero, size)
+
+        onDrawWithContent {
+            val hover = hoverAlpha.value.coerceIn(0f, 1f)
+            if (hover > 0f) drawRect(contentColor.copy(alpha = hover))
+
+            val alpha = opacity.value.coerceIn(0f, 1f)
+            val fraction = reveal.value.coerceIn(0f, 1f)
+            if (alpha == 0f || fraction == 0f) {
+                drawContent()
+                return@onDrawWithContent
+            }
+
+            val touch = origin.let { if (it.isSpecified) it else center }
+            val x = touch.x.coerceIn(0f, size.width)
+            val y = touch.y.coerceIn(0f, size.height)
+            val pressCenter = Offset(x, y)
+            val radius = hypot(maxOf(x, size.width - x), maxOf(y, size.height - y)) * fraction
+            val [containerColor, iconColor] = pressColors
+            drawCircle(containerColor, radius, pressCenter, alpha = alpha)
+
+            // Tint only the foreground pixels reached by the same circle.
+            drawContext.canvas.withSaveLayer(contentBounds, contentPaint) {
+                drawContent()
+                drawCircle(
+                    iconColor,
+                    radius,
+                    pressCenter,
+                    alpha = alpha,
+                    blendMode = BlendMode.SrcAtop,
+                )
+            }
+        }
+    }
+
     // Scale the drawing inside the button so the hit area stays stable.
     Box(
         modifier.minimumInteractiveComponentSize()
@@ -196,43 +232,7 @@ internal fun TransparentIconButton(
                     scaleY = scale.value
                 }
                 .clip(buttonShape)
-                .drawWithCache {
-                    val contentPaint = Paint()
-                    val contentBounds = Rect(Offset.Zero, size)
-
-                    onDrawWithContent {
-                        val hover = hoverAlpha.value.coerceIn(0f, 1f)
-                        if (hover > 0f) drawRect(contentColor.copy(alpha = hover))
-
-                        val alpha = opacity.value.coerceIn(0f, 1f)
-                        val fraction = reveal.value.coerceIn(0f, 1f)
-                        if (alpha == 0f || fraction == 0f) {
-                            drawContent()
-                            return@onDrawWithContent
-                        }
-
-                        val touch = origin.let { if (it.isSpecified) it else center }
-                        val x = touch.x.coerceIn(0f, size.width)
-                        val y = touch.y.coerceIn(0f, size.height)
-                        val pressCenter = Offset(x, y)
-                        val radius =
-                            hypot(maxOf(x, size.width - x), maxOf(y, size.height - y)) * fraction
-                        val [containerColor, iconColor] = pressColors
-                        drawCircle(containerColor, radius, pressCenter, alpha = alpha)
-
-                        // Tint only the foreground pixels reached by the same circle.
-                        drawContext.canvas.withSaveLayer(contentBounds, contentPaint) {
-                            drawContent()
-                            drawCircle(
-                                iconColor,
-                                radius,
-                                pressCenter,
-                                alpha = alpha,
-                                blendMode = BlendMode.SrcAtop
-                            )
-                        }
-                    }
-                },
+                .then(drawOverlayModifier),
             contentAlignment = Alignment.Center,
         ) {
             val iconColor = if (enabled) contentColor else contentColor.copy(alpha = 0.5f)

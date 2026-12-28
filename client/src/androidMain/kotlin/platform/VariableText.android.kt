@@ -562,7 +562,7 @@ private class VariableLyricsAndroidFontCache(
 
 private data class VariableLyricsAndroidFont(val weight: Int, val typeface: Typeface)
 
-private fun variableLyricsAndroidTypeface(
+internal fun variableLyricsAndroidTypeface(
     assets: AssetManager,
     key: Int,
     weight: Int,
@@ -582,7 +582,7 @@ private fun variableLyricsAndroidTypeface(
     )
 }
 
-private fun variableTextAndroidUniformTypeface(
+internal fun variableTextAndroidUniformTypeface(
     assets: AssetManager,
     key: Int,
     weight: Int,

@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -62,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -231,20 +233,7 @@ fun LyricsPanel(
                     // Let the lyrics handle input first. Native lists can decline wheel
                     // events at an edge without dispatching a nested scroll at all.
                     val event = awaitPointerEvent(PointerEventPass.Main)
-                    val verticalScroll = when (event.type) {
-                        PointerEventType.Scroll ->
-                            event.changes.any { it.scrollDelta.y != 0f }
-
-                        PointerEventType.PanStart,
-                        PointerEventType.PanMove,
-                        PointerEventType.PanEnd -> event.changes.any { change ->
-                            change.panOffset.y != 0f ||
-                                    change.historical.any { it.panOffset.y != 0f }
-                        }
-
-                        else -> false
-                    }
-                    if (verticalScroll) {
+                    if (event.hasVerticalScroll()) {
                         currentOnScroll(true)
                         event.changes.forEach { it.consume() }
                     }
@@ -457,11 +446,8 @@ private fun FullTimedLyrics(
     val scrollTargetIndex by rememberLyricsStructure(timingIndex, visualPosition) {
         timingIndex.scrollTargetIndex(visualPosition.value)
     }
-    val activeLineIndex by rememberLyricsStructure(timingIndex, visualPosition) {
-        timingIndex.activeLineIndex(visualPosition.value)
-    }
-    val latestCompletedLineIndex by rememberLyricsStructure(timingIndex, visualPosition) {
-        timingIndex.latestCompletedLineIndex(visualPosition.value)
+    val playbackState by rememberLyricsStructure(timingIndex, visualPosition) {
+        timingIndex.playbackStateAt(visualPosition.value)
     }
     val isSeeking = renderActive && timelineState.isSeeking
 
@@ -507,19 +493,18 @@ private fun FullTimedLyrics(
                 val nextHeight = size.height.toFloat()
                 viewportHeightPx.floatValue = nextHeight
                 viewportWidthPx = size.width
-                if (size.height > 0) {
-                    if (scrollAnchorY.isNaN()) {
-                        scrollAnchorY =
-                            (visibleViewportHeightPx?.invoke() ?: nextHeight) *
-                                FULL_LYRICS_ANCHOR_RATIO
-                    } else if (previousHeight > 0f && abs(previousHeight - nextHeight) > 0.5f) {
-                        val nextAnchor = nextHeight * FULL_LYRICS_ANCHOR_RATIO
-                        val anchorDelta = nextAnchor - scrollAnchorY
-                        scrollAnchorY = nextAnchor
-                        if (!contentOffsetPx.isNaN()) {
-                            contentOffsetPx += anchorDelta
-                        }
-                    }
+                if (size.height <= 0) return@onSizeChanged
+                if (scrollAnchorY.isNaN()) {
+                    scrollAnchorY =
+                        (visibleViewportHeightPx?.invoke() ?: nextHeight) *
+                            FULL_LYRICS_ANCHOR_RATIO
+                    return@onSizeChanged
+                }
+                if (previousHeight > 0f && abs(previousHeight - nextHeight) > 0.5f) {
+                    val nextAnchor = nextHeight * FULL_LYRICS_ANCHOR_RATIO
+                    val anchorDelta = nextAnchor - scrollAnchorY
+                    scrollAnchorY = nextAnchor
+                    if (!contentOffsetPx.isNaN()) contentOffsetPx += anchorDelta
                 }
             }
     ) {
@@ -545,37 +530,15 @@ private fun FullTimedLyrics(
                 gapIndicatorHeightPx,
                 positionGroupGapPx,
             ) {
-                FloatArray(displayItems.size).also { offsets ->
-                    var y = 0f
-                    displayItems.forEachIndexed { index, item ->
-                        offsets[index] = y
-                        val height =
-                            when (item) {
-                                is FullLyricsDisplayItem.Gap ->
-                                    gapIndicatorHeightPx * gapReveals.getValue(item)
-
-                                is FullLyricsDisplayItem.Line -> {
-                                    val lineIndex = item.lineIndex
-                                    val startsNewGroup =
-                                        lineIndex > 0 &&
-                                                timingIndex.lines[lineIndex - 1].line.position !=
-                                                timingIndex.lines[lineIndex].line.position
-                                    lineLayouts[lineIndex].heightPx.toFloat() +
-                                            if (startsNewGroup) positionGroupGapPx else 0
-                                }
-                            }
-                        val nextItem = displayItems.getOrNull(index + 1)
-                        val gap =
-                            when {
-                                nextItem == null || item.isGap -> 0f
-                                nextItem is FullLyricsDisplayItem.Gap ->
-                                    itemGapPx * (1f - gapReveals.getValue(nextItem))
-
-                                else -> itemGapPx
-                            }
-                        y += height + gap
-                    }
-                }
+                computeFullLyricsDisplayPositions(
+                    displayItems = displayItems,
+                    timingIndex = timingIndex,
+                    gapReveals = gapReveals,
+                    lineLayouts = lineLayouts,
+                    itemGapPx = itemGapPx,
+                    gapIndicatorHeightPx = gapIndicatorHeightPx,
+                    positionGroupGapPx = positionGroupGapPx,
+                )
             }
         val targetDisplayIndex =
             lineDisplayIndices.getOrElse(scrollTargetIndex.coerceAtLeast(0)) { -1 }.coerceAtLeast(0)
@@ -826,84 +789,41 @@ private fun FullTimedLyrics(
             }
         }
 
-        if (timingIndex.lines.isNotEmpty())
-            Box(
-                modifier =
-                    Modifier.fillMaxSize()
-                        .clipToBounds()
-                        .lyricsEdgeFade(
-                            viewportHeightPx = {
-                                visibleViewportHeightPx?.invoke() ?: viewportHeightPx.floatValue
-                            },
-                            backgroundColor = playerItemBackgroundColor,
-                            fadeFraction = { edgeFadeFraction.value },
-                        )
-                        .then(
-                            if (userScrollEnabled)
-                                Modifier.scrollable(
-                                    state = manualScrollState,
-                                    orientation = Orientation.Vertical,
-                                )
-                            else Modifier
-                        )
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize().offset {
-                        IntOffset(x = 0, y = displayedContentOffsetPx().roundToInt())
+        if (timingIndex.lines.isNotEmpty()) {
+            FullTimedLyricsViewport(
+                displayItems = displayItems,
+                renderedItemRange = renderedItemRange,
+                timingIndex = timingIndex,
+                lineLayouts = lineLayouts,
+                timelineState = timelineState,
+                visualPosition = visualPosition,
+                playbackState = playbackState,
+                isPlaying = isPlaying && lyricsVisible,
+                autoScrollSuppressed = autoScrollSuppressed,
+                gapReveals = gapReveals,
+                absolutePositions = absolutePositions,
+                displayedContentOffsetPx = displayedContentOffsetPx,
+                viewportHeightPx = viewportHeightPx,
+                visibleViewportHeightPx = visibleViewportHeightPx,
+                edgeFadeFraction = edgeFadeFraction,
+                userScrollEnabled = userScrollEnabled,
+                manualScrollState = manualScrollState,
+                transitionStartOffsets = transitionStartOffsets,
+                transitionElapsedMs = transitionElapsedMs,
+                transitionAnchorDisplayIndex = transitionAnchorDisplayIndex,
+                transitionSeeking = transitionSeeking,
+                onLineClick = { startMs ->
+                    val collapsed = currentChromeCollapsed
+                    currentOnChromeInteraction()
+                    if (!collapsed) {
+                        val maxDuration = timelineState.durationMs.coerceAtLeast(0f)
+                        val requested = (startMs - currentOffsetMs).toFloat().coerceIn(0f, maxDuration)
+                        currentOnSeek(requested)
+                        if (autoScrollSuppressed) manualResyncNonce++
                     }
-                ) {
-                    renderedItemRange.forEach { displayIndex ->
-                        val displayItem = displayItems[displayIndex]
-                        // Keep the row composed until its exit animation has finished.
-                        if (displayItem is FullLyricsDisplayItem.Gap && gapReveals.getValue(displayItem) <= 0f) {
-                            return@forEach
-                        }
-                        key(displayItem) {
-                            FullTimedLyricsDisplayRow(
-                                displayItem = displayItem,
-                                timingIndex = timingIndex,
-                                lineLayouts = lineLayouts,
-                                timelineState = timelineState,
-                                visualPosition = visualPosition,
-                                activeLineIndex = activeLineIndex,
-                                latestCompletedLineIndex = latestCompletedLineIndex,
-                                isPlaying = isPlaying && lyricsVisible,
-                                autoScrollSuppressed = autoScrollSuppressed,
-                                gapReveal = if (displayItem is FullLyricsDisplayItem.Gap) {
-                                    gapReveals.getValue(displayItem)
-                                } else {
-                                    0f
-                                },
-                                absoluteY = absolutePositions[displayIndex],
-                                displayedContentOffsetPx = displayedContentOffsetPx,
-                                viewportHeightPx = {
-                                    visibleViewportHeightPx?.invoke() ?: viewportHeightPx.floatValue
-                                },
-                                transitionOffset = {
-                                    fullLyricsTransitionOffset(
-                                        startOffset = transitionStartOffsets.getOrElse(displayIndex) { 0f },
-                                        elapsedMs = transitionElapsedMs,
-                                        distanceFromAnchor = abs(displayIndex - transitionAnchorDisplayIndex),
-                                        seeking = transitionSeeking,
-                                    )
-                                },
-                                onLineClick = { startMs ->
-                                    val collapsed = currentChromeCollapsed
-                                    currentOnChromeInteraction()
-                                    if (!collapsed) {
-                                        val maxDuration = timelineState.durationMs.coerceAtLeast(0f)
-                                        val requested = (startMs - currentOffsetMs)
-                                            .toFloat()
-                                            .coerceIn(0f, maxDuration)
-                                        currentOnSeek(requested)
-                                        if (autoScrollSuppressed) manualResyncNonce++
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+                },
+            )
+        }
 
         val syncArrowRotation by animateFloatAsState(
             targetValue = if (syncArrowPointsUp) 180f else 0f,
@@ -976,14 +896,100 @@ private fun computeLyricsGeometryShift(
 }
 
 @Composable
+private fun FullTimedLyricsViewport(
+    displayItems: List<FullLyricsDisplayItem>,
+    renderedItemRange: IntRange,
+    timingIndex: LyricsTimingIndex,
+    lineLayouts: List<FullLyricsLineLayout>,
+    timelineState: PlayerTimelineState,
+    visualPosition: State<Long>,
+    playbackState: LyricsPlaybackState,
+    isPlaying: Boolean,
+    autoScrollSuppressed: Boolean,
+    gapReveals: Map<FullLyricsDisplayItem.Gap, Float>,
+    absolutePositions: FloatArray,
+    displayedContentOffsetPx: () -> Float,
+    viewportHeightPx: MutableFloatState,
+    visibleViewportHeightPx: (() -> Float)?,
+    edgeFadeFraction: State<Float>,
+    userScrollEnabled: Boolean,
+    manualScrollState: ScrollableState,
+    transitionStartOffsets: FloatArray,
+    transitionElapsedMs: Float,
+    transitionAnchorDisplayIndex: Int,
+    transitionSeeking: Boolean,
+    onLineClick: (startMs: Long) -> Unit,
+) {
+    val scrollModifier = if (userScrollEnabled) {
+        Modifier.scrollable(state = manualScrollState, orientation = Orientation.Vertical)
+    } else Modifier
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .lyricsEdgeFade(
+                viewportHeightPx = { visibleViewportHeightPx?.invoke() ?: viewportHeightPx.floatValue },
+                backgroundColor = playerItemBackgroundColor,
+                fadeFraction = { edgeFadeFraction.value },
+            )
+            .then(scrollModifier)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().offset {
+                IntOffset(x = 0, y = displayedContentOffsetPx().roundToInt())
+            }
+        ) {
+            val resolvedViewportHeight = {
+                visibleViewportHeightPx?.invoke() ?: viewportHeightPx.floatValue
+            }
+            renderedItemRange.forEach { displayIndex ->
+                val displayItem = displayItems[displayIndex]
+                // Keep the row composed until its exit animation has finished.
+                if (displayItem is FullLyricsDisplayItem.Gap && gapReveals.getValue(displayItem) <= 0f) {
+                    return@forEach
+                }
+                val gapReveal =
+                    if (displayItem is FullLyricsDisplayItem.Gap) gapReveals.getValue(displayItem)
+                    else 0f
+                val rowTransitionOffset = {
+                    fullLyricsTransitionOffset(
+                        startOffset = transitionStartOffsets.getOrElse(displayIndex) { 0f },
+                        elapsedMs = transitionElapsedMs,
+                        distanceFromAnchor = abs(displayIndex - transitionAnchorDisplayIndex),
+                        seeking = transitionSeeking,
+                    )
+                }
+                key(displayItem) {
+                    FullTimedLyricsDisplayRow(
+                        displayItem = displayItem,
+                        timingIndex = timingIndex,
+                        lineLayouts = lineLayouts,
+                        timelineState = timelineState,
+                        visualPosition = visualPosition,
+                        playbackState = playbackState,
+                        isPlaying = isPlaying,
+                        autoScrollSuppressed = autoScrollSuppressed,
+                        gapReveal = gapReveal,
+                        absoluteY = absolutePositions[displayIndex],
+                        displayedContentOffsetPx = displayedContentOffsetPx,
+                        viewportHeightPx = resolvedViewportHeight,
+                        transitionOffset = rowTransitionOffset,
+                        onLineClick = onLineClick,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun FullTimedLyricsDisplayRow(
     displayItem: FullLyricsDisplayItem,
     timingIndex: LyricsTimingIndex,
     lineLayouts: List<FullLyricsLineLayout>,
     timelineState: PlayerTimelineState,
     visualPosition: State<Long>,
-    activeLineIndex: Int,
-    latestCompletedLineIndex: Int,
+    playbackState: LyricsPlaybackState,
     isPlaying: Boolean,
     autoScrollSuppressed: Boolean,
     gapReveal: Float,
@@ -1018,6 +1024,8 @@ private fun FullTimedLyricsDisplayRow(
                         .lyricsItemViewport(itemTopPx = itemTopPx, viewportHeightPx = viewportHeightPx)
                         .padding(top = if (startsNewPositionGroup) FullLyricsPositionGroupGap else 0.dp),
                 ) {
+                    val isActive = playbackState.isActive(lineIndex)
+                    val isPast = playbackState.isPast(lineIndex)
                     when (lineTiming) {
                         is WordLineTiming -> FullTimedLyricsLine(
                             timingIndex = timingIndex,
@@ -1025,8 +1033,8 @@ private fun FullTimedLyricsDisplayRow(
                             lineLayout = lineLayouts[lineIndex],
                             timelineState = timelineState,
                             positionMs = visualPosition,
-                            isActive = lineIndex == activeLineIndex,
-                            isPast = lineIndex <= latestCompletedLineIndex,
+                            isActive = isActive,
+                            isPast = isPast,
                             onClick = clickAction,
                         )
 
@@ -1034,8 +1042,8 @@ private fun FullTimedLyricsDisplayRow(
                             lineTiming = lineTiming,
                             lineLayout = lineLayouts[lineIndex],
                             positionMs = visualPosition,
-                            isActive = lineIndex == activeLineIndex,
-                            isPast = lineIndex <= latestCompletedLineIndex,
+                            isActive = isActive,
+                            isPast = isPast,
                             onClick = clickAction,
                         )
                     }
@@ -1055,5 +1063,49 @@ private fun FullTimedLyricsDisplayRow(
                 )
             }
         }
+    }
+}
+
+private fun PointerEvent.hasVerticalScroll(): Boolean = when (type) {
+    PointerEventType.Scroll -> changes.any { it.scrollDelta.y != 0f }
+    PointerEventType.PanStart,
+    PointerEventType.PanMove,
+    PointerEventType.PanEnd -> changes.any { change ->
+        change.panOffset.y != 0f || change.historical.any { it.panOffset.y != 0f }
+    }
+    else -> false
+}
+
+private fun computeFullLyricsDisplayPositions(
+    displayItems: List<FullLyricsDisplayItem>,
+    timingIndex: LyricsTimingIndex,
+    gapReveals: Map<FullLyricsDisplayItem.Gap, Float>,
+    lineLayouts: List<FullLyricsLineLayout>,
+    itemGapPx: Float,
+    gapIndicatorHeightPx: Float,
+    positionGroupGapPx: Int,
+): FloatArray = FloatArray(displayItems.size).also { offsets ->
+    var y = 0f
+    displayItems.forEachIndexed { index, item ->
+        offsets[index] = y
+        val height = when (item) {
+            is FullLyricsDisplayItem.Gap -> gapIndicatorHeightPx * gapReveals.getValue(item)
+            is FullLyricsDisplayItem.Line -> {
+                val lineIndex = item.lineIndex
+                val startsNewGroup =
+                    lineIndex > 0 &&
+                        timingIndex.lines[lineIndex - 1].line.position !=
+                        timingIndex.lines[lineIndex].line.position
+                lineLayouts[lineIndex].heightPx.toFloat() +
+                    if (startsNewGroup) positionGroupGapPx else 0
+            }
+        }
+        val nextItem = displayItems.getOrNull(index + 1)
+        val gap = when {
+            nextItem == null || item.isGap -> 0f
+            nextItem is FullLyricsDisplayItem.Gap -> itemGapPx * (1f - gapReveals.getValue(nextItem))
+            else -> itemGapPx
+        }
+        y += height + gap
     }
 }

@@ -5,6 +5,7 @@ package dev.brahmkshatriya.echo
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoKeyStroke
+import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutAction
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutController
 import kotlin.js.ExperimentalWasmJsInterop
 
@@ -18,8 +19,12 @@ import kotlin.js.ExperimentalWasmJsInterop
 internal external fun isAppleWebPlatform(): Boolean
 
 @JsFun(
-    """(onPreview, onFallback) => {
+    """(onPreview, onFallback, onMouseHistory) => {
         if (typeof window === 'undefined') return () => {};
+        let consumedBack = false;
+        let consumedForward = false;
+        let suppressAuxBack = false;
+        let suppressAuxForward = false;
         const handleCapture = (event) => {
             if (event.isComposing) return;
             const handled = onPreview(
@@ -51,19 +56,78 @@ internal external fun isAppleWebPlatform(): Boolean
                 event.preventDefault();
             }
         };
+        const handleMouseDown = (event) => {
+            if (event.button === 3) {
+                const handled = Boolean(onMouseHistory(true));
+                consumedBack = handled;
+                suppressAuxBack = handled;
+                if (handled) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                }
+            } else if (event.button === 4) {
+                const handled = Boolean(onMouseHistory(false));
+                consumedForward = handled;
+                suppressAuxForward = handled;
+                if (handled) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                }
+            } else {
+                suppressAuxBack = false;
+                suppressAuxForward = false;
+            }
+        };
+        const handleMouseUp = (event) => {
+            if (event.button === 3 && consumedBack) {
+                consumedBack = false;
+                event.preventDefault();
+                event.stopPropagation();
+            } else if (event.button === 4 && consumedForward) {
+                consumedForward = false;
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        };
+        const handleAuxClick = (event) => {
+            if (event.button === 3 && suppressAuxBack) {
+                suppressAuxBack = false;
+                event.preventDefault();
+                event.stopPropagation();
+            } else if (event.button === 4 && suppressAuxForward) {
+                suppressAuxForward = false;
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        };
+        const handleBlur = () => {
+            consumedBack = false;
+            consumedForward = false;
+            suppressAuxBack = false;
+            suppressAuxForward = false;
+        };
         window.addEventListener('keydown', handleCapture, true);
         window.addEventListener('keyup', handleCapture, true);
         window.addEventListener('keydown', handleBubble, false);
+        window.addEventListener('mousedown', handleMouseDown, true);
+        window.addEventListener('mouseup', handleMouseUp, true);
+        window.addEventListener('auxclick', handleAuxClick, true);
+        window.addEventListener('blur', handleBlur);
         return () => {
             window.removeEventListener('keydown', handleCapture, true);
             window.removeEventListener('keyup', handleCapture, true);
             window.removeEventListener('keydown', handleBubble, false);
+            window.removeEventListener('mousedown', handleMouseDown, true);
+            window.removeEventListener('mouseup', handleMouseUp, true);
+            window.removeEventListener('auxclick', handleAuxClick, true);
+            window.removeEventListener('blur', handleBlur);
         };
     }""",
 )
 private external fun installWebShortcutListeners(
     onPreview: (String, String, Boolean, Boolean, Boolean, Boolean, Boolean) -> Boolean,
     onFallback: (String, String, Boolean, Boolean, Boolean, Boolean, Boolean) -> Boolean,
+    onMouseHistory: (Boolean) -> Boolean,
 ): () -> Unit
 
 internal fun observeWebKeyboardShortcuts(controller: EchoShortcutController): () -> Unit =
@@ -77,6 +141,11 @@ internal fun observeWebKeyboardShortcuts(controller: EchoShortcutController): ()
             val stroke = domEventToEchoKeyStroke(code, key, isDown, ctrl, meta, alt, shift)
                 ?: return@installWebShortcutListeners false
             controller.handleFallbackKeyStroke(stroke)
+        },
+        onMouseHistory = { isBack ->
+            controller.dispatch(
+                if (isBack) EchoShortcutAction.NavigateBack else EchoShortcutAction.NavigateForward,
+            )
         },
     )
 
@@ -142,6 +211,7 @@ private fun domCodeToComposeKey(code: String, key: String): Key? = when (code) {
     "Slash" -> Key.Slash
     "Comma" -> Key.Comma
     "F5" -> Key.F5
+    "BrowserForward" -> Key.Forward
     "MediaPlayPause" -> Key.MediaPlayPause
     "MediaStop" -> Key.MediaStop
     "MediaTrackNext" -> Key.MediaNext
@@ -156,6 +226,7 @@ private fun domKeyToComposeKey(key: String): Key? = when (key) {
     "MediaStop" -> Key.MediaStop
     "MediaTrackNext" -> Key.MediaNext
     "MediaTrackPrevious" -> Key.MediaPrevious
+    "BrowserForward" -> Key.Forward
     "/" -> Key.Slash
     "," -> Key.Comma
     else -> null

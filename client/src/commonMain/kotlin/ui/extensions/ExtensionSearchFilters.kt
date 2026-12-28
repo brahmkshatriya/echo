@@ -789,7 +789,7 @@ object ExtensionFilterCatalog {
         }
 }
 
-private fun normalizeFilterKey(value: String): String = buildString(value.length) {
+internal fun normalizeFilterKey(value: String): String = buildString(value.length) {
     for (ch in value) {
         if (ch.isLetterOrDigit()) append(ch.lowercaseChar())
     }

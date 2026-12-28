@@ -689,7 +689,7 @@ private fun TrackListShelfHeader(
         title = shelf.title,
         subtitle = shelf.subtitle,
         onShuffle = shelf.tracks.takeIf { it.isNotEmpty() }?.let { tracks ->
-            { actions.playTracks(tracks, 0, shelf.title, true, shelf.more) }
+            { actions.playTracks(tracks, 0, shelf.title, shuffle = true, shelf.more) }
         },
         onMore = shelf.more?.let { ref ->
             { actions.openFeed(ref, shelf.title, shelf.subtitle) }

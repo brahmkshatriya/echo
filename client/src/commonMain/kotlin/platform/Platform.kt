@@ -21,10 +21,10 @@ import kotlin.math.roundToInt
 import kotlin.time.Clock
 
 internal const val ECHO_APP_NAME: String = "Echo"
-internal const val ECHO_APP_VERSION: String = "0.2.0"
 
 interface Platform {
     val name: String
+    val deviceName: String
 }
 
 expect fun getPlatform(): Platform
@@ -117,6 +117,35 @@ internal expect fun echoPlatformLog(
 )
 
 internal fun currentEpochMillis(): Long = Clock.System.now().toEpochMilliseconds()
+
+/**
+ * Controls how hidden (`interactive = false`) extension WebViews are laid out so the underlying
+ * browser engine renders with a real viewport while staying invisible and non-interactive.
+ */
+internal enum class HiddenWebViewHostMode {
+    /**
+     * Clips to a 1x1 px transparent slot behind the app UI (Linux `NativeView` / WaylandAppView /
+     * WPE WebKit). Keeps a non-empty damage rect so Compose Native's partial-damage tracker
+     * continues pumping `renderOpenGl`, while `alpha = 0f` and the foreground UI hide all pixels.
+     */
+    ClippedPixelBehindUi,
+
+    /**
+     * Clips to 0x0 px at the root origin while keeping full unclipped child bounds (Windows
+     * WebView2). Sets full controller viewport bounds (`unclipped`) while marking `clipped` empty
+     * so WebView2 hides its native child HWND (`SWP_HIDEWINDOW` + `put_IsVisible(FALSE)`).
+     */
+    ClippedZeroInBounds,
+
+    /**
+     * Clips to 0x0 px and places the full-size child offscreen with `alpha = 0f` (Android, macOS,
+     * iOS, Wasm). Native platform views keep real bounds and stay `VISIBLE` so JS/timers keep
+     * running, while never intersecting the window or intercepting touch/pointer input.
+     */
+    OffscreenClipped,
+}
+
+internal expect val hiddenWebViewHostMode: HiddenWebViewHostMode
 
 /**
  * Computes scaled bitmap dimensions fitting within [maxSize] along the longest edge without

@@ -57,6 +57,10 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
 
     @get:Input
     @get:Optional
+    abstract val sdkVersion: Property<String>
+
+    @get:Input
+    @get:Optional
     abstract val abiVersion: Property<String>
 
     @get:Input
@@ -150,6 +154,7 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
             put("runtime", runtime)
             put("protocolVersion", 1)
             put("minEchoVersion", minVer)
+            put("sdkVersion", sdkVersion.orNull?.let(::JsonPrimitive) ?: JsonNull)
             put("abiVersion", abiVersion.orNull?.let(::JsonPrimitive) ?: JsonNull)
             put("authors", buildJsonArray { authors.get().forEach { add(buildAuthorJson(it)) } })
             put("repoUrl", repoUrl.orNull?.let(::JsonPrimitive) ?: JsonNull)
@@ -233,9 +238,10 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
     private fun buildPlatformArtifactsJson(
         platformArtifacts: Map<String, PlatformArtifactDigest>,
     ): JsonElement = buildJsonObject {
-        for ((platformKey, digest) in platformArtifacts) {
+        for (entry in platformArtifacts.entries) {
+            val digest = entry.value
             put(
-                platformKey,
+                entry.key,
                 buildJsonObject {
                     put("path", digest.archivePath)
                     put("sha256", digest.sha256)
@@ -339,8 +345,8 @@ abstract class PackageEchoArchiveTask : DefaultTask() {
             wasmFile.orNull?.asFile?.let { wasm ->
                 putFileEntry("artifacts/extension.wasm", wasm)
             }
-            for ((archivePath, sourceFile) in extraEntries) {
-                putFileEntry(archivePath, sourceFile)
+            for (entry in extraEntries) {
+                putFileEntry(entry.first, entry.second)
             }
             for ((key, value) in assetFiles.toSortedMap()) {
                 putFileEntry("assets/$key", value)

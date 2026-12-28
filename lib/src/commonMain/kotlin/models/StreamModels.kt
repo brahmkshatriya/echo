@@ -169,6 +169,10 @@ public data class Streamable(
  * @see Streamable
  */
 public sealed interface StreamMedia {
+    /** Stream-level [ReplayGain] metadata for playable [StreamMedia] variants, if any. */
+    public val replayGain: ReplayGain?
+        get() = null
+
     /**
      * HTTP/HTTPS stream (progressive audio/video, HLS playlist, or DASH manifest) with optional
      * custom request [headers][dev.brahmkshatriya.echo.models.StreamMedia.Http.headers] and [drm][dev.brahmkshatriya.echo.models.StreamMedia.Http.drm] protection.
@@ -194,7 +198,7 @@ public sealed interface StreamMedia {
         public val isVideo: Boolean = false,
         public val isLive: Boolean = false,
         public val drm: DrmConfig? = null,
-        public val replayGain: ReplayGain? = null,
+        override val replayGain: ReplayGain? = null,
     ) : StreamMedia {
         /** Container or adaptive streaming protocol hint for [Http][dev.brahmkshatriya.echo.models.StreamMedia.Http] sources. */
         @Serializable
@@ -224,7 +228,7 @@ public sealed interface StreamMedia {
         public val uri: String,
         public val mimeType: String? = null,
         public val isVideo: Boolean = false,
-        public val replayGain: ReplayGain? = null,
+        override val replayGain: ReplayGain? = null,
     ) : StreamMedia
 
     /**
@@ -253,7 +257,7 @@ public sealed interface StreamMedia {
         public val mimeType: String,
         public val isVideo: Boolean = false,
         public val isLive: Boolean = false,
-        public val replayGain: ReplayGain? = null,
+        override val replayGain: ReplayGain? = null,
     ) : StreamMedia
 
     /**
@@ -277,7 +281,10 @@ public sealed interface StreamMedia {
     public data class Merged(
         public val audio: StreamMedia,
         public val video: StreamMedia,
-    ) : StreamMedia
+    ) : StreamMedia {
+        override val replayGain: ReplayGain?
+            get() = audio.replayGain
+    }
 
     /**
      * Timed subtitle or closed-caption resource associated with a [Streamable.Kind.Subtitle][dev.brahmkshatriya.echo.models.Streamable.Kind.Subtitle] entry.
@@ -445,15 +452,3 @@ public fun String.toStreamMedia(
     isLive = isLive,
     replayGain = replayGain,
 )
-
-/** Returns the stream-level [ReplayGain] metadata for playable [StreamMedia] variants, if any. */
-public val StreamMedia.replayGain: ReplayGain?
-    get() = when (this) {
-        is StreamMedia.Http -> replayGain
-        is StreamMedia.LocalFile -> replayGain
-        is StreamMedia.Raw -> replayGain
-        is StreamMedia.Merged -> audio.replayGain
-        is StreamMedia.Subtitle,
-        is StreamMedia.BackgroundVideo,
-        -> null
-    }

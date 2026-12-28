@@ -13,19 +13,23 @@ import dev.brahmkshatriya.echo.app.platform.desktopListDirectoryEntries
 import dev.brahmkshatriya.echo.app.platform.desktopPathListSeparator
 import dev.brahmkshatriya.echo.app.platform.desktopReadBytes
 import dev.brahmkshatriya.echo.app.platform.desktopWriteBytesAtomic
+import dev.brahmkshatriya.echo.host.EchoWasmExtensionLoader
 import dev.brahmkshatriya.echo.host.NativeExtensionLoader
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import dev.brahmkshatriya.kmpstorage.observeDirectoryChanges
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.OsFamily
 import kotlin.native.Platform as NativePlatform
+import kotlinx.cinterop.Arena
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.StableRef
+import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.asStableRef
+import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import sdl3.SDL_DialogFileFilter
 import sdl3.SDL_ShowOpenFileDialog
 import sdl3.SDL_ShowSaveFileDialog
 
@@ -157,8 +162,68 @@ actual fun currentHostNativeFormats(): List<EchoPackageFormat> = when (NativePla
 actual fun createPlatformNativeExtensionLoader(): NativeExtensionLoader? =
     DesktopNativeExtensionLoader()
 
+actual fun createPlatformWasmExtensionLoader(): EchoWasmExtensionLoader? =
+    DesktopWasmWorkerLoader()
+
+internal data class DesktopDialogFilter(
+    val name: String,
+    val pattern: String,
+)
+
+internal fun extensionFileDialogFilters(
+    hostNativeFormats: List<EchoPackageFormat> = currentHostNativeFormats(),
+): List<DesktopDialogFilter> {
+    val hostPatterns = buildList {
+        add(EchoPackageFormat.Wasm.fileExtension)
+        hostNativeFormats.forEach { add(it.fileExtension) }
+        add("zip")
+    }.distinct()
+    val allEchoPatterns = (EchoPackageFormat.allFileExtensions + "zip").distinct()
+    return buildList {
+        add(DesktopDialogFilter("Echo Extensions", hostPatterns.joinToString(";")))
+        if (allEchoPatterns.size > hostPatterns.size) {
+            add(DesktopDialogFilter("All Echo Packages", allEchoPatterns.joinToString(";")))
+        }
+        add(DesktopDialogFilter("All files", "*"))
+    }
+}
+
+internal fun saveFileDialogFilters(
+    suggestedFileName: String,
+    mimeType: String,
+): List<DesktopDialogFilter> {
+    val ext = suggestedFileName.substringAfterLast('.', "").lowercase()
+        .takeIf { it.isNotEmpty() && it != suggestedFileName.lowercase() && it.all { ch -> ch.isLetterOrDigit() } }
+    val primary = when {
+        ext == "json" || mimeType.equals("application/json", ignoreCase = true) ->
+            DesktopDialogFilter("JSON files", "json")
+        ext == "zip" || mimeType.equals("application/zip", ignoreCase = true) ->
+            DesktopDialogFilter("ZIP archives", "zip")
+        ext != null -> DesktopDialogFilter("${ext.uppercase()} files", ext)
+        else -> null
+    }
+    return listOfNotNull(primary, DesktopDialogFilter("All files", "*"))
+}
+
+private val JsonFileDialogFilters = listOf(
+    DesktopDialogFilter("JSON files", "json"),
+    DesktopDialogFilter("All files", "*"),
+)
+
+private val ImageFileDialogFilters = listOf(
+    DesktopDialogFilter("Images", "png;jpg;jpeg;webp;gif;bmp;avif"),
+    DesktopDialogFilter("All files", "*"),
+)
+
+private fun defaultOpenDialogDirectory(): String? {
+    val home = desktopHomeDir()?.takeIf(String::isNotBlank) ?: return null
+    val sep = if (NativePlatform.osFamily == OsFamily.WINDOWS) '\\' else '/'
+    return if (home.endsWith('/') || home.endsWith('\\')) home else "$home$sep"
+}
+
 private class DesktopDialogRequest(
     val deferred: CompletableDeferred<List<String>>,
+    val arena: Arena,
 )
 
 private val fileDialogCallback = staticCFunction {
@@ -179,6 +244,7 @@ private val fileDialogCallback = staticCFunction {
             }
         }
     }
+    req.arena.clear()
     ref.dispose()
     req.deferred.complete(paths)
 }
@@ -186,18 +252,31 @@ private val fileDialogCallback = staticCFunction {
 private suspend fun awaitDesktopFileDialog(
     save: Boolean,
     allowMany: Boolean = false,
-    defaultLocation: String? = desktopHomeDir(),
+    defaultLocation: String? = defaultOpenDialogDirectory(),
+    filters: List<DesktopDialogFilter> = emptyList(),
 ): List<String> {
     val deferred = CompletableDeferred<List<String>>()
-    val reqRef = StableRef.create(DesktopDialogRequest(deferred))
+    val arena = Arena()
+    val reqRef = StableRef.create(DesktopDialogRequest(deferred, arena))
     try {
+        // SDL3 requires the filters array and its strings to remain valid until the callback runs.
+        val nativeFilters = if (filters.isEmpty()) {
+            null
+        } else {
+            arena.allocArray<SDL_DialogFileFilter>(filters.size).also { array ->
+                filters.forEachIndexed { index, filter ->
+                    array[index].name = filter.name.cstr.getPointer(arena)
+                    array[index].pattern = filter.pattern.cstr.getPointer(arena)
+                }
+            }
+        }
         if (save) {
             SDL_ShowSaveFileDialog(
                 fileDialogCallback,
                 reqRef.asCPointer(),
                 null,
-                null,
-                0,
+                nativeFilters,
+                filters.size,
                 defaultLocation,
             )
         } else {
@@ -205,13 +284,14 @@ private suspend fun awaitDesktopFileDialog(
                 fileDialogCallback,
                 reqRef.asCPointer(),
                 null,
-                null,
-                0,
+                nativeFilters,
+                filters.size,
                 defaultLocation,
                 allowMany,
             )
         }
     } catch (e: Throwable) {
+        arena.clear()
         reqRef.dispose()
         throw e
     }
@@ -224,7 +304,11 @@ actual fun rememberExtensionFilePicker(onResult: (Result<List<PickedExtensionFil
     val currentOnResult = rememberUpdatedState(onResult)
     return {
         scope.launch {
-            val pickedPaths = awaitDesktopFileDialog(save = false, allowMany = true)
+            val pickedPaths = awaitDesktopFileDialog(
+                save = false,
+                allowMany = true,
+                filters = extensionFileDialogFilters(),
+            )
             if (pickedPaths.isEmpty()) {
                 currentOnResult.value(null)
             } else {
@@ -257,8 +341,13 @@ actual fun rememberBinaryFileSaver(
     return { suggestedFileName, bytes ->
         val defaultLocation = desktopHomeDir()?.let { "${it.trimEnd('/', '\\')}/$suggestedFileName" }
             ?: suggestedFileName
+        val filters = saveFileDialogFilters(suggestedFileName, mimeType)
         scope.launch {
-            val targetPath = awaitDesktopFileDialog(save = true, defaultLocation = defaultLocation).firstOrNull()
+            val targetPath = awaitDesktopFileDialog(
+                save = true,
+                defaultLocation = defaultLocation,
+                filters = filters,
+            ).firstOrNull()
             if (targetPath == null) {
                 currentOnResult.value(null)
             } else {
@@ -278,22 +367,33 @@ actual fun rememberBinaryFileSaver(
 @Composable
 actual fun rememberJsonFilePicker(
     onResult: (Result<PickedExtensionFile>?) -> Unit,
-): () -> Unit = rememberSingleDesktopFilePicker(onResult)
+): () -> Unit = rememberSingleDesktopFilePicker(
+    filters = JsonFileDialogFilters,
+    onResult = onResult,
+)
 
 @Composable
 actual fun rememberImageFilePicker(
     onResult: (Result<PickedExtensionFile>?) -> Unit,
-): () -> Unit = rememberSingleDesktopFilePicker(onResult)
+): () -> Unit = rememberSingleDesktopFilePicker(
+    filters = ImageFileDialogFilters,
+    onResult = onResult,
+)
 
 @Composable
 private fun rememberSingleDesktopFilePicker(
+    filters: List<DesktopDialogFilter>,
     onResult: (Result<PickedExtensionFile>?) -> Unit,
 ): () -> Unit {
     val scope = rememberCoroutineScope()
     val currentOnResult = rememberUpdatedState(onResult)
     return {
         scope.launch {
-            val pickedPath = awaitDesktopFileDialog(save = false, allowMany = false).firstOrNull()
+            val pickedPath = awaitDesktopFileDialog(
+                save = false,
+                allowMany = false,
+                filters = filters,
+            ).firstOrNull()
             if (pickedPath == null) {
                 currentOnResult.value(null)
             } else {

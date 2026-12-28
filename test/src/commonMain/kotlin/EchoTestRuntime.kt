@@ -529,22 +529,22 @@ public class EchoTestRuntime internal constructor(
             val storage = EchoTestStorage(
                 checkAllowed = { perms?.let { EchoTestPermissions.checkStorage(info.id, it) } },
             ).apply {
-                cfg.initialStorageFiles.forEach { (key, bytes) -> seedBytes(key.first, key.second, bytes) }
+                cfg.initialStorageFiles.forEach { [key, bytes] -> seedBytes(key.first, key.second, bytes) }
             }
             val packageStorage = EchoTestStorage(
                 checkAllowed = { sharedPerms?.let { EchoTestPermissions.checkSharedStorage(info.id, it) } },
             ).apply {
-                cfg.initialPackageStorageFiles.forEach { (key, bytes) -> seedBytes(key.first, key.second, bytes) }
+                cfg.initialPackageStorageFiles.forEach { [key, bytes] -> seedBytes(key.first, key.second, bytes) }
             }
             val credentials = EchoTestCredentials(
                 checkAllowed = { perms?.let { EchoTestPermissions.checkCredentials(info.id, it) } },
             ).apply {
-                cfg.initialCredentials.forEach { (k, v) -> seedSecret(k, v) }
+                cfg.initialCredentials.forEach { [k, v] -> seedSecret(k, v) }
             }
             val packageCredentials = EchoTestCredentials(
                 checkAllowed = { sharedPerms?.let { EchoTestPermissions.checkSharedCredentials(info.id, it) } },
             ).apply {
-                cfg.initialPackageCredentials.forEach { (k, v) -> seedSecret(k, v) }
+                cfg.initialPackageCredentials.forEach { [k, v] -> seedSecret(k, v) }
             }
 
             val recorder = TestRuntimeRecorder(cfg.initialSettings)
@@ -791,11 +791,7 @@ private suspend fun stopExtensionSafely(runtime: EchoTestRuntime, primaryFailure
         try {
             runtime.extension.stop()
         } catch (stopError: Throwable) {
-            if (primaryFailure != null) {
-                primaryFailure.addSuppressed(stopError)
-            } else {
-                throw stopError
-            }
+            primaryFailure?.addSuppressed(stopError) ?: throw stopError
         }
     }
 }

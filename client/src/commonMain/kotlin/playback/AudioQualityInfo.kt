@@ -100,7 +100,7 @@ data class ResolvedAudioQualityInfo(
         get() = bitrateBps?.takeIf { it > 0 }?.let { formatBitrateKbps(it, bitrateEstimated) }
 
     val bitDepthLabel: String?
-        get() = bitDepth?.takeIf { it > 0 }?.let { "${it}-bit" }
+        get() = bitDepth?.takeIf { it > 0 }?.let { "$it-bit" }
 
     val sampleRateLabel: String?
         get() = sampleRateHz?.takeIf { it >= 1_000 }?.let(::formatSampleRateKHz)
@@ -241,7 +241,7 @@ private fun resolveEffectiveBitrate(
         bitDepth = bitDepth,
         channelCount = channelCount,
     )
-    return if (guessed != null) guessed.first to guessed.second else null to false
+    return guessed?.let { it.first to it.second } ?: (null to false)
 }
 
 internal fun guesstimateBitrateBps(

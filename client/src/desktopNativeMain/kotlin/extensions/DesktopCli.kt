@@ -2,29 +2,33 @@
 
 package dev.brahmkshatriya.echo.app.extensions
 
+import dev.brahmkshatriya.echo.app.platform.decodeDesktopDroppedPath
 import dev.brahmkshatriya.echo.app.platform.desktopExpandHome
 import dev.brahmkshatriya.echo.app.platform.desktopIsExistingRegularFile
 import dev.brahmkshatriya.echo.app.platform.desktopPathSeparator
+import dev.brahmkshatriya.echo.app.platform.nativePathToFileUri
+import dev.brahmkshatriya.echo.app.playback.LocalAudioFile
+import dev.brahmkshatriya.echo.app.playback.PlayerSession
+import dev.brahmkshatriya.echo.app.playback.guessAudioMimeType
+import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
+import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.OsFamily
 import kotlin.native.Platform as NativePlatform
-import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.convert
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.toKString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.Path.Companion.toPath
 import platform.posix.fprintf
-import platform.posix.getcwd
 import platform.posix.stderr
 
 sealed interface DesktopCliOutcome {
     data class Exit(val code: Int) : DesktopCliOutcome
     data class LaunchGui(
         val initialUrl: String? = null,
+        val initialPlayFiles: List<String> = emptyList(),
         val initialInstallTargets: List<String> = emptyList(),
         val initialUninstallTargets: List<String> = emptyList(),
     ) : DesktopCliOutcome
@@ -34,17 +38,16 @@ private fun printErrLine(message: String) {
     fprintf(stderr, "%s\n", message)
 }
 
-private fun currentWorkingDirectory(): String? = memScoped {
-    val size = 4096
-    val buf = allocArray<ByteVar>(size)
-    getcwd(buf, size.convert())?.toKString()?.takeIf { it.isNotBlank() }
-}
+private fun currentWorkingDirectory(): String? =
+    runCatching { FileSystem.SYSTEM.canonicalize(".".toPath()).toString() }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
 
-private fun isAbsoluteNativePath(path: String): Boolean {
-    if (path.startsWith("/")) return true
-    return path.length >= 3 && path[0].isLetter() && path[1] == ':' &&
-        (path[2] == '\\' || path[2] == '/')
-}
+private fun isAbsoluteNativePath(path: String): Boolean =
+    path.startsWith("/") || (
+        path.length >= 3 && path[0].isLetter() && path[1] == ':' &&
+            (path[2] == '\\' || path[2] == '/')
+        )
 
 private fun stripFileScheme(raw: String): String {
     if (!raw.startsWith("file://", ignoreCase = true)) return raw
@@ -121,6 +124,25 @@ fun formatExtensionsListing(extensions: List<ManagedExtension>): String {
     }
 }
 
+fun playDesktopLocalAudioFiles(
+    session: PlayerSession,
+    paths: List<String>,
+): Boolean {
+    val audioFiles = paths.mapNotNull { raw ->
+        val resolved = resolveDesktopLocalFilePath(raw)
+            ?: decodeDesktopDroppedPath(raw).takeIf(::desktopIsExistingRegularFile)
+            ?: return@mapNotNull null
+        val fileName = resolved.substringAfterLast('/').substringAfterLast('\\')
+        if (!isPlayableAudioFile(fileName)) return@mapNotNull null
+        LocalAudioFile(
+            uri = nativePathToFileUri(resolved),
+            fileName = fileName,
+            mimeType = guessAudioMimeType(fileName),
+        )
+    }
+    return session.playLocalAudioFiles(audioFiles)
+}
+
 object DesktopExtensionCli {
     fun run(args: Array<String>): DesktopCliOutcome {
         val parsed = parseEchoCliArgs(args) { resolveDesktopLocalFilePath(it) != null }
@@ -135,10 +157,28 @@ object DesktopExtensionCli {
             printErrLine(echoCliUsage())
             return DesktopCliOutcome.Exit(2)
         }
+        val resolvedPlayFiles = parsed.playFiles.map { target ->
+            resolveDesktopLocalFilePath(target) ?: target
+        }
         if (!parsed.hasCliActions) {
-            val url = parsed.openUrl ?: return DesktopCliOutcome.LaunchGui()
-            val forwarded = runBlocking { DesktopLinkIpc.tryForwardUrl(url) }
-            return if (forwarded) DesktopCliOutcome.Exit(0) else DesktopCliOutcome.LaunchGui(initialUrl = url)
+            val url = parsed.openUrl
+            if (resolvedPlayFiles.isEmpty() && url == null) {
+                return DesktopCliOutcome.LaunchGui()
+            }
+            val forwarded = runBlocking {
+                val playForwarded = resolvedPlayFiles.isEmpty() ||
+                    DesktopLinkIpc.tryForwardPlayFiles(resolvedPlayFiles)
+                val urlForwarded = url == null || DesktopLinkIpc.tryForwardUrl(url)
+                playForwarded && urlForwarded
+            }
+            return if (forwarded) {
+                DesktopCliOutcome.Exit(0)
+            } else {
+                DesktopCliOutcome.LaunchGui(
+                    initialUrl = url,
+                    initialPlayFiles = resolvedPlayFiles,
+                )
+            }
         }
 
         val resolvedInstallTargets = parsed.installTargets.map { target ->
@@ -146,7 +186,7 @@ object DesktopExtensionCli {
         }
 
         val forwardedExit = runBlocking {
-            tryForwardCliActions(parsed, resolvedInstallTargets)
+            tryForwardCliActions(parsed, resolvedInstallTargets, resolvedPlayFiles)
         }
         if (forwardedExit != null) {
             return DesktopCliOutcome.Exit(forwardedExit)
@@ -155,6 +195,7 @@ object DesktopExtensionCli {
         if (parsed.openGui) {
             return DesktopCliOutcome.LaunchGui(
                 initialUrl = parsed.openUrl,
+                initialPlayFiles = resolvedPlayFiles,
                 initialInstallTargets = resolvedInstallTargets,
                 initialUninstallTargets = parsed.uninstallTargets,
             )
@@ -168,6 +209,7 @@ object DesktopExtensionCli {
 
     suspend fun handleIpcCommand(
         extensions: ExtensionComponent,
+        session: PlayerSession,
         showWindow: () -> Unit,
         command: DesktopIpcCommand,
     ): DesktopIpcResponse = when (command) {
@@ -175,6 +217,17 @@ object DesktopExtensionCli {
             showWindow()
             extensions.handleIncomingUrl(command.url)
             DesktopIpcResponse.Ok()
+        }
+        is DesktopIpcCommand.PlayFiles -> {
+            showWindow()
+            val played = withContext(extensions.uiDispatcher) {
+                playDesktopLocalAudioFiles(session, command.paths)
+            }
+            if (played) {
+                DesktopIpcResponse.Ok()
+            } else {
+                DesktopIpcResponse.Error("No playable audio files found")
+            }
         }
         DesktopIpcCommand.ShowWindow -> {
             showWindow()
@@ -217,13 +270,15 @@ object DesktopExtensionCli {
     private suspend fun tryForwardCliActions(
         parsed: EchoCliCommand,
         resolvedInstallTargets: List<String>,
+        resolvedPlayFiles: List<String>,
     ): Int? {
         val commands = buildList {
             resolvedInstallTargets.forEach { add(DesktopIpcCommand.Install(it)) }
             parsed.uninstallTargets.forEach { add(DesktopIpcCommand.Uninstall(it)) }
             if (parsed.listExtensions) add(DesktopIpcCommand.ListExtensions)
+            if (resolvedPlayFiles.isNotEmpty()) add(DesktopIpcCommand.PlayFiles(resolvedPlayFiles))
             if (parsed.openUrl != null) add(DesktopIpcCommand.OpenUrl(parsed.openUrl))
-            else if (parsed.openGui) add(DesktopIpcCommand.ShowWindow)
+            else if (parsed.openGui && resolvedPlayFiles.isEmpty()) add(DesktopIpcCommand.ShowWindow)
         }
         if (commands.isEmpty()) return null
 

@@ -45,7 +45,7 @@ private val UnorderedListRegex = Regex("""^(\s*)[-*+]\s+(.+)$""")
 private val OrderedListRegex = Regex("""^(\s*)(\d+[.)])\s+(.+)$""")
 private val CodeFenceRegex = Regex("""^\s{0,3}(`{3,}|~{3,}).*$""")
 
-private const val EscapablePunctuation = """\*_~`[]()<>#+-.!"""
+private const val ESCAPABLE_PUNCTUATION = """\*_~`[]()<>#+-.!"""
 
 private val BlockedUrlSchemes = setOf("javascript", "vbscript", "data", "file")
 private val UrlSchemeRegex = Regex("""^[a-z][a-z0-9+.-]*$""")
@@ -304,7 +304,7 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
     while (i < len) {
         val ch = text[i]
 
-        if (ch == '\\' && i + 1 < len && text[i + 1] in EscapablePunctuation) {
+        if (ch == '\\' && i + 1 < len && text[i + 1] in ESCAPABLE_PUNCTUATION) {
             append(text[i + 1])
             i += 2
             continue

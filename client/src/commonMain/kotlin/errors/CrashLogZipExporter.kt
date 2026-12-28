@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.app.errors
 
 import dev.brahmkshatriya.echo.app.platform.ECHO_APP_NAME
 import dev.brahmkshatriya.echo.app.platform.ECHO_APP_VERSION
+import dev.brahmkshatriya.echo.app.platform.ECHO_SDK_VERSION
 import dev.brahmkshatriya.echo.app.platform.currentEpochMillis
 import dev.brahmkshatriya.echo.app.platform.getPlatform
 import dev.brahmkshatriya.echo.app.storage.CrashLogEntry
@@ -31,10 +32,13 @@ private val CRC32_TABLE: IntArray = IntArray(256) { index ->
 internal fun buildCrashLogsZip(
     entries: List<CrashLogEntry>,
     extensionNamesById: Map<String, String> = emptyMap(),
+    extensionSdkVersionsById: Map<String, String?> = emptyMap(),
     filterLabel: String = "All",
     exportedAtMs: Long = currentEpochMillis(),
     appVersion: String = ECHO_APP_VERSION,
+    sdkVersion: String = ECHO_SDK_VERSION,
     platformName: String = getPlatform().name,
+    deviceName: String = getPlatform().deviceName,
 ): ByteArray {
     val usedPaths = hashSetOf<String>()
     val fileRows = mutableListOf<Pair<String, CrashLogEntry>>()
@@ -45,7 +49,8 @@ internal fun buildCrashLogsZip(
         val uniquePath = deduplicateZipPath(basePath, usedPaths)
         fileRows += uniquePath to entry
         val resolvedExtName = entry.extensionId?.let(extensionNamesById::get)
-        val textBytes = formatCrashLogDocument(entry, resolvedExtName).encodeToByteArray()
+        val resolvedExtSdk = entry.extensionId?.let(extensionSdkVersionsById::get)
+        val textBytes = formatCrashLogDocument(entry, resolvedExtName, resolvedExtSdk).encodeToByteArray()
         zipEntries += ZipArchiveEntry(
             path = uniquePath,
             bytes = textBytes,
@@ -59,7 +64,9 @@ internal fun buildCrashLogsZip(
         filterLabel = filterLabel,
         exportedAtMs = exportedAtMs,
         appVersion = appVersion,
+        sdkVersion = sdkVersion,
         platformName = platformName,
+        deviceName = deviceName,
     ).encodeToByteArray()
 
     val orderedEntries = listOf(
@@ -199,7 +206,9 @@ private fun buildCrashExportSummary(
     filterLabel: String,
     exportedAtMs: Long,
     appVersion: String,
+    sdkVersion: String,
     platformName: String,
+    deviceName: String,
 ): String = buildString {
     val appCount = fileRows.count { it.second.source == CrashLogSource.App }
     val extCount = fileRows.size - appCount
@@ -207,7 +216,9 @@ private fun buildCrashExportSummary(
     appendLine("======================")
     appendLine("Exported: ${formatUtcIsoTimestamp(exportedAtMs)}")
     appendLine("App: $ECHO_APP_NAME $appVersion")
+    appendLine("SDK: $sdkVersion")
     appendLine("Platform: $platformName")
+    appendLine("Device: $deviceName")
     appendLine("Selection: $filterLabel")
     appendLine("Total logs: ${fileRows.size} (App: $appCount, Extensions: $extCount)")
     appendLine()

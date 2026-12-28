@@ -377,6 +377,17 @@ private fun lookAndFeelSettingsEntries(
             target = SettingsSearchTarget.Section(AppSettingsSection.LookAndFeel, "look-bouncy-animations"),
         ),
     )
+    add(
+        SettingsSearchEntry(
+            id = "look:ui-zoom",
+            title = "Zoom (DPI)",
+            subtitle = "Adjust interface scale across the app",
+            breadcrumb = "Look and Feel · Display",
+            keywords = listOf("zoom", "dpi", "scale", "density", "size", "display", "ui scale", "font", "smaller", "larger"),
+            icon = Res.drawable.ic_palette,
+            target = SettingsSearchTarget.Section(AppSettingsSection.LookAndFeel, "look-ui-zoom"),
+        ),
+    )
     if (supportsMotionEffects) {
         add(
             SettingsSearchEntry(

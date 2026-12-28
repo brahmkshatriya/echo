@@ -89,6 +89,7 @@ import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.playback.QueueSource
 import dev.brahmkshatriya.echo.app.ui.ExtensionDetail
+import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
 import dev.brahmkshatriya.echo.app.ui.components.ExtensionIcon
 import dev.brahmkshatriya.echo.app.ui.components.FadedMarqueeBox
 import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
@@ -107,6 +108,7 @@ import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
 import dev.brahmkshatriya.echo.app.ui.player.PlayerButtonGroupInnerCornerRadius
 import dev.brahmkshatriya.echo.app.ui.player.PlayerPageNavDisplay
 import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationMode
+import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationState
 import dev.brahmkshatriya.echo.app.ui.player.QueueActionButtons
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayerBarPlaybackContent
 import dev.brahmkshatriya.echo.app.ui.player.components.SleepTimerBottomSheet
@@ -220,6 +222,7 @@ internal fun PlayerHero(
     desktop: Boolean = false,
     desktopChromeProgress: State<Float>? = null,
     landscapeKineticOpacity: MutableState<(() -> Float)?>? = null,
+    onCoverClick: (() -> Unit)? = null,
 ) {
     val immersiveMode = !desktop && (showLyrics || showKineticShapes || showQueue)
     val shaderMode = LocalPlayerItemTheme.current == SongItemTheme.Shader
@@ -291,121 +294,44 @@ internal fun PlayerHero(
                 modifier = Modifier.fillMaxSize(),
             ) { page, pageOpacity ->
                 when (page) {
-                    PlayerPresentationMode.Cover -> Box(
-                        heroFade.fillMaxSize()
-                            .then(
-                                if (desktop) Modifier
-                                else Modifier.coverPageViewport(geometry, chromeCollapseProgress)
-                            )
-                            .then(if (landscape) Modifier.clipToBounds() else Modifier),
-                        contentAlignment = if (landscape) Alignment.Center else Alignment.TopStart,
-                    ) {
-                        if (landscape) {
-                            Box(transformModifier.verticalScroll(rememberScrollState())) {
-                                timelineContent(timelineGeometry, false, false) { 0f }
-                            }
-                        } else {
-                            CoverArtworkFrame(viewportWidth, geometry, desktop) {
-                                Box(
-                                    Modifier.fillMaxSize()
-                                        .graphicsLayer { alpha = artwork.coverGhostAlpha() }
-                                        .background(playerItemContentColor.copy(alpha = 0.25f))
-                                )
-                            }
-                        }
-                    }
+                    PlayerPresentationMode.Cover -> PlayerHeroCoverPage(
+                        heroFade = heroFade,
+                        transformModifier = transformModifier,
+                        geometry = geometry,
+                        timelineGeometry = timelineGeometry,
+                        chromeCollapseProgress = chromeCollapseProgress,
+                        viewportWidth = viewportWidth,
+                        landscape = landscape,
+                        desktop = desktop,
+                        artwork = artwork,
+                        onCoverClick = onCoverClick,
+                        timelineContent = timelineContent,
+                    )
 
-                    PlayerPresentationMode.Kinetic -> {
-                        if (landscapeKineticOpacity != null) {
-                            val currentOpacity = rememberUpdatedState(pageOpacity)
-                            DisposableEffect(landscapeKineticOpacity) {
-                                val animatedOpacity = { currentOpacity.value() }
-                                landscapeKineticOpacity.value = animatedOpacity
-                                onDispose {
-                                    if (landscapeKineticOpacity.value === animatedOpacity)
-                                        landscapeKineticOpacity.value = null
-                                }
-                            }
-                        }
-                        if (desktop) return@PlayerPageNavDisplay
-                        val fadeColor = playerItemBackgroundColor
-                        val opacity: (() -> Float)? = if (shaderMode) {
-                            {
-                                pageOpacity() * heroOpacity() * (sheet?.expandedControlsAlpha?.value
-                                    ?: 0f)
-                            }
-                        } else null
-
-                        fun Modifier.edgeFade(
-                            blendMode: BlendMode = BlendMode.SrcOver,
-                            layerAlpha: (() -> Float)? = opacity,
-                        ): Modifier =
-                            lyricsEdgeFade(
-                                topFadeHeight = FullLyricsTopFadeHeight,
-                                bottomFadeHeight = FullLyricsBottomFadeHeight,
-                                bottomFadeExtensionPx = { geometry.expandedChromeHeightPx },
-                                backgroundColor = fadeColor,
-                                layerBlendMode = blendMode,
-                                layerAlpha = layerAlpha,
-                            )
-
-                        val contentFade = if (landscape) Modifier else Modifier.edgeFade()
-                        val placement =
-                            if (shaderMode) Modifier.offset { IntOffset(0, chromeOffset.value) }
-                            else transformModifier
-                        Box(
-                            Modifier.fillMaxSize()
-                                .then(
-                                    if (landscape) {
-                                        Modifier.coverPageViewport(geometry, chromeCollapseProgress)
-                                    } else Modifier
-                                )
-                                .then(placement).clipToBounds()
-                                .then(if (shaderMode) Modifier else contentFade)
-                                .clickable(
-                                    enabled = !landscape && showKineticShapes &&
-                                            !presentation.pageBackGestureActive,
-                                    interactionSource = kineticShapesInteractionSource,
-                                    indication = null,
-                                    onClick = { currentOnKineticShapesChromeClick() },
-                                )
-                        ) {
-                            val positionMs = rememberMotionLyricsPosition(
-                                timelineState,
-                                active = pageActive && immersiveContentActive,
-                                offsetMs = lyricsOffsetMs,
-                            )
-                            // Keep the field and fade anchored behind the full chrome.
-                            if (kineticState != null) {
-                                val shapesOpacity = rememberKineticShapesOpacity(motionLyricsTiming, positionMs)
-                                KineticShapesBackground(
-                                    artworkKey = media?.artworkUri.orEmpty(),
-                                    state = kineticState,
-                                    active = pageActive && immersiveContentActive,
-                                    modifier = if (shaderMode) Modifier.edgeFade(
-                                        kineticShaderBlendMode(LocalIsDarkTheme.current),
-                                        layerAlpha = { (opacity?.invoke() ?: 1f) * shapesOpacity.value },
-                                    ) else Modifier.graphicsLayer { alpha = shapesOpacity.value },
-                                )
-                            }
-                            MotionLyrics(
-                                timing = motionLyricsTiming,
-                                positionMs = positionMs,
-                                modifier = Modifier.fillMaxSize()
-                                    .then(if (shaderMode) contentFade else Modifier)
-                                    .graphicsLayer {
-                                        if (landscape) {
-                                            alpha = pageOpacity() * if (shaderMode)
-                                                (sheet?.currentExpandedControlsAlpha() ?: 1f)
-                                            else 1f
-                                        }
-                                        translationY = -geometry.kineticLyricsBottomInsetPx(
-                                            chromeCollapseProgress.value
-                                        ) / 2f
-                                    }.padding(24.dp),
-                            )
-                        }
-                    }
+                    PlayerPresentationMode.Kinetic -> PlayerHeroKineticPage(
+                        media = media,
+                        timelineState = timelineState,
+                        motionLyricsTiming = motionLyricsTiming,
+                        lyricsOffsetMs = lyricsOffsetMs,
+                        kineticState = kineticState,
+                        presentation = presentation,
+                        geometry = geometry,
+                        chromeCollapseProgress = chromeCollapseProgress,
+                        chromeOffset = chromeOffset,
+                        transformModifier = transformModifier,
+                        shaderMode = shaderMode,
+                        sheet = sheet,
+                        heroOpacity = heroOpacity,
+                        pageOpacity = pageOpacity,
+                        pageActive = pageActive,
+                        immersiveContentActive = immersiveContentActive,
+                        showKineticShapes = showKineticShapes,
+                        landscape = landscape,
+                        desktop = desktop,
+                        landscapeKineticOpacity = landscapeKineticOpacity,
+                        interactionSource = kineticShapesInteractionSource,
+                        onChromeClick = { currentOnKineticShapesChromeClick() },
+                    )
 
                     PlayerPresentationMode.Lyrics -> Box(
                         heroFade.fillMaxSize().coverPageViewport(geometry, chromeCollapseProgress)
@@ -428,24 +354,13 @@ internal fun PlayerHero(
                         )
                     }
 
-                    PlayerPresentationMode.Queue -> Box(
-                        heroFade.fillMaxSize().coverPageViewport(geometry, chromeCollapseProgress)
-                    ) {
-                        Box(transformModifier.fillMaxSize().layout { measurable, constraints ->
-                            val height = (geometry.coverHeightPx(1f) - 12.dp.toPx()).toInt()
-                                .coerceIn(0, constraints.maxHeight)
-                            val content = measurable.measure(
-                                constraints.copy(
-                                    minHeight = height,
-                                    maxHeight = height
-                                )
-                            )
-                            layout(
-                                constraints.maxWidth,
-                                constraints.maxHeight
-                            ) { content.placeRelative(0, 0) }
-                        }) { queueContent(false) }
-                    }
+                    PlayerPresentationMode.Queue -> PlayerHeroQueuePage(
+                        heroFade = heroFade,
+                        transformModifier = transformModifier,
+                        geometry = geometry,
+                        chromeCollapseProgress = chromeCollapseProgress,
+                        queueContent = queueContent,
+                    )
 
                 }
             }
@@ -961,6 +876,13 @@ internal fun SongPlayerBar(
             else Modifier
         ) {
             val leftChecked = !queueVisible && showBackToCover
+            val onLeftClick: () -> Unit = {
+                when {
+                    queueVisible -> session.showQueueEditNotImplementedSnackbar(snackbarHostState)
+                    showBackToCover -> onBackToCover()
+                    else -> onInfoClick()
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().height(playerBottomBarControlSize),
                 verticalAlignment = Alignment.CenterVertically,
@@ -985,13 +907,7 @@ internal fun SongPlayerBar(
                     },
                     pressedContainerColor = colorScheme.secondary,
                     pressedContentColor = colorScheme.onSecondary,
-                    onClick = {
-                        when {
-                            queueVisible -> session.showQueueEditNotImplementedSnackbar(snackbarHostState)
-                            showBackToCover -> onBackToCover()
-                            else -> onInfoClick()
-                        }
-                    },
+                    onClick = onLeftClick,
                 )
                 Crossfade(
                     targetState = queueVisible,
@@ -1004,7 +920,7 @@ internal fun SongPlayerBar(
                             repeatMode = session.repeatMode,
                             shuffle = session.shuffleEnabled,
                             timerActive = session.isSleepTimerActive,
-                            onShuffle = { session.setShuffle(!session.shuffleEnabled, index) },
+                            onShuffle = { session.setShuffle(!session.shuffleEnabled) },
                             onRepeat = { session.repeatMode = session.repeatMode.next() },
                             onTimer = openSleepTimer,
                             interactive = queueVisible,
@@ -1187,5 +1103,190 @@ internal fun LyricsPillContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerHeroCoverPage(
+    @Suppress("ModifierParameter") heroFade: Modifier,
+    @Suppress("ModifierParameter") transformModifier: Modifier,
+    geometry: PlayerHeroGeometry,
+    timelineGeometry: ExpandedTimelineGeometry,
+    chromeCollapseProgress: State<Float>,
+    viewportWidth: Dp,
+    landscape: Boolean,
+    desktop: Boolean,
+    artwork: SongPlayerArtworkGeometry,
+    onCoverClick: (() -> Unit)?,
+    timelineContent: @Composable (ExpandedTimelineGeometry, Boolean, Boolean, () -> Float) -> Unit,
+) {
+    Box(
+        heroFade.fillMaxSize()
+            .then(
+                if (desktop) Modifier
+                else Modifier.coverPageViewport(geometry, chromeCollapseProgress)
+            )
+            .then(if (landscape) Modifier.clipToBounds() else Modifier),
+        contentAlignment = if (landscape) Alignment.Center else Alignment.TopStart,
+    ) {
+        if (landscape) {
+            Box(transformModifier.verticalScroll(rememberScrollState())) {
+                timelineContent(timelineGeometry, false, false) { 0f }
+            }
+            return@Box
+        }
+        CoverArtworkFrame(viewportWidth, geometry, desktop) {
+            val coverClickModifier = if (!desktop && !landscape && onCoverClick != null) {
+                Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onCoverClick,
+                )
+            } else {
+                Modifier
+            }
+            Box(Modifier.fillMaxSize().then(coverClickModifier)) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { alpha = artwork.coverGhostAlpha() }
+                        .background(playerItemContentColor.copy(alpha = 0.25f))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerHeroKineticPage(
+    media: PlayableMedia?,
+    timelineState: PlayerTimelineState,
+    motionLyricsTiming: MotionLyricsTiming,
+    lyricsOffsetMs: Long,
+    kineticState: KineticShapesState?,
+    presentation: PlayerPresentationState,
+    geometry: PlayerHeroGeometry,
+    chromeCollapseProgress: State<Float>,
+    chromeOffset: State<Int>,
+    @Suppress("ModifierParameter") transformModifier: Modifier,
+    shaderMode: Boolean,
+    sheet: BetterSheet?,
+    heroOpacity: () -> Float,
+    pageOpacity: () -> Float,
+    pageActive: Boolean,
+    immersiveContentActive: Boolean,
+    showKineticShapes: Boolean,
+    landscape: Boolean,
+    desktop: Boolean,
+    landscapeKineticOpacity: MutableState<(() -> Float)?>?,
+    interactionSource: MutableInteractionSource,
+    onChromeClick: () -> Unit,
+) {
+    if (landscapeKineticOpacity != null) {
+        val currentOpacity = rememberUpdatedState(pageOpacity)
+        DisposableEffect(landscapeKineticOpacity) {
+            val animatedOpacity = { currentOpacity.value() }
+            landscapeKineticOpacity.value = animatedOpacity
+            onDispose {
+                if (landscapeKineticOpacity.value === animatedOpacity) {
+                    landscapeKineticOpacity.value = null
+                }
+            }
+        }
+    }
+    if (desktop) return
+    val fadeColor = playerItemBackgroundColor
+    val opacity: (() -> Float)? = if (shaderMode) {
+        { pageOpacity() * heroOpacity() * (sheet?.expandedControlsAlpha?.value ?: 0f) }
+    } else null
+
+    fun Modifier.edgeFade(
+        blendMode: BlendMode = BlendMode.SrcOver,
+        layerAlpha: (() -> Float)? = opacity,
+    ): Modifier = lyricsEdgeFade(
+        topFadeHeight = FullLyricsTopFadeHeight,
+        bottomFadeHeight = FullLyricsBottomFadeHeight,
+        bottomFadeExtensionPx = { geometry.expandedChromeHeightPx },
+        backgroundColor = fadeColor,
+        layerBlendMode = blendMode,
+        layerAlpha = layerAlpha,
+    )
+
+    val contentFade = if (landscape) Modifier else Modifier.edgeFade()
+    val placement =
+        if (shaderMode) Modifier.offset { IntOffset(0, chromeOffset.value) }
+        else transformModifier
+    Box(
+        Modifier.fillMaxSize()
+            .then(
+                if (landscape) Modifier.coverPageViewport(geometry, chromeCollapseProgress)
+                else Modifier
+            )
+            .then(placement).clipToBounds()
+            .then(if (shaderMode) Modifier else contentFade)
+            .clickable(
+                enabled = !landscape && showKineticShapes && !presentation.pageBackGestureActive,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onChromeClick,
+            )
+    ) {
+        val positionMs = rememberMotionLyricsPosition(
+            timelineState,
+            active = pageActive && immersiveContentActive,
+            offsetMs = lyricsOffsetMs,
+        )
+        // Keep the field and fade anchored behind the full chrome.
+        if (kineticState != null) {
+            val shapesOpacity = rememberKineticShapesOpacity(motionLyricsTiming, positionMs)
+            KineticShapesBackground(
+                artworkKey = media?.artworkUri.orEmpty(),
+                state = kineticState,
+                active = pageActive && immersiveContentActive,
+                modifier = if (shaderMode) Modifier.edgeFade(
+                    kineticShaderBlendMode(LocalIsDarkTheme.current),
+                    layerAlpha = { (opacity?.invoke() ?: 1f) * shapesOpacity.value },
+                ) else Modifier.graphicsLayer { alpha = shapesOpacity.value },
+            )
+        }
+        MotionLyrics(
+            timing = motionLyricsTiming,
+            positionMs = positionMs,
+            modifier = Modifier.fillMaxSize()
+                .then(if (shaderMode) contentFade else Modifier)
+                .graphicsLayer {
+                    if (landscape) {
+                        val controlsAlpha =
+                            if (shaderMode) sheet?.currentExpandedControlsAlpha() ?: 1f else 1f
+                        alpha = pageOpacity() * controlsAlpha
+                    }
+                    translationY = -geometry.kineticLyricsBottomInsetPx(
+                        chromeCollapseProgress.value
+                    ) / 2f
+                }.padding(24.dp),
+        )
+    }
+}
+
+@Composable
+private fun PlayerHeroQueuePage(
+    @Suppress("ModifierParameter") heroFade: Modifier,
+    @Suppress("ModifierParameter") transformModifier: Modifier,
+    geometry: PlayerHeroGeometry,
+    chromeCollapseProgress: State<Float>,
+    queueContent: @Composable (Boolean) -> Unit,
+) {
+    Box(heroFade.fillMaxSize().coverPageViewport(geometry, chromeCollapseProgress)) {
+        Box(
+            transformModifier.fillMaxSize().layout { measurable, constraints ->
+                val height = (geometry.coverHeightPx(1f) - 12.dp.toPx()).toInt()
+                    .coerceIn(0, constraints.maxHeight)
+                val content = measurable.measure(
+                    constraints.copy(minHeight = height, maxHeight = height)
+                )
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    content.placeRelative(0, 0)
+                }
+            }
+        ) { queueContent(false) }
     }
 }

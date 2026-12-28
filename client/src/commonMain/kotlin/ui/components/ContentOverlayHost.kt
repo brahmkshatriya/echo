@@ -24,6 +24,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 class ContentOverlayHost {
     var rootCoords: LayoutCoordinates? by mutableStateOf(null)
     private val entries = mutableStateListOf<OverlayEntry>()
+    val hasEntries: Boolean
+        get() = entries.isNotEmpty()
 
     @Stable
     class OverlayEntry(

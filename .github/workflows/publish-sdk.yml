@@ -1,0 +1,554 @@
+name: Publish Echo Libraries
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/publish-sdk.yml"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "lib/**"
+      - "test/**"
+      - "host/**"
+      - "client/**"
+      - "gradle-plugin/**"
+  push:
+    tags:
+      - "sdk-v[0-9]*"
+      - "sdk-[0-9]*"
+      - "v[0-9]*"
+      - "[0-9]*"
+  workflow_dispatch:
+    inputs:
+      sdk_version:
+        description: "SDK & Gradle plugin version (defaults to ECHO_SDK_VERSION from gradle.properties)"
+        required: false
+        type: string
+      app_version:
+        description: "App / :client version (defaults to VERSION from gradle.properties)"
+        required: false
+        type: string
+      include_sdk:
+        description: "Build/publish SDK (:lib, :test, :host) and Gradle plugin"
+        required: true
+        default: true
+        type: boolean
+      include_client:
+        description: "Build/publish :client"
+        required: true
+        default: true
+        type: boolean
+      publish:
+        description: "Publish the merged repository to Maven Central"
+        required: true
+        default: false
+        type: boolean
+
+concurrency:
+  group: echo-publish-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' && inputs.publish && (inputs.app_version || inputs.sdk_version)) || 'ci' }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !(github.event_name == 'workflow_dispatch' && inputs.publish) }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Resolve versions and publish scope
+    runs-on: ubuntu-24.04
+    outputs:
+      sdk_version: ${{ steps.version.outputs.sdk_version }}
+      app_version: ${{ steps.version.outputs.app_version }}
+      include_sdk: ${{ steps.version.outputs.include_sdk }}
+      include_client: ${{ steps.version.outputs.include_client }}
+      deployment_name: ${{ steps.version.outputs.deployment_name }}
+      artifact_tag: ${{ steps.version.outputs.artifact_tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Resolve and validate versions
+        id: version
+        shell: bash
+        env:
+          MANUAL_SDK_VERSION: ${{ inputs.sdk_version }}
+          MANUAL_APP_VERSION: ${{ inputs.app_version }}
+          MANUAL_INCLUDE_SDK: ${{ inputs.include_sdk }}
+          MANUAL_INCLUDE_CLIENT: ${{ inputs.include_client }}
+          MANUAL_PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          configured_sdk="$(sed -n 's/^ECHO_SDK_VERSION=//p' gradle.properties | tail -n1 | tr -d '\r')"
+          configured_app="$(sed -n 's/^VERSION=//p' gradle.properties | tail -n1 | tr -d '\r')"
+
+          publish=false
+          include_sdk=true
+          include_client=true
+          sdk_version="$configured_sdk"
+          app_version="$configured_app"
+
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            include_sdk="$MANUAL_INCLUDE_SDK"
+            include_client="$MANUAL_INCLUDE_CLIENT"
+            [[ "$MANUAL_PUBLISH" == "true" ]] && publish=true
+            [[ -n "$MANUAL_SDK_VERSION" ]] && sdk_version="$MANUAL_SDK_VERSION"
+            [[ -n "$MANUAL_APP_VERSION" ]] && app_version="$MANUAL_APP_VERSION"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            publish=true
+            tag="$GITHUB_REF_NAME"
+            if [[ "$tag" == sdk-* ]]; then
+              sdk_version="${tag#sdk-}"
+              sdk_version="${sdk_version#v}"
+              include_sdk=true
+              include_client=false
+            else
+              app_version="${tag#v}"
+              include_client=true
+              # Publish SDK alongside :client if this SDK version isn't on Maven Central yet.
+              sdk_pom_url="https://repo1.maven.org/maven2/dev/brahmkshatriya/echo/lib/${sdk_version}/lib-${sdk_version}.pom"
+              if curl --fail --silent --head "$sdk_pom_url" >/dev/null 2>&1; then
+                echo "SDK $sdk_version is already live on Maven Central; skipping SDK re-upload."
+                include_sdk=false
+              else
+                include_sdk=true
+              fi
+            fi
+          else
+            ci_ver="ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+            sdk_version="$ci_ver"
+            app_version="$ci_ver"
+          fi
+
+          if [[ "$include_sdk" != "true" && "$include_client" != "true" ]]; then
+            echo "At least one of include_sdk or include_client must be true" >&2
+            exit 1
+          fi
+
+          for ver in "$sdk_version" "$app_version"; do
+            if [[ -z "$ver" || ! "$ver" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]]; then
+              echo "Invalid Maven version: '$ver'" >&2
+              exit 1
+            fi
+            if [[ "${ver^^}" == *SNAPSHOT* ]]; then
+              echo "SNAPSHOT versions are not allowed for Maven Central publication: '$ver'" >&2
+              exit 1
+            fi
+          done
+
+          if [[ "$include_sdk" == "true" && "$include_client" == "true" ]]; then
+            deployment_name="echo-sdk-${sdk_version}-client-${app_version}"
+          elif [[ "$include_sdk" == "true" ]]; then
+            deployment_name="echo-sdk-${sdk_version}"
+          else
+            deployment_name="echo-client-${app_version}"
+          fi
+          artifact_tag="${deployment_name}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          echo "Resolved sdk=$sdk_version ($include_sdk) app=$app_version ($include_client) publish=$publish"
+          echo "sdk_version=$sdk_version" >> "$GITHUB_OUTPUT"
+          echo "app_version=$app_version" >> "$GITHUB_OUTPUT"
+          echo "include_sdk=$include_sdk" >> "$GITHUB_OUTPUT"
+          echo "include_client=$include_client" >> "$GITHUB_OUTPUT"
+          echo "deployment_name=$deployment_name" >> "$GITHUB_OUTPUT"
+          echo "artifact_tag=$artifact_tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Build non-Apple SDK, Client, and Gradle plugin shard
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          compile_sdk=$(python3 -c 'import tomllib; print(tomllib.load(open("gradle/libs.versions.toml", "rb"))["versions"]["compileSdk"])')
+          sdkmanager "platforms;android-$compile_sdk" 'build-tools;37.0.0'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
+      - name: Test and publish non-Apple shard
+        shell: bash
+        env:
+          SDK_VERSION: ${{ needs.prepare.outputs.sdk_version }}
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          INCLUDE_SDK: ${{ needs.prepare.outputs.include_sdk }}
+          INCLUDE_CLIENT: ${{ needs.prepare.outputs.include_client }}
+        run: |
+          set -euo pipefail
+          repository="$GITHUB_WORKSPACE/release/linux-repository"
+          rm -rf "$repository"
+          export ECHO_MAVEN_REPOSITORY="$repository"
+
+          gradle_tasks=()
+          if [[ "$INCLUDE_SDK" == "true" ]]; then
+            gradle_tasks+=(
+              :host:jvmTest
+              publishEchoSdkLinuxCommonToEchoRepository
+              publishEchoSdkWindowsToEchoRepository
+            )
+          fi
+          if [[ "$INCLUDE_CLIENT" == "true" ]]; then
+            gradle_tasks+=(publishEchoClientNonAppleToEchoRepository)
+          fi
+
+          ./gradlew --no-daemon --stacktrace --no-configuration-cache \
+            "-PECHO_SDK_VERSION=$SDK_VERSION" \
+            "-PVERSION=$APP_VERSION" \
+            "${gradle_tasks[@]}"
+
+          if [[ "$INCLUDE_SDK" == "true" ]]; then
+            test -s "$repository/dev/brahmkshatriya/echo/lib/$SDK_VERSION/lib-$SDK_VERSION.module"
+            test -s "$repository/dev/brahmkshatriya/echo/host-jvm/$SDK_VERSION/host-jvm-$SDK_VERSION.jar"
+            test -s "$repository/dev/brahmkshatriya/echo/gradle-plugin/$SDK_VERSION/gradle-plugin-$SDK_VERSION.jar"
+          fi
+          if [[ "$INCLUDE_CLIENT" == "true" ]]; then
+            test -s "$repository/dev/brahmkshatriya/echo/client/$APP_VERSION/client-$APP_VERSION.module"
+            test -s "$repository/dev/brahmkshatriya/echo/client-android/$APP_VERSION/client-android-$APP_VERSION.aar"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-repo-linux-${{ needs.prepare.outputs.artifact_tag }}
+          path: release/linux-repository
+          if-no-files-found: error
+          retention-days: 7
+
+  apple:
+    name: Build macOS and iOS shard
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
+      - name: Verify Apple Silicon runner and Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          xcodebuild -version
+      - name: Publish Apple shard
+        shell: bash
+        env:
+          SDK_VERSION: ${{ needs.prepare.outputs.sdk_version }}
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          INCLUDE_SDK: ${{ needs.prepare.outputs.include_sdk }}
+          INCLUDE_CLIENT: ${{ needs.prepare.outputs.include_client }}
+        run: |
+          set -euo pipefail
+          repository="$GITHUB_WORKSPACE/release/apple-repository"
+          rm -rf "$repository"
+          export ECHO_MAVEN_REPOSITORY="$repository"
+
+          gradle_tasks=()
+          if [[ "$INCLUDE_SDK" == "true" ]]; then
+            gradle_tasks+=(publishEchoSdkAppleToEchoRepository)
+          fi
+          if [[ "$INCLUDE_CLIENT" == "true" ]]; then
+            gradle_tasks+=(publishEchoClientAppleToEchoRepository)
+          fi
+
+          ./gradlew --no-daemon --stacktrace --no-configuration-cache \
+            "-PECHO_SDK_VERSION=$SDK_VERSION" \
+            "-PVERSION=$APP_VERSION" \
+            "${gradle_tasks[@]}"
+
+          if [[ "$INCLUDE_SDK" == "true" ]]; then
+            test -s "$repository/dev/brahmkshatriya/echo/lib-macosarm64/$SDK_VERSION/lib-macosarm64-$SDK_VERSION.klib"
+            test -s "$repository/dev/brahmkshatriya/echo/host-iosarm64/$SDK_VERSION/host-iosarm64-$SDK_VERSION.klib"
+          fi
+          if [[ "$INCLUDE_CLIENT" == "true" ]]; then
+            test -s "$repository/dev/brahmkshatriya/echo/client-macosarm64/$APP_VERSION/client-macosarm64-$APP_VERSION.klib"
+            test -s "$repository/dev/brahmkshatriya/echo/client-iosarm64/$APP_VERSION/client-iosarm64-$APP_VERSION.klib"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-repo-apple-${{ needs.prepare.outputs.artifact_tag }}
+          path: release/apple-repository
+          if-no-files-found: error
+          retention-days: 7
+
+  merge:
+    name: Merge and verify complete repository
+    needs:
+      - prepare
+      - linux
+      - apple
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: echo-repo-*-${{ needs.prepare.outputs.artifact_tag }}
+          path: release/shards
+      - name: Merge and verify Maven repository
+        shell: bash
+        env:
+          SDK_VERSION: ${{ needs.prepare.outputs.sdk_version }}
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          INCLUDE_SDK: ${{ needs.prepare.outputs.include_sdk }}
+          INCLUDE_CLIENT: ${{ needs.prepare.outputs.include_client }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import filecmp, json, os, shutil, xml.etree.ElementTree as ET, zipfile
+          from pathlib import Path
+
+          shards = sorted(p for p in Path("release/shards").iterdir() if p.is_dir())
+          if len(shards) != 2:
+              raise SystemExit(f"Expected 2 shards, found {len(shards)}")
+
+          output = Path("release/maven-repository")
+          if output.exists():
+              shutil.rmtree(output)
+          output.mkdir(parents=True)
+
+          for src in shards:
+              for path in sorted(src.rglob("*")):
+                  if not path.is_file() or path.name.startswith("maven-metadata.xml"):
+                      continue
+                  dest = output / path.relative_to(src)
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  if dest.exists():
+                      if not filecmp.cmp(path, dest, shallow=False):
+                          raise SystemExit(f"Conflicting files: {path.relative_to(src)}")
+                      continue
+                  shutil.copy2(path, dest)
+
+          BASE = "dev.brahmkshatriya.echo"
+          POM_NS = {"m": "http://maven.apache.org/POM/4.0.0"}
+          COMMON = ("android", "jvm", "wasm-js", "linuxx64", "linuxarm64", "mingwx64", "macosarm64", "iosarm64", "iossimulatorarm64")
+          LIB_T = (*COMMON, "wasm-wasi")
+          CLIENT_T = ("android", "wasm-js", "linuxx64", "linuxarm64", "mingwx64", "macosarm64", "iosarm64")
+          KLIB_SUFFIXES = ("-wasm-js", "-wasm-wasi", "-linuxx64", "-linuxarm64", "-mingwx64", "-macosarm64", "-iosarm64", "-iossimulatorarm64")
+
+          sdk_ver = os.environ["SDK_VERSION"] if os.environ["INCLUDE_SDK"] == "true" else None
+          client_ver = os.environ["APP_VERSION"] if os.environ["INCLUDE_CLIENT"] == "true" else None
+
+          expected = set()
+          if sdk_ver:
+              for art in ("lib", *(f"lib-{t}" for t in LIB_T), "test", *(f"test-{t}" for t in LIB_T), "host", *(f"host-{t}" for t in COMMON), "gradle-plugin"):
+                  expected.add((BASE, art, sdk_ver))
+              expected.add((f"{BASE}.wasm", f"{BASE}.wasm.gradle.plugin", sdk_ver))
+              expected.add((f"{BASE}.native", f"{BASE}.native.gradle.plugin", sdk_ver))
+          if client_ver:
+              for art in ("client", *(f"client-{t}" for t in CLIENT_T)):
+                  expected.add((BASE, art, client_ver))
+
+          actual = set()
+          for pom in sorted((output / "dev" / "brahmkshatriya").rglob("*.pom")):
+              ver_dir, art_dir = pom.parent, pom.parent.parent
+              grp = ".".join(art_dir.parent.relative_to(output).parts)
+              actual.add((grp, art_dir.name, ver_dir.name))
+          if actual != expected:
+              raise SystemExit(f"Coordinate mismatch. Missing={sorted(expected - actual)}, extra={sorted(actual - expected)}")
+
+          def xtext(root, query):
+              node = root.find(query, POM_NS)
+              return node.text.strip() if node is not None and node.text else ""
+
+          modules = {}
+          for grp, art, ver in sorted(expected):
+              vdir = output.joinpath(*grp.split("."), art, ver)
+              stem = f"{art}-{ver}"
+              pom = vdir / f"{stem}.pom"
+              root = ET.parse(pom).getroot()
+              for req in ("m:groupId", "m:artifactId", "m:version", "m:name", "m:description", "m:url",
+                          "m:licenses/m:license/m:name", "m:licenses/m:license/m:url",
+                          "m:developers/m:developer/m:name", "m:scm/m:url", "m:scm/m:connection"):
+                  if not xtext(root, req):
+                      raise SystemExit(f"{pom} missing {req}")
+              if "SNAPSHOT" in pom.read_text().upper():
+                  raise SystemExit(f"SNAPSHOT leaked into {pom}")
+              is_marker = art.endswith(".gradle.plugin")
+              req_files = {f"{stem}.pom"}
+              if not is_marker:
+                  req_files |= {f"{stem}-sources.jar", f"{stem}-javadoc.jar", f"{stem}.module"}
+                  if art.endswith("-android"):
+                      req_files.add(f"{stem}.aar")
+                  elif art.endswith(KLIB_SUFFIXES):
+                      req_files.add(f"{stem}.klib")
+                  else:
+                      req_files.add(f"{stem}.jar")
+              present = {p.name for p in vdir.iterdir() if p.is_file() and p.stat().st_size > 0}
+              missing = req_files - present
+              if missing:
+                  raise SystemExit(f"{grp}:{art}:{ver} missing/empty files: {sorted(missing)}")
+              if not is_marker:
+                  modules[(grp, art, ver)] = json.loads((vdir / f"{stem}.module").read_text())
+
+          if sdk_ver:
+              for root_name, targets in (("lib", LIB_T), ("test", LIB_T), ("host", COMMON)):
+                  avail = {(v["available-at"]["group"], v["available-at"]["module"], v["available-at"]["version"])
+                           for v in modules[(BASE, root_name, sdk_ver)].get("variants", []) if "available-at" in v}
+                  miss = {(BASE, f"{root_name}-{t}", sdk_ver) for t in targets} - avail
+                  if miss:
+                      raise SystemExit(f"{root_name} .module missing targets: {sorted(miss)}")
+              with zipfile.ZipFile(output.joinpath(*BASE.split("."), "host-jvm", sdk_ver, f"host-jvm-{sdk_ver}.jar")) as z:
+                  names = set(z.namelist())
+                  if "echo/wasmtime/runtime/runtime.tsv" not in names or not any(n.startswith("echo/wasmtime/runtime/") and n.endswith(".wasm") for n in names):
+                      raise SystemExit("host-jvm missing bundled wasmtime runtime")
+              with zipfile.ZipFile(output.joinpath(*BASE.split("."), "gradle-plugin", sdk_ver, f"gradle-plugin-{sdk_ver}.jar")) as z:
+                  if f"Implementation-Version: {sdk_ver}" not in z.read("META-INF/MANIFEST.MF").decode().splitlines():
+                      raise SystemExit("gradle-plugin MANIFEST.MF missing Implementation-Version")
+
+          if client_ver:
+              avail = {(v["available-at"]["group"], v["available-at"]["module"], v["available-at"]["version"])
+                       for v in modules[(BASE, "client", client_ver)].get("variants", []) if "available-at" in v}
+              miss = {(BASE, f"client-{t}", client_ver) for t in CLIENT_T} - avail
+              if miss:
+                  raise SystemExit(f"client .module missing targets: {sorted(miss)}")
+
+          print(f"Verified {len(expected)} Echo publications (sdk={sdk_ver}, client={client_ver})")
+          PY
+          du -sh release/maven-repository
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-maven-repo-${{ needs.prepare.outputs.artifact_tag }}
+          path: release/maven-repository
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Sign and publish to Maven Central
+    if: needs.prepare.outputs.publish == 'true'
+    needs:
+      - prepare
+      - merge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: echo-maven-repo-${{ needs.prepare.outputs.artifact_tag }}
+          path: release/maven-repository
+      - name: Sign and upload one Maven Central deployment
+        shell: bash
+        env:
+          GRADLE_PROPERTIES_CONTENT: ${{ secrets.GRADLE_PROPERTIES_CONTENT }}
+          GPG_SECRET_KEY_RING_BASE64: ${{ secrets.GPG_SECRET_KEY_RING_BASE64 }}
+          DEPLOYMENT_NAME: ${{ needs.prepare.outputs.deployment_name }}
+        run: |
+          set -euo pipefail
+          test -n "$GRADLE_PROPERTIES_CONTENT"
+          test -n "$GPG_SECRET_KEY_RING_BASE64"
+
+          gradle_dir="$HOME/.gradle"
+          properties_file="$gradle_dir/gradle.properties"
+          keyring="$gradle_dir/echo-secret-key.gpg"
+          mkdir -p "$gradle_dir"
+          printf '%s' "$GRADLE_PROPERTIES_CONTENT" > "$properties_file"
+          printf '%s' "$GPG_SECRET_KEY_RING_BASE64" | tr -d '\r\n ' | openssl base64 -d -A > "$keyring"
+          test -s "$keyring"
+          chmod 600 "$properties_file" "$keyring"
+
+          read_prop() {
+            awk -v key="$1" 'index($0, key "=") == 1 { v = substr($0, length(key) + 2) } END { print v }' "$properties_file" | tr -d '\r'
+          }
+          central_user="$(read_prop mavenCentralUsername)"
+          central_password="$(read_prop mavenCentralPassword)"
+          signing_key_id="$(read_prop signing.keyId)"
+          signing_password="$(read_prop signing.password)"
+          for val in "$central_user" "$central_password" "$signing_password"; do
+            test -n "$val" || { echo "Missing Maven Central or GPG property in GRADLE_PROPERTIES_CONTENT" >&2; exit 1; }
+          done
+
+          staging="$GITHUB_WORKSPACE/release/central-staging"
+          bundle="$GITHUB_WORKSPACE/release/${DEPLOYMENT_NAME}.zip"
+          rm -rf "$staging" "$bundle"
+          mkdir -p "$staging"
+
+          while IFS= read -r -d '' pom_file; do
+            vdir="$(dirname "$pom_file")"
+            dest="$staging/${vdir#"$GITHUB_WORKSPACE/release/maven-repository/"}"
+            mkdir -p "$dest"
+            while IFS= read -r -d '' src; do
+              cp "$src" "$dest/"
+            done < <(find "$vdir" -maxdepth 1 -type f ! -name 'maven-metadata*' ! -name '*.asc' ! -name '*.md5' ! -name '*.sha1' ! -name '*.sha256' ! -name '*.sha512' -print0)
+          done < <(find "$GITHUB_WORKSPACE/release/maven-repository/dev/brahmkshatriya" -type f -name '*.pom' -print0 | sort -z)
+
+          gpg_home="$GITHUB_WORKSPACE/release/gpg"
+          rm -rf "$gpg_home"
+          mkdir -p "$gpg_home"
+          chmod 700 "$gpg_home"
+          export GNUPGHOME="$gpg_home"
+          gpg --batch --quiet --import "$keyring"
+
+          while IFS= read -r -d '' artifact; do
+            gpg_args=(--batch --yes --quiet --armor --detach-sign --pinentry-mode loopback --passphrase-fd 0 --output "$artifact.asc")
+            [[ -n "$signing_key_id" ]] && gpg_args+=(--local-user "$signing_key_id")
+            printf '%s' "$signing_password" | gpg "${gpg_args[@]}" "$artifact"
+            md5sum "$artifact" | awk '{print $1}' > "$artifact.md5"
+            sha1sum "$artifact" | awk '{print $1}' > "$artifact.sha1"
+            sha256sum "$artifact" | awk '{print $1}' > "$artifact.sha256"
+            sha512sum "$artifact" | awk '{print $1}' > "$artifact.sha512"
+          done < <(find "$staging" -type f -print0 | sort -z)
+
+          (cd "$staging" && python3 -m zipfile -c "$bundle" ./*)
+
+          auth="$(printf '%s:%s' "$central_user" "$central_password" | base64 | tr -d '\r\n')"
+          deployment_id="$(
+            curl --fail-with-body --silent --show-error \
+              --request POST \
+              --header "Authorization: Bearer $auth" \
+              --form "bundle=@$bundle;type=application/octet-stream" \
+              "https://central.sonatype.com/api/v1/publisher/upload?name=${DEPLOYMENT_NAME}&publishingType=AUTOMATIC"
+          )"
+          [[ "$deployment_id" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "Invalid deployment ID: $deployment_id" >&2; exit 1; }
+          echo "Uploaded Central deployment $deployment_id ($DEPLOYMENT_NAME)"
+
+          deadline=$((SECONDS + 3600))
+          last_state=""
+          while (( SECONDS < deadline )); do
+            status_json="$(curl --fail-with-body --silent --show-error --request POST --header "Authorization: Bearer $auth" "https://central.sonatype.com/api/v1/publisher/status?id=$deployment_id")"
+            state="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("deploymentState", ""))' <<<"$status_json")"
+            if [[ "$state" != "$last_state" ]]; then
+              echo "Central deployment $deployment_id: $state"
+              last_state="$state"
+            fi
+            case "$state" in
+              PUBLISHED) echo "Published $deployment_id"; exit 0 ;;
+              FAILED) echo "Deployment $deployment_id failed:" >&2; python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), indent=2), file=sys.stderr)' <<<"$status_json"; exit 1 ;;
+              PENDING|VALIDATING|VALIDATED|PUBLISHING) sleep 15 ;;
+              *) echo "Unexpected state: $state" >&2; exit 1 ;;
+            esac
+          done
+          echo "Timed out waiting for deployment $deployment_id" >&2
+          exit 1
+      - name: Preserve failed Central bundle
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-echo-central-bundle-${{ needs.prepare.outputs.artifact_tag }}
+          path: release/${{ needs.prepare.outputs.deployment_name }}.zip
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Remove publishing credentials
+        if: always()
+        run: |
+          rm -f "$HOME/.gradle/gradle.properties" "$HOME/.gradle/echo-secret-key.gpg"
+          rm -rf release/gpg

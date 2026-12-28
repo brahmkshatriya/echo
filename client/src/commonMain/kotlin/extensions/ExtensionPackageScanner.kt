@@ -133,7 +133,7 @@ internal class ExtensionPackageScanner(
         val dataDir = component.storage.dirs.dataDir.trim()
         if (dataDir.isEmpty() || "://" in dataDir) return null
         val sep = if ('\\' in dataDir && '/' !in dataDir) '\\' else '/'
-        return "${dataDir.trimEnd('/', '\\')}${sep}files${sep}$PACKAGE_FILES_SCOPE"
+        return "${dataDir.trimEnd('/', '\\')}${sep}files$sep$PACKAGE_FILES_SCOPE"
     }
 
     private fun mergeChangeScopes(

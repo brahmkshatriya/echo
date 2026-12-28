@@ -1,12 +1,20 @@
 package dev.brahmkshatriya.echo.app.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -18,13 +26,91 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+
+/** Outer chrome padding already applied around the navigation host (rail, bottom bar, mini player). */
+val LocalAppContentPadding = compositionLocalOf<PaddingValues> { PaddingValues(0.dp) }
 
 val WindowInsets.Companion.forDisplayPadding: PaddingValues
     @Composable get() = systemBars.union(displayCutout).asPaddingValues()
+
+@Composable
+fun rememberPaneDisplayMaskPadding(
+    paneInfo: PaneInfo = LocalPaneInfo.current,
+    outerContentPadding: PaddingValues = LocalAppContentPadding.current,
+): PaddingValues {
+    val displayPadding = WindowInsets.forDisplayPadding
+    return remember(displayPadding, paneInfo, outerContentPadding) {
+        object : PaddingValues {
+            override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp {
+                val exposed = if (layoutDirection == LayoutDirection.Ltr) paneInfo.isFirst else paneInfo.isLast
+                if (!exposed) return 0.dp
+                return (displayPadding.calculateLeftPadding(layoutDirection) -
+                    outerContentPadding.calculateLeftPadding(layoutDirection)).coerceAtLeast(0.dp)
+            }
+
+            override fun calculateTopPadding(): Dp =
+                (displayPadding.calculateTopPadding() - outerContentPadding.calculateTopPadding()).coerceAtLeast(0.dp)
+
+            override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp {
+                val exposed = if (layoutDirection == LayoutDirection.Ltr) paneInfo.isLast else paneInfo.isFirst
+                if (!exposed) return 0.dp
+                return (displayPadding.calculateRightPadding(layoutDirection) -
+                    outerContentPadding.calculateRightPadding(layoutDirection)).coerceAtLeast(0.dp)
+            }
+
+            override fun calculateBottomPadding(): Dp =
+                (displayPadding.calculateBottomPadding() - outerContentPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
+        }
+    }
+}
+
+/**
+ * Renders a page's solid [backgroundColor] full-bleed across display insets while applying
+ * [paddingMask] only to its foreground [content], preventing edge fades from discoloring
+ * dynamically themed page backgrounds.
+ */
+@Composable
+fun PageMaskedContainer(
+    backgroundColor: Color = Color.Transparent,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val outerContentPadding = LocalAppContentPadding.current
+    val bottomOnlyPadding = remember(outerContentPadding) {
+        object : PaddingValues {
+            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
+            override fun calculateTopPadding() = 0.dp
+            override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
+            override fun calculateBottomPadding() = outerContentPadding.calculateBottomPadding()
+        }
+    }
+    val maskPadding = rememberPaneDisplayMaskPadding()
+    val maskColor = if (backgroundColor.alpha >= 1f) {
+        backgroundColor
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (backgroundColor.alpha > 0f) Modifier.background(backgroundColor) else Modifier),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottomOnlyPadding)
+                .paddingMask(padding = maskPadding, backgroundColor = maskColor),
+            content = content,
+        )
+    }
+}
 
 @Composable
 fun Modifier.paddingMask(
@@ -69,23 +155,16 @@ fun Modifier.paddingMask(
             val maskProgress = progress().coerceIn(0f, 1f)
             if (maskProgress <= 0f) {
                 drawContent()
-            } else {
-                if (interior.width > 0f && interior.height > 0f) {
-                    clipRect(interior.left, interior.top, interior.right, interior.bottom) {
-                        this@onDrawWithContent.drawContent()
-                    }
+                return@onDrawWithContent
+            }
+            if (interior.width > 0f && interior.height > 0f) {
+                clipRect(interior.left, interior.top, interior.right, interior.bottom) {
+                    this@onDrawWithContent.drawContent()
                 }
-                paint.alpha = 1f - maskProgress * 0.66f
-                for (bounds in insets) {
-                    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
-                        drawContext.canvas.saveLayer(bounds, paint)
-                        try {
-                            this@onDrawWithContent.drawContent()
-                        } finally {
-                            drawContext.canvas.restore()
-                        }
-                    }
-                }
+            }
+            paint.alpha = 1f - maskProgress * 0.66f
+            for (bounds in insets) {
+                drawMaskedInset(bounds, paint)
             }
         }
     }
@@ -199,6 +278,17 @@ fun Modifier.paddingMask(
                     alpha = maskProgress,
                     blendMode = blendMode,
                 )
+        }
+    }
+}
+
+private fun ContentDrawScope.drawMaskedInset(bounds: Rect, paint: Paint) {
+    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+        drawContext.canvas.saveLayer(bounds, paint)
+        try {
+            this@drawMaskedInset.drawContent()
+        } finally {
+            drawContext.canvas.restore()
         }
     }
 }

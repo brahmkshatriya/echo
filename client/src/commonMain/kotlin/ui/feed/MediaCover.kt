@@ -37,6 +37,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -134,7 +135,7 @@ private class ReactiveKeyLruCache<V>(private val maxEntries: Int) {
     private val populated = LinkedHashSet<Any>()
 
     private inline fun <T> withLock(block: () -> T): T {
-        while (!lock.compareAndSet(false, true)) {
+        while (!lock.compareAndSet(expectedValue = false, newValue = true)) {
             // Short spin protecting fast map lookups across UI and background workers.
         }
         return try {
@@ -646,6 +647,7 @@ private fun BitmapCoverImage(
         contentDescription = contentDescription,
         modifier = Modifier.fillMaxSize(),
         contentScale = contentScale,
+        filterQuality = FilterQuality.Medium,
     )
 }
 

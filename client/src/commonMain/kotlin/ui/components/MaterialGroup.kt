@@ -218,7 +218,7 @@ class MaterialGroupScope(
     }
 }
 
-private data class MaterialGroupClipPadding(
+internal data class MaterialGroupClipPadding(
     val left: Int,
     val top: Int,
     val right: Int,
@@ -227,7 +227,7 @@ private data class MaterialGroupClipPadding(
 )
 
 /** Reused mutable output buffer to avoid boxing Floats or allocating Pairs on every draw frame. */
-private class MaterialGroupClipBounds {
+internal class MaterialGroupClipBounds {
     var valid: Boolean = false
     var top: Float = 0f
     var bottom: Float = 0f
@@ -243,7 +243,7 @@ private class MaterialGroupClipBounds {
     }
 }
 
-private fun fillMaterialGroupClipBounds(
+internal fun fillMaterialGroupClipBounds(
     lazyListState: LazyListState,
     itemKey: Any,
     clipPadding: MaterialGroupClipPadding,

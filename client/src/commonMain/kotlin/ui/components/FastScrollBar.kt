@@ -99,28 +99,30 @@ fun FastScrollbar(
     fun currentTravel(): Float =
         if (interactionTravel.isNaN()) currentState.thumbMovedPercent else interactionTravel
 
+    val pressModifier = Modifier.pointerInput(Unit) {
+        detectTapGestures(onPress = { offset ->
+            try {
+                withTimeout(viewConfiguration.longPressTimeoutMillis.milliseconds) {
+                    tryAwaitRelease()
+                }
+            } catch (_: TimeoutCancellationException) {
+                val press = PressInteraction.Press(offset)
+                interactionSource.tryEmit(press)
+                pressedOffset = offset
+                interactionSource.tryEmit(
+                    if (tryAwaitRelease()) PressInteraction.Release(press)
+                    else PressInteraction.Cancel(press),
+                )
+                pressedOffset = Offset.Unspecified
+            }
+        })
+    }
+
     Box(
         modifier.width(hitTargetWidth).fillMaxHeight()
             // Pointer coordinates are local. Measuring here avoids querying a detached pager item.
             .onSizeChanged { trackSizePx = it.height.toFloat() }
-            .pointerInput(Unit) {
-                detectTapGestures(onPress = { offset ->
-                    try {
-                        withTimeout(viewConfiguration.longPressTimeoutMillis.milliseconds) {
-                            tryAwaitRelease()
-                        }
-                    } catch (_: TimeoutCancellationException) {
-                        val press = PressInteraction.Press(offset)
-                        interactionSource.tryEmit(press)
-                        pressedOffset = offset
-                        interactionSource.tryEmit(
-                            if (tryAwaitRelease()) PressInteraction.Release(press)
-                            else PressInteraction.Cancel(press)
-                        )
-                        pressedOffset = Offset.Unspecified
-                    }
-                })
-            }
+            .then(pressModifier)
             .pointerInput(Unit) {
                 var dragInteraction: DragInteraction.Start? = null
                 var startTravel = Float.NaN

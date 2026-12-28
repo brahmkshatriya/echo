@@ -49,18 +49,40 @@ internal class MotionLyricsTiming(lyrics: Lyrics?) {
     fun hasVisibleLyrics(positionMs: Long): Boolean {
         words?.let { return it.at(positionMs) != null }
         val timing = lines ?: return false
-        return timing.lines.getOrNull(timing.motionLineIndexAt(positionMs))?.text?.isNotBlank() == true
+        return timing.motionLineCueAt(positionMs) != null
     }
 }
 
-private fun LyricsTimingIndex.motionLineIndexAt(positionMs: Long): Int {
-    val index = lineIndexAtOrBefore(positionMs + LINE_LEAD_IN_MS)
-    return if (index >= 0 && positionMs < motionLineLeaveAt(index)) index else -1
+internal data class MotionLineCue(
+    val text: String,
+    val enterAt: Long,
+    val leaveAt: Long,
+)
+
+internal fun LyricsTimingIndex.motionLineCueAt(positionMs: Long): MotionLineCue? {
+    val active = activeLineIndices(positionMs + LINE_LEAD_IN_MS)
+        .filter { lines[it].text.isNotBlank() }
+    if (active.isEmpty()) return null
+
+    val firstStartMs = lines[active.first()].line.startMs
+    val maxEndMs = active.maxOf { lines[it].line.endMs }
+    val nextStartMs = nextStrictlyGreaterStartMs(active.last(), firstStartMs)
+    val leaveAt = minOf(maxEndMs + LINE_TAIL_MS, nextStartMs?.minus(LINE_LEAD_IN_MS) ?: Long.MAX_VALUE)
+    if (positionMs >= leaveAt) return null
+
+    return MotionLineCue(
+        text = active.joinToString("\n") { lines[it].text },
+        enterAt = firstStartMs - LINE_LEAD_IN_MS,
+        leaveAt = leaveAt,
+    )
 }
 
-private fun LyricsTimingIndex.motionLineLeaveAt(index: Int): Long {
-    val nextStartMs = lines.getOrNull(index + 1)?.line?.startMs
-    return minOf(lines[index].line.endMs + LINE_TAIL_MS, nextStartMs?.minus(LINE_LEAD_IN_MS) ?: Long.MAX_VALUE)
+private fun LyricsTimingIndex.nextStrictlyGreaterStartMs(fromIndex: Int, startMs: Long): Long? {
+    for (i in (fromIndex + 1) until lines.size) {
+        val candidate = lines[i].line.startMs
+        if (candidate > startMs) return candidate
+    }
+    return null
 }
 
 // Text shadows extend beyond glyph/layout bounds. Leave room *inside* the
@@ -224,18 +246,15 @@ internal fun MotionLyrics(
                 )
             }
         } else if (lines != null) {
-            val currentLineIndex by rememberLyricsStructure(lines, positionMs) {
-                lines.motionLineIndexAt(positionMs.value)
+            val currentCue by rememberLyricsStructure(lines, positionMs) {
+                lines.motionLineCueAt(positionMs.value)
             }
-            val currentLine = lines.lines.getOrNull(currentLineIndex)
-            if (currentLine != null) {
-                val enterAt = currentLine.line.startMs - LINE_LEAD_IN_MS
-                // Finish the exit before the next entrance, even when the cues touch or overlap.
-                val leaveAt = lines.motionLineLeaveAt(currentLineIndex)
+            val cue = currentCue
+            if (cue != null) {
                 Text(
-                    text = currentLine.text,
+                    text = cue.text,
                     modifier = Modifier.fillMaxWidth()
-                        .lyricMotion(positionMs, enterAt, leaveAt, effects, slide),
+                        .lyricMotion(positionMs, cue.enterAt, cue.leaveAt, effects, slide),
                     style = style.copy(
                         fontSize = if (compact) 36.sp else 52.sp,
                         lineHeight = if (compact) 41.sp else 57.sp,

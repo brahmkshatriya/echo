@@ -35,6 +35,7 @@ import echo.client.generated.resources.ic_app_logo
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val PREVIOUS_BITMAP_CLEAR_DELAY_MS = 350L
 
@@ -118,7 +119,7 @@ fun BetterImage(
     }
     LaunchedEffect(modelValue, currentBitmap, isMemoryCached) {
         if (previousBitmap != null && currentBitmap != null) {
-            if (!isMemoryCached) delay(PREVIOUS_BITMAP_CLEAR_DELAY_MS)
+            if (!isMemoryCached) delay(PREVIOUS_BITMAP_CLEAR_DELAY_MS.milliseconds)
             previousBitmap = null
         }
     }

@@ -145,14 +145,16 @@ internal object EchoDslValidator {
         }
     }
 
-    internal fun isSafeIdentifier(raw: String): Boolean {
-        if (raw.isEmpty() || raw.trim() != raw) return false
-        if (raw.any(Char::isWhitespace)) return false
-        if ('\u0000' in raw || '/' in raw || '\\' in raw || ':' in raw || ".." in raw || raw == ".") {
-            return false
-        }
-        return true
-    }
+    internal fun isSafeIdentifier(raw: String): Boolean =
+        raw.isNotEmpty() &&
+            raw.trim() == raw &&
+            raw.none(Char::isWhitespace) &&
+            '\u0000' !in raw &&
+            '/' !in raw &&
+            '\\' !in raw &&
+            ':' !in raw &&
+            ".." !in raw &&
+            raw != "."
 
     fun formatIssuesSummary(issues: List<EchoDslIssue>): String = buildString {
         appendLine("Invalid echoExtensionRepo { ... } configuration:")

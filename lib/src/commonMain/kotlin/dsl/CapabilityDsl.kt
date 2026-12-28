@@ -24,7 +24,7 @@ public class EchoDslException(
     public val errors: List<String>,
 ) : IllegalArgumentException(formatDslErrors(extensionId, errors))
 
-private fun formatDslErrors(extensionId: String, errors: List<String>): String = buildString {
+internal fun formatDslErrors(extensionId: String, errors: List<String>): String = buildString {
     append("Invalid Echo DSL configuration in extension '")
     append(extensionId)
     append("':")

@@ -129,15 +129,35 @@ internal class ExtensionAuthAndSettingsManager(
     suspend fun updateSetting(extensionId: String, key: String, encodedValue: String): Result<Unit> =
         component.runDetachedCatching(errorFallback = "Failed to update setting '$key'") {
             val current = component.get(extensionId) ?: error("Unknown extension '$extensionId'")
-            current.handle?.updateSetting(key, encodedValue)
+            val previousValue = current.settingsValues[key]
             settingsStore.set(extensionId, key, encodedValue)
-            component.clearLyricsCacheIfApplicable(current)
             component.lifecycleLock.withLock {
                 val latest = component.extensionMap[extensionId] ?: return@withLock
                 component.extensionMap[extensionId] = latest.copy(
                     settingsValues = latest.settingsValues + (key to encodedValue),
                 )
                 component.publishStateLocked()
+            }
+            try {
+                current.handle?.updateSetting(key, encodedValue)
+                component.clearLyricsCacheIfApplicable(current)
+            } catch (err: Throwable) {
+                if (previousValue == null) {
+                    settingsStore.remove(extensionId, key)
+                } else {
+                    settingsStore.set(extensionId, key, previousValue)
+                }
+                component.lifecycleLock.withLock {
+                    val latest = component.extensionMap[extensionId] ?: return@withLock
+                    val reverted = if (previousValue == null) {
+                        latest.settingsValues - key
+                    } else {
+                        latest.settingsValues + (key to previousValue)
+                    }
+                    component.extensionMap[extensionId] = latest.copy(settingsValues = reverted)
+                    component.publishStateLocked()
+                }
+                throw err
             }
         }
 
@@ -167,9 +187,9 @@ internal class ExtensionAuthAndSettingsManager(
             ?: error("Extension '$extensionId' is not loaded")
         val handle = ext.handle ?: error("Extension '$extensionId' is not loaded")
         enforceWasmWebViewTaskPermissions(ext, method.task)
-        val webResult = nativeHost.runInteractiveWebView(
+        val webResult = nativeHost.runWebView(
             extensionId,
-            method.task.copy(profile = WebProfile.Ephemeral),
+            method.task.copy(profile = WebProfile.Ephemeral, interactive = true),
         )
         component.runDetached {
             handle.completeWebLogin(method.id, webResult).also { applyAuthResult(extensionId, it) }

@@ -3,7 +3,7 @@ package dev.brahmkshatriya.echo.app.extensions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import dev.brahmkshatriya.echo.EchoDsl
-import dev.brahmkshatriya.echo.app.playback.PlaybackComponent
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponent
 import dev.brahmkshatriya.echo.app.playback.PlayerDeck
 import dev.brahmkshatriya.echo.app.playback.PlayerDeckConfig
 import dev.brahmkshatriya.echo.app.playback.PlayerEngine
@@ -216,7 +216,7 @@ class NativeHostContext(
  */
 @EchoDsl
 interface NativeEchoScope : EchoScope<FeedItem> {
-    /** Host [PlaybackComponent][dev.brahmkshatriya.echo.app.playback.PlaybackComponent] available to native extension UI and handlers. */
+    /** Host [PlaybackComponent][dev.brahmkshatriya.echo.app.platform.PlaybackComponent] available to native extension UI and handlers. */
     val playback: PlaybackComponent
 
     /** In-app navigator available inside native extension handlers and UI callbacks. */

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
@@ -33,6 +34,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -342,67 +344,39 @@ fun PlayerPillOverlay(
                 },
         ) {
             if (showSilhouettes && collapsedShape != null) {
-                Box(
-                    Modifier
-                        .align(Alignment.Center)
-                        .layout { measurable, _ ->
-                            val currentSize = if (resizeSnap) viewport else transition.size.value
-                            val diameter = minOf(currentSize.width, currentSize.height).roundToInt().coerceAtLeast(1)
-                            val placeable = measurable.measure(Constraints.fixed(diameter, diameter))
-                            layout(diameter, diameter) { placeable.place(0, 0) }
-                        }
-                        .graphicsLayer {
-                            val blend = (currentProgress() / SHAPE_CHANGE_END).coerceIn(0f, 1f)
-                            alpha = 1f - blend
-                        }
-                        .clip(collapsedShape)
-                        .drawBehind { drawRect(resolveBackgroundColor(currentProgress())) },
-                )
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .graphicsLayer {
-                            val progress = currentProgress()
-                            alpha = (progress / SHAPE_CHANGE_END).coerceIn(0f, 1f)
-                            shape = RoundedCornerShape(resolveCornerRadiusPx(progress))
-                            clip = true
-                        }
-                        .drawBehind { drawRect(resolveBackgroundColor(currentProgress())) },
+                PlayerPillSilhouetteLayer(
+                    collapsedShape = collapsedShape,
+                    resizeSnap = resizeSnap,
+                    viewport = viewport,
+                    transition = transition,
+                    currentProgress = { currentProgress() },
+                    resolveCornerRadiusPx = { resolveCornerRadiusPx(it) },
+                    resolveBackgroundColor = { resolveBackgroundColor(it) },
                 )
             }
             if (showPill) {
-                Box(
-                    Modifier
-                        .align(Alignment.Center)
-                        .requiredSize(
-                            with(density) { anchorSource.width.coerceAtLeast(1f).toDp() },
-                            with(density) { anchorSource.height.coerceAtLeast(1f).toDp() },
-                        )
-                        .graphicsLayer {
-                            alpha = (1f - currentProgress() / 0.5f).coerceIn(0f, 1f)
-                        },
-                ) {
-                    pillContent()
-                }
+                val pillWidth = with(density) { anchorSource.width.coerceAtLeast(1f).toDp() }
+                val pillHeight = with(density) { anchorSource.height.coerceAtLeast(1f).toDp() }
+                val pillLayer = Modifier
+                    .align(Alignment.Center)
+                    .requiredSize(pillWidth, pillHeight)
+                    .graphicsLayer { alpha = (1f - currentProgress() / 0.5f).coerceIn(0f, 1f) }
+                Box(pillLayer) { pillContent() }
             }
             if (showPage) {
-                Box(
-                    Modifier
-                        .align(Alignment.Center)
-                        .requiredSize(
-                            with(density) { viewport.width.coerceAtLeast(1f).toDp() },
-                            with(density) { viewport.height.coerceAtLeast(1f).toDp() },
-                        )
-                        .graphicsLayer {
-                            val progress = currentProgress()
-                            alpha = ((progress - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                            val scale = if (resizeSnap) 1f else transition.contentScale.value
-                            scaleX = scale
-                            scaleY = scale
-                        },
-                ) {
-                    pageContent(transition.open)
-                }
+                val pageWidth = with(density) { viewport.width.coerceAtLeast(1f).toDp() }
+                val pageHeight = with(density) { viewport.height.coerceAtLeast(1f).toDp() }
+                val pageLayer = Modifier
+                    .align(Alignment.Center)
+                    .requiredSize(pageWidth, pageHeight)
+                    .graphicsLayer {
+                        val progress = currentProgress()
+                        alpha = ((progress - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                        val scale = if (resizeSnap) 1f else transition.contentScale.value
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                Box(pageLayer) { pageContent(transition.open) }
             }
         }
         if (showReopenTarget) {
@@ -419,6 +393,46 @@ fun PlayerPillOverlay(
             )
         }
     }
+}
+
+@Composable
+private fun BoxScope.PlayerPillSilhouetteLayer(
+    collapsedShape: Shape,
+    resizeSnap: Boolean,
+    viewport: Size,
+    transition: PlayerPillTransition,
+    currentProgress: () -> Float,
+    resolveCornerRadiusPx: (Float) -> Float,
+    resolveBackgroundColor: (Float) -> Color,
+) {
+    val silhouetteLayout = Modifier.layout { measurable, _ ->
+        val currentSize = if (resizeSnap) viewport else transition.size.value
+        val diameter = minOf(currentSize.width, currentSize.height).roundToInt().coerceAtLeast(1)
+        val placeable = measurable.measure(Constraints.fixed(diameter, diameter))
+        layout(diameter, diameter) { placeable.place(0, 0) }
+    }
+    Box(
+        Modifier
+            .align(Alignment.Center)
+            .then(silhouetteLayout)
+            .graphicsLayer {
+                val blend = (currentProgress() / SHAPE_CHANGE_END).coerceIn(0f, 1f)
+                alpha = 1f - blend
+            }
+            .clip(collapsedShape)
+            .drawBehind { drawRect(resolveBackgroundColor(currentProgress())) },
+    )
+    Box(
+        Modifier
+            .matchParentSize()
+            .graphicsLayer {
+                val progress = currentProgress()
+                alpha = (progress / SHAPE_CHANGE_END).coerceIn(0f, 1f)
+                shape = RoundedCornerShape(resolveCornerRadiusPx(progress))
+                clip = true
+            }
+            .drawBehind { drawRect(resolveBackgroundColor(currentProgress())) },
+    )
 }
 
 private suspend fun PlayerPillTransition.snapExpanded(viewport: Size) {

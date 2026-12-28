@@ -599,5 +599,5 @@ internal fun resolveExtensionPickerOptions(
     if (item.requiredCapabilities.isNotEmpty()) {
         return@filter candidate.capabilities.any { it in item.requiredCapabilities }
     }
-    if (item.contentOnly) candidate.hasContentCapabilities else true
+    !item.contentOnly || candidate.hasContentCapabilities
 }

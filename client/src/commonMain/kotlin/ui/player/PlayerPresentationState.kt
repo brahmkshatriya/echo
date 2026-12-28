@@ -52,7 +52,7 @@ class PlayerPresentationState {
     val isInteractionLocked: Boolean
         get() = mode == PlayerPresentationMode.Queue || lyricsSelectorMounted || overlayMounted || pageBackGestureActive
 
-    private var lyricsSources by mutableStateOf<Map<String, Int?>>(emptyMap())
+    internal var lyricsSources by mutableStateOf<Map<String, Int?>>(emptyMap())
 
     fun lyricsSource(mediaId: String?, defaultIndex: Int? = null): Int? =
         if (mediaId != null && mediaId in lyricsSources) lyricsSources[mediaId] else defaultIndex
@@ -126,7 +126,7 @@ class PlayerPresentationState {
             restore = ::restorePresentationState,
         )
 
-        private fun savePresentationState(state: PlayerPresentationState): List<Any> = buildList {
+        internal fun savePresentationState(state: PlayerPresentationState): List<Any> = buildList {
             add(VERSION_4)
             add(state.desktopTab.name)
             add(state.desktopQueueEditing)

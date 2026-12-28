@@ -21,23 +21,8 @@ import javax.inject.Inject
 
 private const val KTOR_WASI_VERSION: String = "3.6.3"
 
-private val KTOR_WASI_SUBSTITUTED_MODULES: List<String> = listOf(
-    "ktor-client-core",
-    "ktor-client-wasi",
-    "ktor-network",
-    "ktor-websockets",
-    "ktor-http",
-    "ktor-http-cio",
-    "ktor-io",
-    "ktor-utils",
-    "ktor-events",
-    "ktor-sse",
-    "ktor-serialization",
-    "ktor-websocket-serialization",
-)
-
 private fun wasmtimeSdkVersion(): String =
-    WasmtimeExtensionPlugin::class.java.`package`?.implementationVersion ?: "0.4.5"
+    WasmtimeExtensionPlugin::class.java.`package`?.implementationVersion ?: "0.4.6"
 
 private fun currentWasmtimeNativeClassifier(): String? {
     val osName = System.getProperty("os.name").lowercase()
@@ -109,15 +94,7 @@ class EchoWasmExtensionPlugin @Inject constructor(
         dependencies.add("commonTestImplementation", "org.jetbrains.kotlin:kotlin-test:2.5.0")
         dependencies.add("commonTestImplementation", "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 
-        configurations.matching { it.name.startsWith("wasmWasi") || it.name.startsWith("wasmtime") }.configureEach {
-            resolutionStrategy.dependencySubstitution {
-                for (artifact in KTOR_WASI_SUBSTITUTED_MODULES) {
-                    substitute(module("io.ktor:$artifact"))
-                        .using(module("dev.brahmkshatriya.ktorwasi:$artifact:$KTOR_WASI_VERSION"))
-                        .because("Use Wasm/WASI-enabled Ktor artifacts bundled in the Echo Wasmtime host runtime")
-                }
-            }
-        }
+        configureKtorWasiSubstitution(KTOR_WASI_VERSION)
 
         val kmp = extensions.getByType<KotlinMultiplatformExtension>()
         val sourceDirs = objects.fileCollection()
@@ -166,6 +143,7 @@ class EchoWasmExtensionPlugin @Inject constructor(
             versionCode.set(echoExt.versionCode)
             runtimeKind.set("wasm")
             minEchoVersion.set(echoExt.minEchoVersion)
+            sdkVersion.set(pluginSdkVersion)
             authors.set(echoExt.authors)
             repoUrl.set(echoExt.repoUrl)
             updateUrl.set(echoExt.updateUrl)

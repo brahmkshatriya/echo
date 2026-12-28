@@ -3,6 +3,7 @@ package dev.brahmkshatriya.echo.app.ui.player
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.Box
@@ -23,10 +24,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
@@ -37,6 +38,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -66,7 +69,6 @@ import dev.brahmkshatriya.echo.app.ui.components.BetterSheetScaffold
 import dev.brahmkshatriya.echo.app.ui.components.ContentOverlayHost
 import dev.brahmkshatriya.echo.app.ui.components.LocalContentOverlayHost
 import dev.brahmkshatriya.echo.app.ui.components.blurFadePagerTransition
-import dev.brahmkshatriya.echo.app.ui.components.paddingMask
 import dev.brahmkshatriya.echo.app.ui.components.redrawOnReveal
 import dev.brahmkshatriya.echo.app.platform.fluidShaderSupported
 import dev.brahmkshatriya.echo.app.ui.errors.ErrorDetailsRequest
@@ -217,7 +219,6 @@ fun PlayerBottomSheet(
             safePadding.calculateBottomPadding() + bottomPaddingState.value + MiniPlayerBottomGap
         }
     }
-    val bodyBackgroundColor = MaterialTheme.colorScheme.surfaceContainer
 
     val layoutDirection = LocalLayoutDirection.current
     val density = LocalDensity.current
@@ -278,6 +279,12 @@ fun PlayerBottomSheet(
     val motionEffectsEnabled = LocalMotionEffects.current.enabled
     val motion = rememberDeviceMotion(audioVisualsActive && motionEffectsEnabled)
     val currentEntryId = controls.currentEntryId
+    DisposableEffect(controls, audioVisualsActive) {
+        controls.engine.setAudioAnalyzerActive(audioVisualsActive)
+        onDispose {
+            controls.engine.setAudioAnalyzerActive(false)
+        }
+    }
     val beat = remember(controls, currentEntryId) { mutableStateOf<PlayerBeatPlayback?>(null) }
     LaunchedEffect(beat, audioVisualsActive) {
         if (!audioVisualsActive) return@LaunchedEffect
@@ -302,7 +309,6 @@ fun PlayerBottomSheet(
             betterSheet = betterSheet,
             theme = theme,
             currentEntryId = currentEntryId,
-            bodyBackgroundColor = bodyBackgroundColor,
             actualBottomPadding = actualBottomPadding,
             safeStartPadding = safeStartPadding,
             endPadding = endPadding,
@@ -326,7 +332,6 @@ private fun PlayerBottomSheetScaffoldHost(
     betterSheet: BetterSheet,
     theme: SongItemTheme,
     currentEntryId: Int,
-    bodyBackgroundColor: Color,
     actualBottomPadding: Dp,
     safeStartPadding: Dp,
     endPadding: Dp,
@@ -452,7 +457,6 @@ private fun PlayerBottomSheetScaffoldHost(
                 content = {
                     PlayerBackgroundContent(
                         betterSheet = betterSheet,
-                        bodyBackgroundColor = bodyBackgroundColor,
                         overlayHost = overlayHost,
                         modifier = backgroundScaleModifier,
                         content = content,
@@ -596,11 +600,26 @@ private fun PlayerPagerViewport(
 ) {
     val queueTransition = LocalPlayerQueueTransition.current
     val skipNavigator = LocalPlayerSkipNavigator.current
+    var manualSwipeBlurActive by remember(pagerState) { mutableStateOf(false) }
+    LaunchedEffect(pagerState) {
+        pagerState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                manualSwipeBlurActive = true
+            }
+        }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress || pagerState.currentPageOffsetFraction != 0f }
+            .collect { moving ->
+                if (!moving) manualSwipeBlurActive = false
+            }
+    }
     ProvidePlayerPresentation(controls, playerViewport) { desktopInput ->
         Box(Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize()
+                    .trackManualHorizontalScroll(pagerState) { manualSwipeBlurActive = true }
                     .reserveSystemGestureEdges(
                         leftInsetPx = leftSystemGestureInset,
                         rightInsetPx = rightSystemGestureInset,
@@ -619,6 +638,7 @@ private fun PlayerPagerViewport(
                     betterSheet = betterSheet,
                     pagerState = pagerState,
                     skipNavigator = skipNavigator,
+                    manualSwipeBlurActive = manualSwipeBlurActive,
                     page = page,
                     playerViewport = playerViewport,
                     pageScrolledToTop = pageScrolledToTop,
@@ -657,12 +677,27 @@ private fun PlayerPagerViewport(
     }
 }
 
+private fun Modifier.trackManualHorizontalScroll(
+    key: Any,
+    onHorizontalScroll: () -> Unit,
+): Modifier = pointerInput(key) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.type != PointerEventType.Scroll) continue
+            val dx = event.changes.firstOrNull()?.scrollDelta?.x ?: 0f
+            if (dx != 0f) onHorizontalScroll()
+        }
+    }
+}
+
 @Composable
 private fun PlayerPagerPage(
     controls: PlayerSession,
     betterSheet: BetterSheet,
     pagerState: PagerState,
     skipNavigator: PlayerSkipNavigator?,
+    manualSwipeBlurActive: Boolean,
     page: Int,
     playerViewport: IntSize,
     pageScrolledToTop: MutableMap<Int, Boolean>,
@@ -673,16 +708,16 @@ private fun PlayerPagerPage(
             pagerState.layoutInfo.visiblePagesInfo.any { it.key == entryId }
         }
     }
-    val effectProgress = {
-        if (betterSheet.backProgressState.floatValue > 0f) 0f
+    val blurProgress = {
+        if (!manualSwipeBlurActive || betterSheet.backProgressState.floatValue > 0f) 0f
         else betterSheet.currentExpansionProgress()
     }
     Box(
         Modifier.fillMaxSize()
             // Focus within a transformed page must not navigate the horizontal song pager.
             .blockDescendantBringIntoView()
-            .blurFadePagerTransition(pagerState, page, effectProgress)
-            .animatedSkipEntrance(skipNavigator, entryId, effectProgress)
+            .blurFadePagerTransition(pagerState, page, blurProgress)
+            .animatedSkipEntrance(skipNavigator, entryId)
             .redrawOnReveal(pageVisible),
     ) {
         MediaPlayerPage(
@@ -697,7 +732,6 @@ private fun PlayerPagerPage(
 @Composable
 private fun PlayerBackgroundContent(
     betterSheet: BetterSheet,
-    bodyBackgroundColor: Color,
     overlayHost: ContentOverlayHost?,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -731,7 +765,7 @@ private fun PlayerBackgroundContent(
                 },
             ),
     ) {
-        Box(Modifier.fillMaxSize().paddingMask(backgroundColor = bodyBackgroundColor)) {
+        Box(Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalContentOverlayHost provides activeOverlayHost) {
                 content()
             }

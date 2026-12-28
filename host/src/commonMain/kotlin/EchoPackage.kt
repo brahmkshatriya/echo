@@ -74,7 +74,7 @@ public data class EchoPackageArchive(
                 manifest == other.manifest &&
                 wasmBytes.contentEquals(other.wasmBytes) &&
                 entries.keys == other.entries.keys &&
-                entries.all { (k, v) -> v.contentEquals(other.entries[k]) }
+                entries.all { [k, v] -> v.contentEquals(other.entries[k]) }
             )
 
     override fun hashCode(): Int {
@@ -126,7 +126,7 @@ public object EchoPackageReader {
         platforms: Map<String, EchoArtifactEntry>,
         entries: Map<String, ByteArray>,
     ) {
-        for ((platformKey, artifact) in platforms) {
+        for ([platformKey, artifact] in platforms) {
             val cleanPath = normalizeArchiveEntryPath(artifact.path)
                 ?: error("Invalid native artifact path '${artifact.path}' for platform '$platformKey'")
             val bytes = entries[cleanPath]
@@ -163,7 +163,7 @@ public object EchoPackageReader {
 
         val bundleEntries = readZipArchiveEntries(bytes)
         val extracted = mutableListOf<ExtractedEchoPackage>()
-        for ((entryPath, entryBytes) in bundleEntries) {
+        for ([entryPath, entryBytes] in bundleEntries) {
             val candidate = inspectBundleEntry(
                 entryPath = entryPath,
                 entryBytes = entryBytes,
@@ -646,22 +646,21 @@ private fun decodeDynamicHuffmanTrees(reader: BitReader): Pair<HuffmanTree, Huff
     val combined = IntArray(hlit + hdist)
     var idx = 0
     while (idx < combined.size) {
-        val sym = codeTree.decode(reader)
-        when {
-            sym in 0..15 -> combined[idx++] = sym
-            sym == 16 -> {
+        when (val sym = codeTree.decode(reader)) {
+            in 0..15 -> combined[idx++] = sym
+            16 -> {
                 require(idx > 0) { "Invalid repeat in dynamic Huffman table" }
                 val prev = combined[idx - 1]
                 val rep = reader.readBits(2) + 3
                 require(idx + rep <= combined.size) { "Dynamic Huffman code length repeat overflow" }
                 repeat(rep) { combined[idx++] = prev }
             }
-            sym == 17 -> {
+            17 -> {
                 val rep = reader.readBits(3) + 3
                 require(idx + rep <= combined.size) { "Dynamic Huffman zero-repeat overflow" }
                 repeat(rep) { combined[idx++] = 0 }
             }
-            sym == 18 -> {
+            18 -> {
                 val rep = reader.readBits(7) + 11
                 require(idx + rep <= combined.size) { "Dynamic Huffman long zero-repeat overflow" }
                 repeat(rep) { combined[idx++] = 0 }
@@ -711,7 +710,7 @@ private fun inflateRawDeflate(
                 for (b in raw) appendByte(b)
             }
             1, 2 -> {
-                val (litTree, distTree) = if (btype == 1) {
+                val [litTree, distTree] = if (btype == 1) {
                     FIXED_LIT_TREE to FIXED_DIST_TREE
                 } else {
                     decodeDynamicHuffmanTrees(reader)

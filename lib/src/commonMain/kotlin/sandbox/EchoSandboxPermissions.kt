@@ -38,8 +38,7 @@ public object EchoSandboxPermissions {
         deniedPatterns: Collection<String> = emptyList(),
     ): Boolean {
         val host = extractHttpHost(url) ?: return false
-        if (matchesAnyHost(host, deniedPatterns)) return false
-        return matchesAnyHost(host, permissions.webView)
+        return !matchesAnyHost(host, deniedPatterns) && matchesAnyHost(host, permissions.webView)
     }
 
     public fun checkWebViewUrl(
@@ -312,35 +311,35 @@ public object EchoSandboxPermissions {
     }
 
     public fun normalizeEndpointPattern(raw: String): String {
-        val (host, port) = splitEndpointPattern(raw) ?: return raw.trim().lowercase()
+        val [host, port] = splitEndpointPattern(raw) ?: return raw.trim().lowercase()
         val normalizedHost = normalizeHost(host)
         val normalizedPort = port.trim()
         return if (':' in normalizedHost) "[$normalizedHost]:$normalizedPort" else "$normalizedHost:$normalizedPort"
     }
 
     public fun isValidEndpointPattern(raw: String): Boolean {
-        val (host, port) = splitEndpointPattern(raw) ?: return false
+        val [host, port] = splitEndpointPattern(raw) ?: return false
         if (parsePortRange(port) == null) return false
         val normalizedHost = normalizeHost(host)
-        if ('\\' in normalizedHost) return false
-        return isValidIpv6Literal(normalizedHost) || isValidHostPattern(normalizedHost)
+        return '\\' !in normalizedHost &&
+            (isValidIpv6Literal(normalizedHost) || isValidHostPattern(normalizedHost))
     }
 
     public fun isWildcardEndpointPattern(raw: String): Boolean {
-        val (host, port) = splitEndpointPattern(raw) ?: return false
+        val [host, port] = splitEndpointPattern(raw) ?: return false
         val range = parsePortRange(port) ?: return false
         return isWildcardHostPattern(host) || range.first != range.last
     }
 
     public fun isEndpointPatternCoveredBy(candidate: String, declaredPatterns: List<String>): Boolean {
         if (!isValidEndpointPattern(candidate)) return false
-        val (cHostRaw, cPortRaw) = splitEndpointPattern(candidate) ?: return false
+        val [cHostRaw, cPortRaw] = splitEndpointPattern(candidate) ?: return false
         val cHost = normalizeHost(cHostRaw)
         val cPort = parsePortRange(cPortRaw) ?: return false
         val cIsIpv6 = ':' in cHost
         return declaredPatterns.any { rawDeclared ->
             if (!isValidEndpointPattern(rawDeclared)) return@any false
-            val (dHostRaw, dPortRaw) = splitEndpointPattern(rawDeclared) ?: return@any false
+            val [dHostRaw, dPortRaw] = splitEndpointPattern(rawDeclared) ?: return@any false
             val dHost = normalizeHost(dHostRaw)
             val dPort = parsePortRange(dPortRaw) ?: return@any false
             val hostCovered = when {
@@ -379,7 +378,7 @@ public object EchoSandboxPermissions {
     }
 
     public fun matchesEndpointPattern(normalizedHost: String, port: Int, rawPattern: String): Boolean {
-        val (hostPattern, portPattern) = splitEndpointPattern(rawPattern) ?: return false
+        val [hostPattern, portPattern] = splitEndpointPattern(rawPattern) ?: return false
         return matchesHostPattern(normalizedHost, hostPattern) && matchesPortPattern(port, portPattern)
     }
 
@@ -445,19 +444,19 @@ public object EchoSandboxPermissions {
 
     private fun matchesAnyEndpointHost(normalizedHost: String, patterns: Collection<String>): Boolean =
         patterns.any { rawPattern ->
-            val (hostPattern, portPattern) = splitEndpointPattern(rawPattern) ?: return@any false
+            val [hostPattern, portPattern] = splitEndpointPattern(rawPattern) ?: return@any false
             parsePortRange(portPattern) != null && matchesHostPattern(normalizedHost, hostPattern)
         }
 
     private fun isHostDeniedForAllPorts(normalizedHost: String, deniedPatterns: Collection<String>): Boolean =
         deniedPatterns.any { rawPattern ->
-            val (hostPattern, portPattern) = splitEndpointPattern(rawPattern) ?: return@any false
+            val [hostPattern, portPattern] = splitEndpointPattern(rawPattern) ?: return@any false
             val range = parsePortRange(portPattern) ?: return@any false
             range.first == 1 && range.last == 65535 && matchesHostPattern(normalizedHost, hostPattern)
         }
 
     private fun matchesPortOfPattern(port: Int, rawPattern: String): Boolean {
-        val (_, portPattern) = splitEndpointPattern(rawPattern) ?: return false
+        val [_, portPattern] = splitEndpointPattern(rawPattern) ?: return false
         return matchesPortPattern(port, portPattern)
     }
 

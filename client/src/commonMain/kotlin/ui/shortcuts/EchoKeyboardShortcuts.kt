@@ -76,6 +76,7 @@ sealed interface EchoShortcutAction {
     data object OpenSettings : EchoShortcutAction
     data class OpenMainTab(val route: MainRoute) : EchoShortcutAction
     data object NavigateBack : EchoShortcutAction
+    data object NavigateForward : EchoShortcutAction
     data object RefreshActivePage : EchoShortcutAction
 }
 
@@ -131,11 +132,9 @@ fun resolveDesktopWindowPreviewShortcut(
 
 fun resolveDesktopWindowFallbackShortcut(stroke: EchoKeyStroke): DesktopWindowShortcutAction? {
     if (!stroke.hasNoModifiers()) return null
-    return when {
-        stroke.key == Key.Escape && stroke.type == KeyEventType.KeyDown ->
-            DesktopWindowShortcutAction.NavigateBack
-        stroke.key == Key.F11 && stroke.type == KeyEventType.KeyUp ->
-            DesktopWindowShortcutAction.ToggleFullscreen
+    return when (stroke.key) {
+        Key.Escape -> DesktopWindowShortcutAction.NavigateBack.takeIf { stroke.type == KeyEventType.KeyDown }
+        Key.F11 -> DesktopWindowShortcutAction.ToggleFullscreen.takeIf { stroke.type == KeyEventType.KeyUp }
         else -> null
     }
 }
@@ -162,10 +161,19 @@ fun resolvePreviewShortcut(
         return EchoShortcutAction.NavigateBack
     }
     if (!allowAppShortcuts) return null
+    if (stroke.isAltOnly() && isRightArrow(stroke.key)) {
+        return EchoShortcutAction.NavigateForward
+    }
+    if (stroke.hasNoModifiers() && stroke.key == Key.Forward) {
+        return EchoShortcutAction.NavigateForward
+    }
 
     resolveGlobalNavigationShortcut(stroke, usesMeta)?.let { return it }
 
     if (isTextInputActive) return null
+    if (stroke.hasNoModifiers() && stroke.key == Key.Spacebar) {
+        return EchoShortcutAction.TogglePlayPause
+    }
     return resolveModifiedPlaybackShortcut(stroke, usesMeta)
 }
 
@@ -190,7 +198,7 @@ fun resolveFallbackShortcut(
     seekPercentForDigitKey(stroke.key)?.let { return EchoShortcutAction.SeekToPercent(it) }
 
     return when (stroke.key) {
-        Key.Spacebar, Key.K -> EchoShortcutAction.TogglePlayPause
+        Key.K -> EchoShortcutAction.TogglePlayPause
         Key.DirectionLeft, Key.NumPadDirectionLeft ->
             EchoShortcutAction.SeekRelative(-SHORTCUT_SEEK_SHORT_MS)
         Key.DirectionRight, Key.NumPadDirectionRight ->
@@ -309,10 +317,15 @@ class EchoShortcutController(
     val usesMeta: Boolean = usesMetaShortcutModifier(),
     val allowFullscreenShortcut: Boolean = false,
     val observeComposeConsumption: Boolean = false,
+    val handlePointerHistoryNavigation: Boolean = true,
 ) {
     private var activeTextInputCount: Int = 0
     val isTextInputActive: Boolean
         get() = activeTextInputCount > 0
+
+    private var activeModalCount: Int = 0
+    val hasActiveModal: Boolean
+        get() = activeModalCount > 0
 
     var allowAppShortcuts: Boolean = true
     var allowBackShortcut: Boolean = true
@@ -327,6 +340,7 @@ class EchoShortcutController(
 
     private var lastComposeSeenStroke: EchoKeyStroke? = null
     private var lastComposeUnconsumedStroke: EchoKeyStroke? = null
+    private var consumedPreviewSpacebar: Boolean = false
 
     internal fun onTextInputStarted() {
         activeTextInputCount++
@@ -334,6 +348,14 @@ class EchoShortcutController(
 
     internal fun onTextInputEnded() {
         activeTextInputCount = (activeTextInputCount - 1).coerceAtLeast(0)
+    }
+
+    internal fun onModalOpened() {
+        activeModalCount++
+    }
+
+    internal fun onModalClosed() {
+        activeModalCount = (activeModalCount - 1).coerceAtLeast(0)
     }
 
     internal fun registerPaneSearch(key: Any, handler: () -> Unit) {
@@ -395,6 +417,10 @@ class EchoShortcutController(
         handleFallbackKeyStroke(event.toEchoKeyStroke())
 
     fun handlePreviewKeyStroke(stroke: EchoKeyStroke): Boolean {
+        if (stroke.key == Key.Spacebar && stroke.type == KeyEventType.KeyUp && consumedPreviewSpacebar) {
+            consumedPreviewSpacebar = false
+            return true
+        }
         val action = resolvePreviewShortcut(
             stroke = stroke,
             usesMeta = usesMeta,
@@ -403,7 +429,11 @@ class EchoShortcutController(
             allowBackShortcut = allowBackShortcut,
             allowFullscreenShortcut = allowFullscreenShortcut,
         ) ?: return false
-        return dispatch(action)
+        val handled = dispatch(action)
+        if (handled && stroke.key == Key.Spacebar && stroke.type == KeyEventType.KeyDown) {
+            consumedPreviewSpacebar = true
+        }
+        return handled
     }
 
     fun handleFallbackKeyStroke(stroke: EchoKeyStroke): Boolean {

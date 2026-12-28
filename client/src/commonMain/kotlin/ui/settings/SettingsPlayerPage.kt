@@ -517,11 +517,12 @@ private fun CurrentPlayerEngineRow(
     onClick: () -> Unit,
 ) {
     val valueText = activeExtension?.name ?: "None enabled"
-    val summaryText = when {
-        activeExtension == null && availableCount == 0 ->
+    val summaryText = when (activeExtension) {
+        null -> if (availableCount == 0) {
             "Install a player engine extension to play audio and video"
-        activeExtension == null ->
+        } else {
             "Select a player extension to enable playback"
+        }
         else -> activeExtension.description.ifBlank {
             "v${activeExtension.version}"
         }

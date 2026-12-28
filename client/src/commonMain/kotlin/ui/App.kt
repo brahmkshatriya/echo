@@ -18,7 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -47,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.scene.SceneStrategy
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.savedstate.serialization.SavedStateConfiguration
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
@@ -57,8 +61,10 @@ import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent.ResolvedDeepLink
 import dev.brahmkshatriya.echo.app.extensions.WasmRuntimeCompileStatus
+import dev.brahmkshatriya.echo.app.platform.AppDropTargetContainer
+import dev.brahmkshatriya.echo.app.platform.LocalWindowAttentionRequester
 import dev.brahmkshatriya.echo.app.platform.LocalWindowFullscreenControl
-import dev.brahmkshatriya.echo.app.playback.PlaybackComponent
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponent
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.ReplayGainConfig
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
@@ -74,6 +80,7 @@ import kotlinx.coroutines.launch
 import dev.brahmkshatriya.echo.app.ui.components.BetterNavDisplay
 import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
 import dev.brahmkshatriya.echo.app.ui.components.ContentOverlayHost
+import dev.brahmkshatriya.echo.app.ui.components.LocalAppContentPadding
 import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
 import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
 import dev.brahmkshatriya.echo.app.ui.components.LocalMultiPaneAnimationTracker
@@ -82,6 +89,7 @@ import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarFabAnchors
 import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
 import dev.brahmkshatriya.echo.app.ui.components.MultiPaneAnimationTracker
 import dev.brahmkshatriya.echo.app.ui.components.MultiPaneScene
+import dev.brahmkshatriya.echo.app.ui.components.PageMaskedContainer
 import dev.brahmkshatriya.echo.app.ui.components.SnackbarFabAnchors
 import dev.brahmkshatriya.echo.app.ui.components.defaultMainRoute
 import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
@@ -110,6 +118,7 @@ import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionAuthModalHost
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionDetailPage
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionWebViewOverlay
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionsPage
+import dev.brahmkshatriya.echo.app.ui.extensions.HiddenExtensionWebViewHost
 import dev.brahmkshatriya.echo.app.ui.extensions.LocalExtensionAuthController
 import dev.brahmkshatriya.echo.app.ui.feed.FeedPage
 import dev.brahmkshatriya.echo.app.ui.feed.isSameTarget
@@ -131,6 +140,7 @@ import dev.brahmkshatriya.echo.app.ui.shortcuts.BindAppContentShortcuts
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.shortcuts.LocalEchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.shortcuts.MainSearchExpandSignal
+import dev.brahmkshatriya.echo.app.ui.shortcuts.NavForwardHistory
 import dev.brahmkshatriya.echo.app.ui.shortcuts.ShortcutTextInputTracker
 import dev.brahmkshatriya.echo.app.ui.theme.EchoTheme
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -300,6 +310,9 @@ private fun AppRoot(
         )
     }
     val activeWebView = extensionComponent.activeWebViewRequest
+    val windowInfo = LocalWindowInfo.current
+    val attentionRequester = LocalWindowAttentionRequester.current
+    val isWindowFocused = windowInfo.isWindowFocused
     val topRootPage = pages.lastOrNull()
     val hasAuthModal = extensionAuthController.authChooserExtensionId != null ||
         extensionAuthController.activeFormLogin != null ||
@@ -321,52 +334,76 @@ private fun AppRoot(
             pages.removeAll { it is ExtensionWebView }
         }
     }
+    LaunchedEffect(activeWebView?.id, attentionRequester) {
+        if (activeWebView == null) {
+            attentionRequester?.clearAttention()
+        } else if (!windowInfo.isWindowFocused) {
+            val extName = extensionComponent.get(activeWebView.extensionId)?.name ?: activeWebView.extensionId
+            attentionRequester?.requestAttention(extName)
+        }
+    }
+    LaunchedEffect(isWindowFocused, attentionRequester) {
+        if (isWindowFocused) {
+            attentionRequester?.clearAttention()
+        }
+    }
+    DisposableEffect(attentionRequester) {
+        onDispose { attentionRequester?.clearAttention() }
+    }
+    val openErrorDetails: (ErrorDetailsRequest) -> Unit = remember(pages) {
+        { request ->
+            pages.add(
+                ErrorDetails(
+                    header = request.header,
+                    title = request.title,
+                    details = request.details,
+                    subtitle = request.subtitle,
+                ),
+            )
+        }
+    }
     CompositionLocalProvider(
         LocalExtensionAuthController provides extensionAuthController,
     ) {
-        BetterNavDisplay(pages, rememberUpdatedState(true), Modifier.fillMaxSize()) {
-            entry<AppShell> {
-                val shellOwner = LocalViewModelStoreOwner.current
-                val openErrorDetails: (ErrorDetailsRequest) -> Unit = remember(pages) {
-                    { request ->
-                        pages.add(
-                            ErrorDetails(
-                                header = request.header,
-                                title = request.title,
-                                details = request.details,
-                                subtitle = request.subtitle,
-                            ),
-                        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            HiddenExtensionWebViewHost(
+                requests = extensionComponent.backgroundWebViewRequests,
+                preferredBackendId = extensionComponent.preferredWebViewBackendId,
+                onComplete = extensionComponent::completeWebView,
+                onFail = extensionComponent::failWebView,
+            )
+            BetterNavDisplay(pages, rememberUpdatedState(true), Modifier.fillMaxSize()) {
+                entry<AppShell> {
+                    val shellOwner = LocalViewModelStoreOwner.current
+                    CompositionLocalProvider(
+                        LocalMainBackStack provides null,
+                        LocalAppShellViewModelStoreOwner provides shellOwner,
+                        LocalOpenErrorDetails provides openErrorDetails,
+                    ) {
+                        AppContent(session, shortcutController, openErrorDetails)
                     }
                 }
-                CompositionLocalProvider(
-                    LocalMainBackStack provides null,
-                    LocalAppShellViewModelStoreOwner provides shellOwner,
-                    LocalOpenErrorDetails provides openErrorDetails,
-                ) {
-                    AppContent(session, shortcutController, openErrorDetails)
+                entry<ErrorDetails> { error ->
+                    ErrorDetailsPage(
+                        title = error.title,
+                        details = error.details,
+                        header = error.header,
+                        subtitle = error.subtitle,
+                    )
+                }
+                entry<ExtensionWebView> { key ->
+                    ExtensionWebViewRoute(
+                        key = key,
+                        pages = pages,
+                    )
                 }
             }
-            entry<ErrorDetails> { error ->
-                ErrorDetailsPage(
-                    title = error.title,
-                    details = error.details,
-                    header = error.header,
-                    subtitle = error.subtitle,
-                )
-            }
-            entry<ExtensionWebView> { key ->
-                ExtensionWebViewRoute(
-                    key = key,
-                    pages = pages,
-                )
-            }
+            ExtensionAuthModalHost(
+                controller = extensionAuthController,
+                extensionComponent = extensionComponent,
+                onOpenUrl = openAuthUrl,
+            )
         }
-        ExtensionAuthModalHost(
-            controller = extensionAuthController,
-            extensionComponent = extensionComponent,
-            onOpenUrl = openAuthUrl,
-        )
     }
 }
 
@@ -428,6 +465,12 @@ private fun AppContent(
     val betterSheet = rememberBetterSheet(MiniPlayerHeight, initialSheetValue)
     val playerPresentation = rememberPlayerPresentationState()
     val backStack = rememberNavBackStack(config, Main(MainRoute.Home))
+    val forwardHistory = remember(backStack) { NavForwardHistory(backStack.toList()) }
+    LaunchedEffect(backStack, forwardHistory) {
+        snapshotFlow { backStack.toList() }.collect { entries ->
+            forwardHistory.sync(entries)
+        }
+    }
     val maxPanes = rememberMaxPaneCount()
     val resizeState = rememberMultiPaneResizeState()
     val multiPaneStrategy = rememberMultiPaneSceneStrategy<NavKey>(maxPanes, resizeState)
@@ -556,6 +599,7 @@ private fun AppContent(
                 extension = extensionComponent.selectedContentExtension,
             )
             backStack.popToMain(targetRoute)
+            forwardHistory.clear(backStack.toList())
         }
     }
 
@@ -727,7 +771,9 @@ private fun AppContent(
         session = session,
         betterSheet = betterSheet,
         presentation = playerPresentation,
+        windowOverlayHost = windowOverlayHost,
         backStack = backStack,
+        forwardHistory = forwardHistory,
         searchExpandSignal = searchExpandRequests,
         fullscreenControl = LocalWindowFullscreenControl.current,
     )
@@ -750,80 +796,33 @@ private fun AppContent(
             overlayHost = windowOverlayHost,
             onViewError = onViewError,
         ) {
+            val navStartPadding = remember(animatedStartPaddingState) {
+                object : PaddingValues {
+                    override fun calculateLeftPadding(layoutDirection: LayoutDirection) =
+                        if (layoutDirection == LayoutDirection.Ltr) animatedStartPaddingState.value else 0.dp
+
+                    override fun calculateTopPadding() = 0.dp
+
+                    override fun calculateRightPadding(layoutDirection: LayoutDirection) =
+                        if (layoutDirection == LayoutDirection.Rtl) animatedStartPaddingState.value else 0.dp
+
+                    override fun calculateBottomPadding() = 0.dp
+                }
+            }
             val modifier = Modifier
                 .fillMaxSize()
-                .padding(contentPadding)
+                .padding(navStartPadding)
             val navBackEnabled = remember(betterSheet) {
                 derivedStateOf { !betterSheet.isExpandedState.value }
             }
-            BetterNavDisplay(
-                backStack = backStack,
-                isBackEnabled = navBackEnabled,
-                modifier = modifier,
-                sceneStrategies = sceneStrategies,
-                backTransitionState = navBackTransitionState,
-            ) {
-                entry<Main>(metadata = MultiPaneScene.multiPane(weight = 0.9f)) { key ->
-                    CompositionLocalProvider(LocalCurrentNavKey provides key) {
-                        key.route.content()
-                    }
-                }
-                entry<Feed>(metadata = MultiPaneScene.multiPane(weight = 1f)) { feed ->
-                    CompositionLocalProvider(LocalCurrentNavKey provides feed) {
-                        FeedPage(
-                            extensionId = feed.extensionId,
-                            ref = feed.ref,
-                            title = feed.title,
-                            subtitle = feed.subtitle,
-                            accentImage = feed.accentImage,
-                            accentHexColor = feed.accentHexColor,
-                            accentSeedKey = feed.accentSeedKey,
-                        )
-                    }
-                }
-                entry<Media>(metadata = MultiPaneScene.multiPane(weight = 1f)) { media ->
-                    CompositionLocalProvider(LocalCurrentNavKey provides media) {
-                        MediaPage(
-                            extensionId = media.extensionId,
-                            initialItem = media.item,
-                            loaded = media.loaded,
-                        )
-                    }
-                }
-                entry<Extensions>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
-                    CompositionLocalProvider(LocalCurrentNavKey provides key) {
-                        ExtensionsPage()
-                    }
-                }
-                entry<ExtensionDetail>(metadata = MultiPaneScene.multiPane(weight = 1.15f)) { detail ->
-                    CompositionLocalProvider(LocalCurrentNavKey provides detail) {
-                        ExtensionDetailPage(
-                            extensionId = detail.extensionId,
-                            targetSettingKey = detail.targetSettingKey,
-                        )
-                    }
-                }
-                entry<Settings>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
-                    CompositionLocalProvider(LocalCurrentNavKey provides key) {
-                        SettingsPage()
-                    }
-                }
-                entry<SettingsSection>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
-                    CompositionLocalProvider(LocalCurrentNavKey provides key) {
-                        SettingsSectionPage(
-                            section = key.section,
-                            targetKey = key.targetSettingKey,
-                        )
-                    }
-                }
-                entry<CrashLogs>(metadata = MultiPaneScene.multiPane(weight = 1.1f)) { key ->
-                    CompositionLocalProvider(LocalCurrentNavKey provides key) {
-                        CrashLogsPage(
-                            initialExtensionId = key.initialExtensionId,
-                            initialAppOnly = key.initialAppOnly,
-                        )
-                    }
-                }
+            CompositionLocalProvider(LocalAppContentPadding provides contentPadding) {
+                AppMainNavDisplay(
+                    backStack = backStack,
+                    isBackEnabled = navBackEnabled,
+                    sceneStrategies = sceneStrategies,
+                    backTransitionState = navBackTransitionState,
+                    modifier = modifier,
+                )
             }
         }
 
@@ -849,6 +848,7 @@ private fun AppContent(
                     extension = extension,
                 )
                 backStack.popToMain(targetRoute)
+                forwardHistory.clear(backStack.toList())
             },
             onExtensionSettings = { extension ->
                 backStack.navigateFrom(
@@ -930,6 +930,12 @@ private fun AppContent(
         ) {
             windowOverlayHost.Content()
         }
+
+        AppDropTargetContainer(
+            extensionComponent = extensionComponent,
+            session = session,
+            errorReporter = appErrorReporter,
+        )
     }
 }
 
@@ -1042,6 +1048,8 @@ private suspend fun presentAppError(
         subtitle = request.subtitle ?: formatExtensionSubtitle(extension),
         extensionId = request.extensionId,
         extensionName = extension?.name,
+        extensionVersion = extension?.version,
+        extensionSdkVersion = extension?.sdkVersion,
         canSignIn = extension != null && extension.authMethods.isNotEmpty(),
         activeAccountId = extension?.activeAccount?.id,
         onRetry = request.onRetry,
@@ -1068,4 +1076,89 @@ private suspend fun presentAppError(
         },
         onOpenErrorDetails = onViewError,
     )
+}
+
+@Composable
+private fun AppMainNavDisplay(
+    backStack: NavBackStack<NavKey>,
+    isBackEnabled: State<Boolean>,
+    sceneStrategies: List<SceneStrategy<NavKey>>,
+    backTransitionState: MutableState<NavigationEventTransitionState>,
+    modifier: Modifier = Modifier,
+) {
+    BetterNavDisplay(
+        backStack = backStack,
+        isBackEnabled = isBackEnabled,
+        modifier = modifier,
+        sceneStrategies = sceneStrategies,
+        backTransitionState = backTransitionState,
+    ) {
+        entry<Main>(metadata = MultiPaneScene.multiPane(weight = 0.9f)) { key ->
+            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+                PageMaskedContainer { key.route.content() }
+            }
+        }
+        entry<Feed>(metadata = MultiPaneScene.multiPane(weight = 1f)) { feed ->
+            CompositionLocalProvider(LocalCurrentNavKey provides feed) {
+                FeedPage(
+                    extensionId = feed.extensionId,
+                    ref = feed.ref,
+                    title = feed.title,
+                    subtitle = feed.subtitle,
+                    accentImage = feed.accentImage,
+                    accentHexColor = feed.accentHexColor,
+                    accentSeedKey = feed.accentSeedKey,
+                )
+            }
+        }
+        entry<Media>(metadata = MultiPaneScene.multiPane(weight = 1f)) { media ->
+            CompositionLocalProvider(LocalCurrentNavKey provides media) {
+                MediaPage(
+                    extensionId = media.extensionId,
+                    initialItem = media.item,
+                    loaded = media.loaded,
+                )
+            }
+        }
+        entry<Extensions>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
+            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+                PageMaskedContainer { ExtensionsPage() }
+            }
+        }
+        entry<ExtensionDetail>(metadata = MultiPaneScene.multiPane(weight = 1.15f)) { detail ->
+            CompositionLocalProvider(LocalCurrentNavKey provides detail) {
+                PageMaskedContainer {
+                    ExtensionDetailPage(
+                        extensionId = detail.extensionId,
+                        targetSettingKey = detail.targetSettingKey,
+                    )
+                }
+            }
+        }
+        entry<Settings>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
+            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+                PageMaskedContainer { SettingsPage() }
+            }
+        }
+        entry<SettingsSection>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
+            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+                PageMaskedContainer {
+                    SettingsSectionPage(
+                        section = key.section,
+                        targetKey = key.targetSettingKey,
+                    )
+                }
+            }
+        }
+        entry<CrashLogs>(metadata = MultiPaneScene.multiPane(weight = 1.1f)) { key ->
+            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+                PageMaskedContainer {
+                    CrashLogsPage(
+                        initialExtensionId = key.initialExtensionId,
+                        initialAppOnly = key.initialAppOnly,
+                    )
+                }
+            }
+        }
+    }
 }

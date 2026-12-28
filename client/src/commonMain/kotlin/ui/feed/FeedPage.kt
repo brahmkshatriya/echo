@@ -49,6 +49,7 @@ import dev.brahmkshatriya.echo.app.ui.components.EchoTopBarBackButton
 import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
 import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
 import dev.brahmkshatriya.echo.app.ui.components.LocalPaneInfo
+import dev.brahmkshatriya.echo.app.ui.components.PageMaskedContainer
 import dev.brahmkshatriya.echo.app.ui.components.ScaledTopAppBar
 import dev.brahmkshatriya.echo.app.ui.components.effectiveCollapsedFraction
 import dev.brahmkshatriya.echo.app.ui.components.hiddenFraction
@@ -120,7 +121,7 @@ internal class FeedPageViewModel(
     private val ref: FeedRef,
 ) : ViewModel() {
     private val refKey: String = ref.identityKey()
-    private val controller = FeedController(
+    val controller = FeedController(
         scope = viewModelScope,
         initialButtons = FeedPageDefaultButtons,
         onLoadError = { err, classified ->
@@ -315,78 +316,75 @@ internal fun FeedPage(
             seededFallbackKey = accentSeedKey?.hashCode(),
             mediaSeed = feedShapeSeed,
         )
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .topBarWheelScroll(scrollBehavior, expandOnly = true),
-            containerColor = pageContainerColor,
-            contentWindowInsets = WindowInsets(0.dp),
-            topBar = {
-                FeedPageTopBar(
-                    title = resolvedTitle,
-                    subtitle = resolvedSubtitle,
-                    hasTabs = feedState.tabs.isNotEmpty(),
-                    hideOnScroll = compactWindow,
-                    shapeSeed = feedShapeSeed,
-                    shapeColors = headerShapeColors,
-                    scrollBehavior = scrollBehavior,
-                    isContentScrolling = { listState.isScrollInProgress },
-                    onBack = { backStack?.popFrom(currentNavKey) },
-                    onMore = {
-                        moreTarget = MoreSheetTarget.Feed(
-                            ref = ref,
-                            title = resolvedTitle,
-                            subtitle = resolvedSubtitle,
-                            accentImage = effectiveAccentImage,
-                            accentHexColor = accentHexColor,
-                            accentSeedKey = accentSeedKey,
-                            isAlreadyOnFeedPage = true,
-                        )
-                    },
-                )
-            },
-        ) { innerPadding ->
-            val hasTabs = feedState.tabs.isNotEmpty()
-            val bodyModifier = Modifier
-                .fillMaxSize()
-                .feedScaffoldBodyPadding(
-                    innerPadding = innerPadding,
-                    bottomInsets = WindowInsets.safeDrawing.paneOnly(paneInfo, bottom = true),
-                    extraTop = { if (!hasTabs) 8.dp * scrollBehavior.hiddenFraction else 0.dp },
-                    extraBottom = 8.dp,
-                )
-                .windowInsetsPadding(WindowInsets.safeDrawing.paneOnly(paneInfo, start = true, end = true))
+        val openMoreSheet: () -> Unit = {
+            moreTarget = MoreSheetTarget.Feed(
+                ref = ref,
+                title = resolvedTitle,
+                subtitle = resolvedSubtitle,
+                accentImage = effectiveAccentImage,
+                accentHexColor = accentHexColor,
+                accentSeedKey = accentSeedKey,
+                isAlreadyOnFeedPage = true,
+            )
+        }
+        PageMaskedContainer(backgroundColor = pageContainerColor) {
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .topBarWheelScroll(scrollBehavior, expandOnly = true),
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0.dp),
+                topBar = {
+                    FeedPageTopBar(
+                        title = resolvedTitle,
+                        subtitle = resolvedSubtitle,
+                        hasTabs = feedState.tabs.isNotEmpty(),
+                        hideOnScroll = compactWindow,
+                        shapeSeed = feedShapeSeed,
+                        shapeColors = headerShapeColors,
+                        scrollBehavior = scrollBehavior,
+                        isContentScrolling = { listState.isScrollInProgress },
+                        onBack = { backStack?.popFrom(currentNavKey) },
+                        onMore = openMoreSheet,
+                    )
+                },
+            ) { innerPadding ->
+                val hasTabs = feedState.tabs.isNotEmpty()
+                val bodyModifier = Modifier
+                    .fillMaxSize()
+                    .feedScaffoldBodyPadding(
+                        innerPadding = innerPadding,
+                        bottomInsets = WindowInsets.safeDrawing.paneOnly(paneInfo, bottom = true),
+                        extraTop = { if (!hasTabs) 8.dp * scrollBehavior.hiddenFraction else 0.dp },
+                        extraBottom = 8.dp,
+                    )
+                    .windowInsetsPadding(WindowInsets.safeDrawing.paneOnly(paneInfo, start = true, end = true))
 
-            if (extension?.handle == null) {
-                Box(modifier = bodyModifier, contentAlignment = Alignment.Center) {
-                    if (extensionComponent.isDiscovering) {
-                        LoadingIndicator(modifier = Modifier.size(EchoPullToRefreshDefaults.IndicatorSize))
-                    } else {
-                        FeedEmptyState(
-                            title = "Extension unavailable",
-                            subtitle = "Enable ${extension?.name ?: extensionId} to view this feed.",
-                            actionLabel = "Back",
-                            onAction = { backStack?.popFrom(currentNavKey) },
-                        )
-                    }
+                if (extension?.handle == null) {
+                    FeedUnavailableContent(
+                        isDiscovering = extensionComponent.isDiscovering,
+                        extensionLabel = extension?.name ?: extensionId,
+                        onBack = { backStack?.popFrom(currentNavKey) },
+                        modifier = bodyModifier,
+                    )
+                } else {
+                    FeedPageBody(
+                        extensionId = extensionId,
+                        extensionName = extension.name,
+                        extensionPackageId = extension.packageId,
+                        ref = ref,
+                        resolvedTitle = resolvedTitle,
+                        viewModel = viewModel,
+                        feedState = feedState,
+                        listState = listState,
+                        scrollBehavior = scrollBehavior,
+                        pullToRefreshState = pullToRefreshState,
+                        actions = actions,
+                        onOpenSort = { showSortSheet = true },
+                        modifier = bodyModifier,
+                    )
                 }
-            } else {
-                FeedPageBody(
-                    extensionId = extensionId,
-                    extensionName = extension.name,
-                    extensionPackageId = extension.packageId,
-                    ref = ref,
-                    resolvedTitle = resolvedTitle,
-                    viewModel = viewModel,
-                    feedState = feedState,
-                    listState = listState,
-                    scrollBehavior = scrollBehavior,
-                    pullToRefreshState = pullToRefreshState,
-                    actions = actions,
-                    onOpenSort = { showSortSheet = true },
-                    modifier = bodyModifier,
-                )
             }
         }
 
@@ -405,6 +403,27 @@ internal fun FeedPage(
                 onOpenMedia = actions.onOpenMedia,
                 onOpenFeed = actions.onOpenFeed,
                 onDismiss = { moreTarget = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeedUnavailableContent(
+    isDiscovering: Boolean,
+    extensionLabel: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (isDiscovering) {
+            LoadingIndicator(modifier = Modifier.size(EchoPullToRefreshDefaults.IndicatorSize))
+        } else {
+            FeedEmptyState(
+                title = "Extension unavailable",
+                subtitle = "Enable $extensionLabel to view this feed.",
+                actionLabel = "Back",
+                onAction = onBack,
             )
         }
     }
@@ -531,8 +550,12 @@ private fun FeedPageBody(
             onToggleInlineMultiFilter = viewModel::toggleInlineMultiFilter,
             onToggleInlineToggleFilter = viewModel::toggleInlineToggleFilter,
             onResetFilterAndSort = viewModel::resetFilterAndSort,
-            onPlayAll = { playFeedSectionTracks(feedState, resolvedTitle, shuffle = false, actions = actions) },
-            onShuffleAll = { playFeedSectionTracks(feedState, resolvedTitle, shuffle = true, actions = actions) },
+            onPlayAll = {
+                playFeedSectionTracks(feedState, resolvedTitle, shuffle = false, actions = actions, controller = viewModel.controller)
+            },
+            onShuffleAll = {
+                playFeedSectionTracks(feedState, resolvedTitle, shuffle = true, actions = actions, controller = viewModel.controller)
+            },
             fillViewport = true,
         )
     }

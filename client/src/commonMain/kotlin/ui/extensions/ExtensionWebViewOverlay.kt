@@ -71,14 +71,12 @@ import org.jetbrains.compose.resources.painterResource
 
 @OptIn(ExperimentalAtomicApi::class)
 @Composable
-internal fun ExtensionWebViewOverlay(
+internal fun rememberExtensionWebViewController(
     request: ActiveWebViewRequest,
-    extensionName: String,
     preferredBackendId: String?,
     onComplete: (WebViewResult) -> Unit,
-    onCancel: () -> Unit,
     onFail: (Throwable) -> Unit,
-) {
+): WebViewController? {
     val latestOnComplete by rememberUpdatedState(onComplete)
     val latestOnFail by rememberUpdatedState(onFail)
     val controllerResult = remember(request.id, preferredBackendId) {
@@ -97,17 +95,16 @@ internal fun ExtensionWebViewOverlay(
         LaunchedEffect(request.id, creationError) {
             latestOnFail(creationError)
         }
-        return
+        return null
     }
 
     val controller = controllerResult.getOrThrow()
-    val controllerProfile = controller.profile
-    val isEphemeralSession = controllerProfile == WebViewProfile.Ephemeral
+    val isEphemeralSession = controller.profile == WebViewProfile.Ephemeral
     val cleanupOwnerClaimed = remember(controller) { AtomicBoolean(false) }
     val controllerClosed = remember(controller) { AtomicBoolean(false) }
     val closeControllerOnce = remember(controller) {
         {
-            if (controllerClosed.compareAndSet(false, true)) {
+            if (controllerClosed.compareAndSet(expectedValue = false, newValue = true)) {
                 try {
                     controller.close()
                 } catch (_: Throwable) {
@@ -118,47 +115,84 @@ internal fun ExtensionWebViewOverlay(
 
     DisposableEffect(controller) {
         onDispose {
-            if (cleanupOwnerClaimed.compareAndSet(false, true)) {
+            if (cleanupOwnerClaimed.compareAndSet(expectedValue = false, newValue = true)) {
                 closeControllerOnce()
             }
         }
     }
 
     LaunchedEffect(request.id, controller) {
-        if (!cleanupOwnerClaimed.compareAndSet(false, true)) return@LaunchedEffect
-        var ephemeralCleared = false
-        try {
-            if (isEphemeralSession) {
-                clearEphemeralProfileData()
-            }
-            val result = loadAndObserveWebViewTask(
-                controller = controller,
-                request = request,
-            )
-            if (isEphemeralSession) {
+        if (!cleanupOwnerClaimed.compareAndSet(expectedValue = false, newValue = true)) return@LaunchedEffect
+        runExtensionWebViewSession(
+            controller = controller,
+            request = request,
+            isEphemeralSession = isEphemeralSession,
+            onComplete = { latestOnComplete(it) },
+            onFail = { latestOnFail(it) },
+            onClose = closeControllerOnce,
+        )
+    }
+
+    return controller
+}
+
+private suspend fun runExtensionWebViewSession(
+    controller: WebViewController,
+    request: ActiveWebViewRequest,
+    isEphemeralSession: Boolean,
+    onComplete: (WebViewResult) -> Unit,
+    onFail: (Throwable) -> Unit,
+    onClose: () -> Unit,
+) {
+    var ephemeralCleared = false
+    try {
+        if (isEphemeralSession) {
+            clearEphemeralProfileData()
+        }
+        val result = loadAndObserveWebViewTask(
+            controller = controller,
+            request = request,
+        )
+        if (isEphemeralSession) {
+            clearEphemeralSessionData(controller)
+            ephemeralCleared = true
+        }
+        onComplete(result)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        if (isEphemeralSession && !ephemeralCleared) {
+            withContext(NonCancellable) {
                 clearEphemeralSessionData(controller)
                 ephemeralCleared = true
             }
-            latestOnComplete(result)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
+        }
+        onFail(e)
+    } finally {
+        withContext(NonCancellable) {
             if (isEphemeralSession && !ephemeralCleared) {
-                withContext(NonCancellable) {
-                    clearEphemeralSessionData(controller)
-                    ephemeralCleared = true
-                }
+                clearEphemeralSessionData(controller)
             }
-            latestOnFail(e)
-        } finally {
-            withContext(NonCancellable) {
-                if (isEphemeralSession && !ephemeralCleared) {
-                    clearEphemeralSessionData(controller)
-                }
-                closeControllerOnce()
-            }
+            onClose()
         }
     }
+}
+
+@Composable
+internal fun ExtensionWebViewOverlay(
+    request: ActiveWebViewRequest,
+    extensionName: String,
+    preferredBackendId: String?,
+    onComplete: (WebViewResult) -> Unit,
+    onCancel: () -> Unit,
+    onFail: (Throwable) -> Unit,
+) {
+    val controller = rememberExtensionWebViewController(
+        request = request,
+        preferredBackendId = preferredBackendId,
+        onComplete = onComplete,
+        onFail = onFail,
+    ) ?: return
 
     val webState by controller.collectState()
 

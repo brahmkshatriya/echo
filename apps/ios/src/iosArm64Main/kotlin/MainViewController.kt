@@ -13,20 +13,34 @@ import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
 import dev.brahmkshatriya.echo.app.platform.IosApp
 import dev.brahmkshatriya.echo.app.platform.LocalWindowFullscreenControl
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
+import dev.brahmkshatriya.echo.app.platform.createPlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.installFatalCrashHandler
-import dev.brahmkshatriya.echo.app.playback.PlaybackComponent
-import dev.brahmkshatriya.echo.app.playback.createPlaybackComponent
+import dev.brahmkshatriya.echo.app.playback.LocalAudioFile
+import dev.brahmkshatriya.echo.app.playback.guessAudioMimeType
+import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
+import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoKeyStroke
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.shortcuts.LocalEchoShortcutController
 import dev.brahmkshatriya.echo.extensions.kmplayer.kmplayerBuiltInExtension
 import dev.brahmkshatriya.echo.offline.offlineBuiltInExtension
+import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.Path.Companion.toPath
+import platform.Foundation.NSFileManager
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSURL
+import platform.Foundation.NSUUID
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIKeyModifierAlternate
@@ -93,9 +107,77 @@ class EchoApplication : AutoCloseable {
     @Suppress("unused")
     fun handleIncomingUrl(url: String) {
         playback.session.scope.launch {
-            extensions.handleIncomingUrl(url)
+            if (url.startsWith("file://", ignoreCase = true)) {
+                handleIncomingFileUrl(url)
+            } else {
+                extensions.handleIncomingUrl(url)
+            }
         }
     }
+
+    @OptIn(ExperimentalForeignApi::class)
+    private suspend fun handleIncomingFileUrl(urlString: String) {
+        val sourceUrl = NSURL.URLWithString(urlString) ?: return
+        val accessed = sourceUrl.startAccessingSecurityScopedResource()
+        val copied = try {
+            withContext(Dispatchers.IO) { copyIncomingIosFile(sourceUrl) }
+        } finally {
+            if (accessed) sourceUrl.stopAccessingSecurityScopedResource()
+        } ?: return
+
+        if (EchoPackageFormat.fromFileName(copied.fileName) != null) {
+            val bytes = runCatching {
+                withContext(Dispatchers.IO) {
+                    FileSystem.SYSTEM.read(copied.destPath.toPath()) { readByteArray() }
+                }
+            }.getOrNull() ?: return
+            extensions.installFromBytes(copied.fileName, bytes)
+                .onSuccess { loaded ->
+                    extensions.postMessage("echo", "Installed ${loaded.joinToString { it.name }}")
+                }
+                .onFailure { err ->
+                    extensions.postMessage("echo", "Install failed: ${err.message}")
+                }
+            return
+        }
+        if (isPlayableAudioFile(copied.fileName)) {
+            playbackBridge.ensureReadyForPlayback()
+            playback.session.playLocalAudioFiles(
+                listOf(
+                    LocalAudioFile(
+                        uri = copied.destUri,
+                        fileName = copied.fileName,
+                        mimeType = guessAudioMimeType(copied.fileName),
+                    ),
+                ),
+            )
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    private fun copyIncomingIosFile(sourceUrl: NSURL): CopiedIncomingIosFile? {
+        val fileManager = NSFileManager.defaultManager
+        val baseDir = "${NSTemporaryDirectory().trimEnd('/')}/echo-open"
+        fileManager.createDirectoryAtPath(
+            path = baseDir,
+            withIntermediateDirectories = true,
+            attributes = null,
+            error = null,
+        )
+        val rawName = sourceUrl.lastPathComponent?.takeIf(String::isNotBlank) ?: "audio"
+        val safeName = rawName.replace('/', '_').replace('\\', '_')
+        val destPath = "$baseDir/${NSUUID().UUIDString.take(8)}-$safeName"
+        val destUrl = NSURL.fileURLWithPath(destPath)
+        if (!fileManager.copyItemAtURL(sourceUrl, toURL = destUrl, error = null)) return null
+        val uri = destUrl.absoluteString ?: "file://$destPath"
+        return CopiedIncomingIosFile(fileName = safeName, destPath = destPath, destUri = uri)
+    }
+
+    private data class CopiedIncomingIosFile(
+        val fileName: String,
+        val destPath: String,
+        val destUri: String,
+    )
 
     @Suppress("unused")
     fun refreshClipboardUrlHint() {

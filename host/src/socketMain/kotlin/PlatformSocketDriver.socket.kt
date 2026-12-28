@@ -49,7 +49,7 @@ private const val TCP_PUMP_BUFFER_BYTES: Int = 16_384
 private const val TCP_INCOMING_CAPACITY: Int = 32
 private const val TCP_ACCEPT_CAPACITY: Int = 16
 
-private fun SocketAddress.toWasmtimeAddress(): WasmtimeSocketAddress? = when (this) {
+internal fun SocketAddress.toWasmtimeAddress(): WasmtimeSocketAddress? = when (this) {
     is InetSocketAddress -> WasmtimeSocketAddress(host = hostname, port = port)
     else -> null
 }

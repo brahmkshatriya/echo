@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.platform.LYRICS_MIN_ALPHA
+import dev.brahmkshatriya.echo.app.platform.LyricsBloom
 import dev.brahmkshatriya.echo.app.platform.VariableText
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerVisualsActive
@@ -129,12 +130,16 @@ fun FullLyricsGapIndicator(
             .padding(top = FullLyricsGapTopPadding * reveal),
         contentAlignment = Alignment.Center,
     ) {
-        // Open the space first, then let each dot emerge. The same clock fades
-        // the dots away before the surrounding lines close the space again.
+        // Open the space first, then let each bar emerge. The same clock fades
+        // the bars away before the surrounding lines close the space again.
         LyricsWaitingDots(
             animated = animated && LocalPlayerVisualsActive.current,
             modifier = Modifier.size(FullLyricsIndicatorSize),
             reveal = if (visible) reveal else 0f,
+            barWidth = 6.dp,
+            barSpacing = 6.dp,
+            minHeight = 12.dp,
+            maxHeight = 28.dp,
         )
     }
 }
@@ -344,7 +349,13 @@ fun FullTimedLyricsLine(
             val referenceStyle = referenceLayout.layoutInput.style
             val textHeight = with(density) { referenceLayout.size.height.toDp() }
 
-            if (lineText.isNotEmpty()) {
+            if (lineText.isEmpty()) {
+                Text(
+                    text = lineText,
+                    modifier = Modifier.fillMaxWidth().height(textHeight),
+                    style = referenceStyle,
+                )
+            } else {
                 // The peak spans line boundaries. Upcoming and completed rows
                 // must use the same variable font to show both sides of its trail.
                 val peakBounds = remember(lineTiming) {
@@ -363,28 +374,13 @@ fun FullTimedLyricsLine(
                         else -> LyricsLinePeakRegion.Within
                     }
                 }
-                val peakPosition = remember(timingIndex, timelineState, positionMs, peakBounds, peakRegion) {
-                    when (peakRegion) {
-                        // Fixed positions beyond the wave preserve the same
-                        // weight/roundness without redrawing distant lines each frame.
-                        LyricsLinePeakRegion.Before -> {
-                            { peakBounds.start - 1f }
-                        }
-
-                        LyricsLinePeakRegion.After -> {
-                            { peakBounds.endInclusive + 1f }
-                        }
-
-                        LyricsLinePeakRegion.Within -> {
-                            {
-                                timingIndex.peakPositionAt(
-                                    positionMs.value,
-                                    timelineState.durationMs.toLong(),
-                                )
-                            }
-                        }
-                    }
-                }
+                val peakPosition = rememberLinePeakPosition(
+                    timingIndex = timingIndex,
+                    timelineState = timelineState,
+                    positionMs = positionMs,
+                    peakBounds = peakBounds,
+                    peakRegion = peakRegion,
+                )
                 val revealPosition = remember(lineTiming, positionMs, isPast, lineText) {
                     derivedStateOf {
                         // Before the first word this is already zero, so the
@@ -394,19 +390,14 @@ fun FullTimedLyricsLine(
                     }
                 }
                 val horizontalRevealPosition = remember(revealPosition) { { revealPosition.value } }
-                val bloom = remember(lineTiming, positionMs, isActive, isPast, bloomStrength, lyricColor) {
-                    if (isActive && !isPast) {
-                        {
-                            val strength = bloomStrength.value
-                            if (strength <= 0.001f) null
-                            else lineTiming.bloomAt(positionMs.value, fullLyrics = true)?.let {
-                                it.copy(strength = it.strength * strength, color = lyricColor)
-                            }
-                        }
-                    } else {
-                        null
-                    }
-                }
+                val bloom = rememberLineBloom(
+                    lineTiming = lineTiming,
+                    positionMs = positionMs,
+                    isActive = isActive,
+                    isPast = isPast,
+                    bloomStrength = bloomStrength,
+                    lyricColor = lyricColor,
+                )
                 val glyphMetrics = rememberLyricsGlyphMetrics(
                     text = lineText,
                     layout = referenceLayout,
@@ -427,12 +418,6 @@ fun FullTimedLyricsLine(
                     unrevealedAlpha = { 1f - (1f - LYRICS_MIN_ALPHA) * lineEmphasis.value },
                     color = lyricColor,
                     fontSize = typography.headlineMedium.fontSize,
-                )
-            } else {
-                Text(
-                    text = lineText,
-                    modifier = Modifier.fillMaxWidth().height(textHeight),
-                    style = referenceStyle,
                 )
             }
         }
@@ -503,5 +488,42 @@ fun FullLineLyricsLine(
             fontWeight = FontWeight.Normal,
             textAlign = textAlign,
         )
+    }
+}
+
+@Composable
+private fun rememberLinePeakPosition(
+    timingIndex: LyricsTimingIndex,
+    timelineState: PlayerTimelineState,
+    positionMs: State<Long>,
+    peakBounds: ClosedFloatingPointRange<Float>,
+    peakRegion: LyricsLinePeakRegion,
+): () -> Float? = remember(timingIndex, timelineState, positionMs, peakBounds, peakRegion) {
+    // Fixed positions beyond the wave preserve the same weight/roundness without redrawing distant lines each frame.
+    when (peakRegion) {
+        LyricsLinePeakRegion.Before -> ({ peakBounds.start - 1f })
+        LyricsLinePeakRegion.After -> ({ peakBounds.endInclusive + 1f })
+        LyricsLinePeakRegion.Within -> ({
+            timingIndex.peakPositionAt(positionMs.value, timelineState.durationMs.toLong())
+        })
+    }
+}
+
+@Composable
+private fun rememberLineBloom(
+    lineTiming: WordLineTiming,
+    positionMs: State<Long>,
+    isActive: Boolean,
+    isPast: Boolean,
+    bloomStrength: State<Float>,
+    lyricColor: Color,
+): (() -> LyricsBloom?)? = remember(lineTiming, positionMs, isActive, isPast, bloomStrength, lyricColor) {
+    if (!isActive || isPast) return@remember null
+    {
+        val strength = bloomStrength.value
+        if (strength <= 0.001f) null
+        else lineTiming.bloomAt(positionMs.value, fullLyrics = true)?.let {
+            it.copy(strength = it.strength * strength, color = lyricColor)
+        }
     }
 }

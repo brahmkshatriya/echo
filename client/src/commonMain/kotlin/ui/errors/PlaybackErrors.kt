@@ -129,6 +129,7 @@ import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionAuthController
 import dev.brahmkshatriya.echo.app.ui.extensions.LocalExtensionAuthController
 import dev.brahmkshatriya.echo.app.ui.feed.feedScaffoldBodyPadding
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
+import dev.brahmkshatriya.echo.app.ui.shortcuts.mouseModalBackNavigation
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
@@ -397,6 +398,8 @@ private suspend fun presentPlaybackError(
         details = error.details,
         extensionId = error.extensionId,
         extensionName = extension?.name,
+        extensionVersion = extension?.version,
+        extensionSdkVersion = extension?.sdkVersion,
         canSignIn = authController != null && extension != null && extension.authMethods.isNotEmpty(),
         canOpenPermissions = backStack != null,
         activeAccountId = extension?.activeAccount?.id,
@@ -467,12 +470,13 @@ internal suspend fun copyErrorToClipboard(
     clipboard: Clipboard,
     fullError: String,
 ): ErrorCopyResult {
-    val pasteUrl = uploadToPasteRs(fullError).getOrNull()
+    val shareText = ensureSharedErrorMetadata(fullError)
+    val pasteUrl = uploadToPasteRs(shareText).getOrNull()
     return if (pasteUrl != null) {
         clipboard.setPlainText(pasteUrl)
         ErrorCopyResult.PasteLinkCopied
     } else {
-        clipboard.setPlainText(fullError)
+        clipboard.setPlainText(shareText)
         ErrorCopyResult.RawTextCopied
     }
 }
@@ -900,6 +904,7 @@ private fun ErrorScreenshotDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.mouseModalBackNavigation(),
         icon = {
             Icon(
                 painterResource(Res.drawable.ic_content_copy),

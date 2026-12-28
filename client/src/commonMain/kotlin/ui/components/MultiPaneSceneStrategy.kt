@@ -271,6 +271,43 @@ internal fun PaneResizeDivider(
         animationSpec = tween(120),
     )
 
+    val dragModifier = Modifier.pointerInput(dividerIndex, paneCount) {
+        var dragStartRootX = 0f
+        var fallbackTotalDelta = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { startOffset ->
+                isDragging = true
+                fallbackTotalDelta = 0f
+                dragStartRootX = coordsHolder.value
+                    ?.takeIf { it.isAttached }
+                    ?.localToRoot(startOffset)?.x
+                    ?: Float.NaN
+                currentOnDragStart()
+            },
+            onDragEnd = {
+                isDragging = false
+                currentOnDragEnd()
+            },
+            onDragCancel = {
+                isDragging = false
+                currentOnDragEnd()
+            },
+            onHorizontalDrag = { change, dragAmount ->
+                change.consume()
+                fallbackTotalDelta += dragAmount
+                val coords = coordsHolder.value?.takeIf { it.isAttached }
+                val totalDelta = if (coords != null && !dragStartRootX.isNaN()) {
+                    coords.localToRoot(change.position).x - dragStartRootX
+                } else {
+                    fallbackTotalDelta
+                }
+                val directedDelta =
+                    if (currentLayoutDirection == LayoutDirection.Rtl) -totalDelta else totalDelta
+                currentOnDragFromStart(directedDelta)
+            },
+        )
+    }
+
     Box(
         modifier = modifier
             .width(PaneDividerHitWidth)
@@ -281,45 +318,7 @@ internal fun PaneResizeDivider(
             .pointerInput(dividerIndex, paneCount) {
                 detectTapGestures(onDoubleTap = { currentOnReset() })
             }
-            .pointerInput(dividerIndex, paneCount) {
-                var dragStartRootX = 0f
-                var fallbackTotalDelta = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { startOffset ->
-                        isDragging = true
-                        fallbackTotalDelta = 0f
-                        dragStartRootX = coordsHolder.value
-                            ?.takeIf { it.isAttached }
-                            ?.localToRoot(startOffset)?.x
-                            ?: Float.NaN
-                        currentOnDragStart()
-                    },
-                    onDragEnd = {
-                        isDragging = false
-                        currentOnDragEnd()
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        currentOnDragEnd()
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        fallbackTotalDelta += dragAmount
-                        val coords = coordsHolder.value?.takeIf { it.isAttached }
-                        val totalDelta = if (coords != null && !dragStartRootX.isNaN()) {
-                            coords.localToRoot(change.position).x - dragStartRootX
-                        } else {
-                            fallbackTotalDelta
-                        }
-                        val directedDelta = if (currentLayoutDirection == LayoutDirection.Rtl) {
-                            -totalDelta
-                        } else {
-                            totalDelta
-                        }
-                        currentOnDragFromStart(directedDelta)
-                    },
-                )
-            },
+            .then(dragModifier),
         contentAlignment = Alignment.Center,
     ) {
         Box(

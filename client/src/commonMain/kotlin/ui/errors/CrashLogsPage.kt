@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -105,7 +106,7 @@ internal fun CrashLogsPage(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var isExporting by remember { mutableStateOf(false) }
-    var pendingExportCount by remember { mutableStateOf(0) }
+    var pendingExportCount by remember { mutableIntStateOf(0) }
     var deletePrompt by remember { mutableStateOf<CrashLogsDeletePrompt?>(null) }
 
     val extensionOptions = remember(allEntries, installedById, initialExtensionId) {
@@ -173,10 +174,12 @@ internal fun CrashLogsPage(
             val exportLabel = if (selectionMode) "Selected ($filterLabel)" else filterLabel
             val fileFilter = if (selectionMode) "selected" else filterLabel
             val extensionNames = installedById.mapValues { it.value.name }
+            val extensionSdkVersions = installedById.mapValues { it.value.sdkVersion }
             scope.launch {
                 exportCrashLogsZip(
                     entries = targetEntries,
                     extensionNames = extensionNames,
+                    extensionSdkVersions = extensionSdkVersions,
                     exportLabel = exportLabel,
                     fileFilter = fileFilter,
                     onZipReady = zipSaver,
@@ -260,12 +263,12 @@ internal fun CrashLogsPage(
         }
     }
     val openEntryDetails: (CrashLogEntry) -> Unit = { entry ->
-        val extName = entry.extensionId?.let { installedById[it]?.name }
-        openErrorDetails(entry.toErrorDetailsRequest(extName))
+        val ext = entry.extensionId?.let { installedById[it] }
+        openErrorDetails(entry.toErrorDetailsRequest(ext?.name, ext?.sdkVersion))
     }
     val startSelectionWith: (Long) -> Unit = { id ->
         selectionMode = true
-        selectedIds = selectedIds + id
+        selectedIds += id
     }
 
     Surface(
@@ -412,9 +415,8 @@ private fun CrashLogsDeleteDialogHost(
             )
         },
         onConfirmDeleteFiltered = {
-            val filterToClear = selectedFilter
             launchDelete(
-                { deleteCrashesForFilter(extensionComponent, filterToClear) },
+                { deleteCrashesForFilter(extensionComponent, selectedFilter) },
                 "Cleared crash logs for $filterLabel",
                 "Could not delete crash logs",
             )
@@ -587,6 +589,7 @@ private fun LazyListScope.crashLogsEntriesGroup(
 private suspend fun exportCrashLogsZip(
     entries: List<CrashLogEntry>,
     extensionNames: Map<String, String>,
+    extensionSdkVersions: Map<String, String?>,
     exportLabel: String,
     fileFilter: String,
     onZipReady: (suggestedFileName: String, bytes: ByteArray) -> Unit,
@@ -597,6 +600,7 @@ private suspend fun exportCrashLogsZip(
             buildCrashLogsZip(
                 entries = entries,
                 extensionNamesById = extensionNames,
+                extensionSdkVersionsById = extensionSdkVersions,
                 filterLabel = exportLabel,
             )
         }

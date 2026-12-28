@@ -15,8 +15,23 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.uikit.LocalUIViewController
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
 import platform.Foundation.NSCalendar
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
 import platform.Foundation.NSCalendarUnitHour
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
 import platform.Foundation.NSCalendarUnitMinute
 import platform.Foundation.NSDate
 import platform.Foundation.NSNotificationCenter
@@ -31,12 +46,30 @@ import platform.UIKit.UIPointerStyle
 import platform.UIKit.addInteraction
 import platform.UIKit.removeInteraction
 import platform.darwin.NSObject
+import platform.posix.uname
+import platform.posix.utsname
 
 private class IosPlatform : Platform {
     override val name: String = buildString {
         append(UIDevice.currentDevice.systemName)
         append(' ')
         append(UIDevice.currentDevice.systemVersion)
+    }
+
+    override val deviceName: String = buildIosDeviceName()
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun buildIosDeviceName(): String {
+    val machine = memScoped {
+        val info = alloc<utsname>()
+        if (uname(info.ptr) == 0) info.machine.toKString().trim().takeIf(String::isNotEmpty) else null
+    }
+    val model = UIDevice.currentDevice.model.trim().takeIf(String::isNotEmpty)
+    return when {
+        machine != null && model != null && !machine.equals(model, ignoreCase = true) -> "$model ($machine)"
+        machine != null -> machine
+        else -> model ?: "iOS Device"
     }
 }
 
@@ -129,3 +162,6 @@ actual fun currentLocalMinute(): Int =
 
 internal actual fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float =
     -scrollDeltaY * 64.dp.toPx()
+
+internal actual val hiddenWebViewHostMode: HiddenWebViewHostMode =
+    HiddenWebViewHostMode.OffscreenClipped

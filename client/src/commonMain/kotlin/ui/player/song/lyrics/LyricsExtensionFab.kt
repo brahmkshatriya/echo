@@ -214,7 +214,7 @@ private fun LyricsExtensionFabButton(
     onClick: () -> Unit,
     onScrubSelectExtension: (String?) -> Unit,
 ) {
-    val scrubOptions = remember(extensions) { listOf<ManagedExtension?>(null) + extensions }
+    val scrubOptions = remember(extensions) { listOf(null) + extensions }
     val activeIndex = remember(scrubOptions, selectedExtension?.id) {
         scrubOptions.indexOfFirst { it?.id == selectedExtension?.id }.coerceAtLeast(0)
     }

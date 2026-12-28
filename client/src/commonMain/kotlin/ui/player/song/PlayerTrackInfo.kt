@@ -473,18 +473,14 @@ internal fun PlayerTrackInfoList(
         }
     }
     val reportError: (Throwable, String, (() -> Unit)?) -> Unit = { err, fallback, retry ->
-        if (errorReporter != null) {
-            errorReporter.report(
-                error = err,
-                fallbackMessage = fallback,
-                header = "Extension Error",
-                extensionId = extensionId,
-                subtitle = media?.title,
-                onRetry = retry,
-            )
-        } else {
-            showMessage(err.message ?: fallback)
-        }
+        errorReporter?.report(
+            error = err,
+            fallbackMessage = fallback,
+            header = "Extension Error",
+            extensionId = extensionId,
+            subtitle = media?.title,
+            onRetry = retry,
+        ) ?: showMessage(err.message ?: fallback)
     }
 
     val surfaceColor = colorScheme.surface
@@ -774,8 +770,12 @@ private fun LazyListScope.emitExtensionPlayerInfoContent(
             onToggleInlineMultiFilter = controller.infoFeedController::toggleInlineMultiFilter,
             onToggleInlineToggleFilter = controller.infoFeedController::toggleInlineToggleFilter,
             onResetFilterAndSort = controller.infoFeedController::resetFilterAndSort,
-            onPlayAll = { playFeedSectionTracks(infoFeedState, state.item.title, shuffle = false, actions = actions) },
-            onShuffleAll = { playFeedSectionTracks(infoFeedState, state.item.title, shuffle = true, actions = actions) },
+            onPlayAll = {
+                playFeedSectionTracks(infoFeedState, state.item.title, shuffle = false, actions = actions, controller = controller.infoFeedController)
+            },
+            onShuffleAll = {
+                playFeedSectionTracks(infoFeedState, state.item.title, shuffle = true, actions = actions, controller = controller.infoFeedController)
+            },
             showEmptyState = false,
             fillViewport = infoFillsViewport,
             tabsAreFirstItem = false,
@@ -811,8 +811,12 @@ private fun LazyListScope.emitExtensionPlayerInfoContent(
             onToggleInlineMultiFilter = controller.trackFeedController::toggleInlineMultiFilter,
             onToggleInlineToggleFilter = controller.trackFeedController::toggleInlineToggleFilter,
             onResetFilterAndSort = controller.trackFeedController::resetFilterAndSort,
-            onPlayAll = { playFeedSectionTracks(trackFeedState, state.item.title, shuffle = false, actions = actions) },
-            onShuffleAll = { playFeedSectionTracks(trackFeedState, state.item.title, shuffle = true, actions = actions) },
+            onPlayAll = {
+                playFeedSectionTracks(trackFeedState, state.item.title, shuffle = false, actions = actions, controller = controller.trackFeedController)
+            },
+            onShuffleAll = {
+                playFeedSectionTracks(trackFeedState, state.item.title, shuffle = true, actions = actions, controller = controller.trackFeedController)
+            },
             showEmptyState = false,
             fillViewport = true,
             tabsAreFirstItem = false,

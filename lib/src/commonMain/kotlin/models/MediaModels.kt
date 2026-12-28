@@ -134,6 +134,7 @@ public sealed interface MediaList : MediaItem {
  * @property album Optional parent [Album][dev.brahmkshatriya.echo.models.Album] metadata.
  * @property durationMs Total track duration in milliseconds, if known.
  * @property playedDurationMs Optional resume/progress offset in milliseconds (useful for podcasts).
+ * @property startMs Optional start playback position in milliseconds (for example timestamped track links, intros, or subtracks). When `> 0`, Echo starts fresh playback and restarts at this offset while still allowing free seeking anywhere in the track.
  * @property plays Optional stream/view count displayed in metadata views.
  * @property releaseDate Optional track release date.
  * @property genres Genre tags associated with the track.
@@ -179,6 +180,7 @@ public data class Track(
     override val actions: Set<ItemAction> = emptySet(),
     override val extras: Map<String, String> = emptyMap(),
     override val aiGenerated: AiGenerated = AiGenerated.No,
+    public val startMs: Long? = null,
 ) : MediaItem {
     /** Classification controlling how Echo presents and plays a [Track][dev.brahmkshatriya.echo.models.Track]. */
     @Serializable
@@ -563,6 +565,8 @@ public class TrackBuilder(
     public var durationMs: Long? = null
     /** Playback progress offset in milliseconds ([Track.playedDurationMs][dev.brahmkshatriya.echo.models.Track.playedDurationMs]). */
     public var playedDurationMs: Long? = null
+    /** Optional start playback position in milliseconds ([Track.startMs][dev.brahmkshatriya.echo.models.Track.startMs]). */
+    public var startMs: Long? = null
     /** Play/view count ([Track.plays][dev.brahmkshatriya.echo.models.Track.plays]). */
     public var plays: Long? = null
     /** Release date ([Track.releaseDate][dev.brahmkshatriya.echo.models.Track.releaseDate]). */
@@ -630,6 +634,7 @@ public class TrackBuilder(
         actions = buildActions(),
         extras = buildExtras(),
         aiGenerated = aiGenerated,
+        startMs = startMs,
     )
 }
 

@@ -90,7 +90,7 @@ actual object PlatformLinkOpener {
             ruleCount = raw.ruleCount,
             httpHosts = raw.httpHosts,
             approvedHttpHosts = raw.approvedHttpHosts,
-            claimedHttpHosts = raw.claimedHttpHosts.mapValues { (_, app) ->
+            claimedHttpHosts = raw.claimedHttpHosts.mapValues { [_, app] ->
                 ConflictingLinkApp(packageName = app.packageName, label = app.label)
             },
             customSchemes = raw.customSchemes,

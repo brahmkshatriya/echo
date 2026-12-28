@@ -59,7 +59,7 @@ internal class EchoTestHttpTransport(
         followRedirects = true
     }
 
-    private suspend fun ensureLiveClient(): HttpClient {
+    internal suspend fun ensureLiveClient(): HttpClient {
         check(!closed) { "EchoTestRuntime has already been closed" }
         liveClient?.let { return it }
         return initLock.withLock {
@@ -89,7 +89,7 @@ internal class EchoTestHttpTransport(
             explicitContentType = request.contentType,
         )
         val responseHeaders = linkedMapOf<String, List<String>>()
-        response.headers.entries().forEach { (name, values) ->
+        response.headers.entries().forEach { [name, values] ->
             responseHeaders[name] = values
         }
         return EchoTestHttpResponse(
@@ -99,7 +99,7 @@ internal class EchoTestHttpTransport(
         )
     }
 
-    private suspend fun resolveCredentialBinding(bindingName: String, url: String): Pair<String, String> =
+    internal suspend fun resolveCredentialBinding(bindingName: String, url: String): Pair<String, String> =
         if (bindingName.startsWith("package:")) {
             packageCredentials.resolveHttpHeader(bindingName.removePrefix("package:"), url)
         } else {
@@ -126,7 +126,7 @@ internal class EchoTestHttpTransport(
                 ?: data.body.headers[ECHO_CREDENTIAL_HEADER]
             val injectedHeader = credentialName?.let { resolveCredentialBinding(it, urlString) }
             val effectiveHeaders = Headers.build {
-                data.headers.entries().forEach { (name, values) ->
+                data.headers.entries().forEach { [name, values] ->
                     if (!name.equals(ECHO_CREDENTIAL_HEADER, ignoreCase = true)) {
                         appendAll(name, values)
                     }
@@ -137,7 +137,7 @@ internal class EchoTestHttpTransport(
                 }
             }
             val recordedHeaders = linkedMapOf<String, String>()
-            effectiveHeaders.entries().forEach { (name, values) ->
+            effectiveHeaders.entries().forEach { [name, values] ->
                 recordedHeaders[name] = values.joinToString(", ")
             }
             recordRequest(
@@ -172,12 +172,12 @@ internal class EchoTestHttpTransport(
             val injectedHeader = credentialName?.let { resolveCredentialBinding(it, urlString) }
 
             val effectiveHeaders = linkedMapOf<String, String>()
-            data.headers.entries().forEach { (name, values) ->
+            data.headers.entries().forEach { [name, values] ->
                 if (!name.equals(ECHO_CREDENTIAL_HEADER, ignoreCase = true)) {
                     effectiveHeaders[name] = values.joinToString(", ")
                 }
             }
-            data.body.headers.entries().forEach { (name, values) ->
+            data.body.headers.entries().forEach { [name, values] ->
                 val alreadyPresent = effectiveHeaders.keys.any { it.equals(name, ignoreCase = true) }
                 if (!name.equals(ECHO_CREDENTIAL_HEADER, ignoreCase = true) && !alreadyPresent) {
                     effectiveHeaders[name] = values.joinToString(", ")
@@ -210,7 +210,7 @@ internal class EchoTestHttpTransport(
                 ?: baseExecutor(testRequest)
 
             val ktorHeaders = Headers.build {
-                response.headers.forEach { (name, values) ->
+                response.headers.forEach { [name, values] ->
                     appendAll(name, values)
                 }
             }
@@ -240,7 +240,7 @@ internal class EchoTestHttpTransport(
     }
 }
 
-private suspend fun readOutgoingContent(content: OutgoingContent): ByteArray = when (content) {
+internal suspend fun readOutgoingContent(content: OutgoingContent): ByteArray = when (content) {
     is OutgoingContent.ByteArrayContent -> content.bytes()
     is OutgoingContent.ReadChannelContent -> content.readFrom().toByteArray()
     is OutgoingContent.WriteChannelContent -> coroutineScope {

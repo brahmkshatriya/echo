@@ -16,13 +16,15 @@ import dev.brahmkshatriya.echo.models.EchoException
 import dev.brahmkshatriya.kaudiooutput.AudioOutputs
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancel as cancelScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -118,9 +120,14 @@ class PlayerSession(
     val currentMedia: PlayableMedia?
         get() = mediaFor(currentEntryId)
 
+    private data class RemovedTrackPosition(
+        val positionMs: Float,
+        val savedAt: TimeMark,
+    )
+
     private val timelines = mutableMapOf<Int, PlayerTimelineState>()
-    private val resumePositions = LinkedHashMap<String, Float>()
-    private var queueResumePositions: Map<String, Float> = emptyMap()
+    private val removedTrackPositions = LinkedHashMap<String, RemovedTrackPosition>()
+    internal var resumeTimeSource: TimeSource = TimeSource.Monotonic
     private var favourites by mutableStateOf(emptySet<String>())
     private var selectedQualities by mutableStateOf(emptyMap<String, String>())
     private var manualQualities by mutableStateOf(emptyMap<String, String>())
@@ -331,9 +338,15 @@ class PlayerSession(
         return timelines.getOrPut(id) {
             // Initialize directly: observers can request this inside a read-only snapshot.
             // A duplicate entry must not inherit a sibling's in-progress playback.
+            val initialPositionMs = if (media.startPositionMs > 0f) {
+                removedTrackPositions.remove(media.id)
+                media.startPositionMs
+            } else {
+                consumeRemovedTrackPosition(media.id) ?: 0f
+            }
             PlayerTimelineState(
                 durationMs = media.durationMs?.toFloat() ?: 0f,
-                initialPositionMs = queueResumePositions[media.id] ?: 0f,
+                initialPositionMs = initialPositionMs,
             )
         }
     }
@@ -341,16 +354,43 @@ class PlayerSession(
     fun timelineForOrNull(id: Int): PlayerTimelineState? =
         if (mediaFor(id) != null) timelineFor(id) else null
 
-    fun saveResumePosition(mediaId: String, positionMs: Float) {
-        if (!positionMs.isFinite()) return
-        resumePositions.remove(mediaId)
-        resumePositions[mediaId] = positionMs.coerceAtLeast(0f)
-        while (resumePositions.size > MAX_RESUME_POSITIONS) resumePositions.remove(
-            resumePositions.keys.first()
-        )
+    private fun snapshotRemovablePosition(entryId: Int): Float? {
+        if (engine.isEntryCompleted(entryId)) return null
+        val positionMs = timelines[entryId]?.positionMs ?: return null
+        return positionMs.takeIf { it.isFinite() && it > 0f }
     }
 
-    fun snapshotResumePositions(): Map<String, Float> = resumePositions.toMap()
+    private fun recordRemovedTrackPosition(mediaId: String, positionMs: Float?) {
+        pruneExpiredRemovedTrackPositions()
+        if (positionMs == null || !positionMs.isFinite() || positionMs <= 0f) {
+            removedTrackPositions.remove(mediaId)
+            return
+        }
+        removedTrackPositions.remove(mediaId)
+        removedTrackPositions[mediaId] = RemovedTrackPosition(
+            positionMs = positionMs,
+            savedAt = resumeTimeSource.markNow(),
+        )
+        while (removedTrackPositions.size > MAX_REMOVED_TRACK_POSITIONS) {
+            removedTrackPositions.remove(removedTrackPositions.keys.first())
+        }
+    }
+
+    private fun consumeRemovedTrackPosition(mediaId: String): Float? {
+        pruneExpiredRemovedTrackPositions()
+        return removedTrackPositions.remove(mediaId)?.positionMs?.takeIf { it > 0f }
+    }
+
+    private fun pruneExpiredRemovedTrackPositions() {
+        if (removedTrackPositions.isEmpty()) return
+        val iterator = removedTrackPositions.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.savedAt.elapsedNow() >= REMOVED_TRACK_RESUME_TTL) {
+                iterator.remove()
+            }
+        }
+    }
 
     /**
      * Restores a previously persisted playback queue and position into a fresh, empty session.
@@ -362,7 +402,6 @@ class PlayerSession(
         positionMs: Long,
         durationMs: Long,
         radioEnabled: Boolean,
-        resumePositions: Map<String, Float> = emptyMap(),
     ): Boolean {
         if (closed || hasQueue || queues.isEmpty()) return false
         val nonEmpty = queues.filter { it.entries.isNotEmpty() }
@@ -372,13 +411,7 @@ class PlayerSession(
         if (maxId >= nextEntryId) {
             nextEntryId = maxId + 1
         }
-        this.resumePositions.clear()
-        resumePositions.forEach { (key, value) ->
-            if (value.isFinite() && value >= 0f) {
-                this.resumePositions[key] = value
-            }
-        }
-        queueResumePositions = this.resumePositions.toMap()
+        removedTrackPositions.clear()
         timelines.clear()
         val resolvedCurrent = if (allEntries.any { it.id == currentEntryId }) {
             currentEntryId
@@ -387,7 +420,7 @@ class PlayerSession(
         }
         val currentMediaItem = allEntries.first { it.id == resolvedCurrent }.media
         val resolvedDuration = durationMs.takeIf { it > 0L } ?: currentMediaItem.durationMs ?: 0L
-        val clampedPos = positionMs.coerceAtLeast(0L).toFloat()
+        val clampedPos = positionMs.takeIf { it > 0L }?.toFloat() ?: currentMediaItem.startPositionMs
         timelines[resolvedCurrent] = PlayerTimelineState(
             durationMs = resolvedDuration.toFloat(),
             initialPositionMs = clampedPos,
@@ -402,16 +435,6 @@ class PlayerSession(
             selection = PlayerSelection(resolvedCurrent, SelectionReason.Manual, ++revision)
         }
         return true
-    }
-
-    private fun clearTimelines() {
-        val media = currentMedia
-        val timeline = timelines[currentEntryId]
-        // The engine saved acknowledged positions before releasing its decks.
-        // Preserve only an outstanding seek here, which has no backend sample yet.
-        if (media != null && timeline?.isAwaitingSeek == true)
-            saveResumePosition(media.id, timeline.positionMs)
-        timelines.clear()
     }
 
     fun isFavourite(id: Int): Boolean = mediaFor(id)?.id in favourites
@@ -486,7 +509,7 @@ class PlayerSession(
         } ?: updated.availableQualities.firstOrNull { it.isResolved }
             ?: updated.availableQualities.first()
         if (chosen.id != "original") {
-            selectedQualities = selectedQualities + (updated.id to chosen.id)
+            selectedQualities += (updated.id to chosen.id)
         }
         return updated to chosen
     }
@@ -590,11 +613,11 @@ class PlayerSession(
         startPlaying: Boolean = false,
         startIndex: Int = 0,
         shuffle: Boolean = false,
+        keepStartIndexOnShuffle: Boolean = false,
     ) {
         if (closed) return
         engine.clear()
-        clearTimelines()
-        queueResumePositions = resumePositions.toMap()
+        val oldIds = entries.map { it.id }
         val builtQueues =
             seeds
                 .map { seed ->
@@ -607,20 +630,29 @@ class PlayerSession(
                 }
                 .filter { it.entries.isNotEmpty() }
         val flatEntries = builtQueues.flatMap { it.entries }
-        val chosenEntryId =
+        val baseChosenId =
             if (flatEntries.isEmpty()) -1
             else flatEntries[startIndex.coerceIn(0, flatEntries.lastIndex)].id
         val finalQueues =
-            if (shuffle && chosenEntryId >= 0) {
+            if (shuffle && baseChosenId >= 0) {
                 builtQueues.map { queue ->
-                    if (queue.entries.any { it.id == chosenEntryId }) {
-                        shuffleQueueKeepingCurrent(queue, chosenEntryId)
-                    } else {
+                    if (queue.entries.none { it.id == baseChosenId }) {
                         queue
+                    } else if (keepStartIndexOnShuffle) {
+                        shuffleQueueKeepingCurrent(queue, baseChosenId)
+                    } else {
+                        shuffleQueueCompletely(queue)
                     }
                 }
             } else {
                 builtQueues
+            }
+        val chosenEntryId =
+            if (!shuffle || keepStartIndexOnShuffle || baseChosenId < 0) {
+                baseChosenId
+            } else {
+                finalQueues.firstOrNull { queue -> queue.entries.any { it.id == baseChosenId } }
+                    ?.entries?.firstOrNull()?.id ?: baseChosenId
             }
         val willPlay = startPlaying && chosenEntryId >= 0
         Snapshot.withMutableSnapshot {
@@ -636,6 +668,7 @@ class PlayerSession(
                 isPlaying = false
             }
         }
+        oldIds.forEach(timelines::remove)
         if (willPlay) {
             startPlaybackForCurrentEntry()
         }
@@ -648,9 +681,10 @@ class PlayerSession(
             return
         }
         engine.setPlaying(false)
+        engine.savePositions()
+        val removedMedia = mediaFor(currentEntryId)
+        val removedPos = snapshotRemovablePosition(currentEntryId)
         engine.clear()
-        clearTimelines()
-        queueResumePositions = emptyMap()
         Snapshot.withMutableSnapshot {
             pendingExpandPlayer = false
             isPlaying = false
@@ -659,6 +693,10 @@ class PlayerSession(
             currentEntryId = -1
             queueGeneration++
             selection = PlayerSelection(-1, SelectionReason.Manual, ++revision)
+        }
+        timelines.clear()
+        if (removedMedia != null) {
+            recordRemovedTrackPosition(removedMedia.id, removedPos)
         }
     }
 
@@ -677,14 +715,19 @@ class PlayerSession(
             else null
 
         engine.savePositions()
+        val removedCurrentMedia = if (currentEntryId in removedIds) mediaFor(currentEntryId) else null
+        val removedCurrentPos = if (removedCurrentMedia != null) snapshotRemovablePosition(currentEntryId) else null
         val updatedQueues = queues.filterNot { it.id == queueId }
-        removedIds.forEach(timelines::remove)
         Snapshot.withMutableSnapshot {
             queues = updatedQueues
             if (replacement != null) {
                 currentEntryId = replacement
                 selection = PlayerSelection(replacement, SelectionReason.Manual, ++revision)
             }
+        }
+        removedIds.forEach(timelines::remove)
+        if (removedCurrentMedia != null) {
+            recordRemovedTrackPosition(removedCurrentMedia.id, removedCurrentPos)
         }
         if (replacement != null) engine.select(replacement)
         engine.queueChanged()
@@ -746,18 +789,26 @@ class PlayerSession(
 
     fun previous() {
         val target = previousTarget() ?: currentEntryId.takeIf { currentMedia != null } ?: return
-        if (target == currentEntryId) seekTo(0f) else selectEntry(target)
+        if (target == currentEntryId) {
+            seekTo(currentMedia?.startPositionMs ?: 0f)
+        } else {
+            selectEntry(target)
+        }
     }
 
-    fun previousTarget(id: Int = currentEntryId, allowRestart: Boolean = true): Int? =
-        if (
+    fun previousTarget(id: Int = currentEntryId, allowRestart: Boolean = true): Int? {
+        val restartThreshold = (mediaFor(id)?.startPositionMs ?: 0f) + 3_000f
+        return if (
             allowRestart &&
             id == currentEntryId &&
-            (activeTimeline?.second?.positionMs ?: 0f) > 3_000f &&
+            (activeTimeline?.second?.positionMs ?: 0f) > restartThreshold &&
             !engine.isCrossfading
-        )
+        ) {
             id
-        else previousEntryId(id)
+        } else {
+            previousEntryId(id)
+        }
+    }
 
     fun seekTo(positionMs: Float, entryId: Int = currentEntryId) =
         engine.seekTo(entryId, positionMs)
@@ -788,9 +839,9 @@ class PlayerSession(
 
     fun isAutoQualityActiveFor(entryId: Int): Boolean {
         val media = mediaFor(entryId) ?: return false
-        if (media.availableQualities.size <= 1) return false
-        if (media.id in manualQualities) return false
-        return autoQualityModeEnabled || media.id in autoManagedMediaIds
+        return media.availableQualities.size > 1 &&
+            media.id !in manualQualities &&
+            (autoQualityModeEnabled || media.id in autoManagedMediaIds)
     }
 
     fun isQualityManuallyPinned(mediaId: String): Boolean = mediaId in manualQualities
@@ -800,20 +851,20 @@ class PlayerSession(
         val media = mediaFor(entryId) ?: return
         if (media.availableQualities.none { it.id == qualityId }) return
         val alreadyOnQuality = qualityFor(entryId)?.id == qualityId
-        autoManagedMediaIds = autoManagedMediaIds - media.id
-        manualQualities = manualQualities + (media.id to qualityId)
+        autoManagedMediaIds -= media.id
+        manualQualities += (media.id to qualityId)
         if (alreadyOnQuality) return
         // Capture the old source's position before changing which source the engine should load.
         engine.savePositions()
-        selectedQualities = selectedQualities + (media.id to qualityId)
+        selectedQualities += (media.id to qualityId)
         engine.qualityChanged(media.id)
     }
 
     fun selectAutoQuality(entryId: Int) {
         if (closed) return
         val media = mediaFor(entryId) ?: return
-        manualQualities = manualQualities - media.id
-        autoManagedMediaIds = autoManagedMediaIds + media.id
+        manualQualities -= media.id
+        autoManagedMediaIds += media.id
         onAutoQualitySelected?.invoke(entryId)
     }
 
@@ -824,7 +875,7 @@ class PlayerSession(
         if (media.availableQualities.none { it.id == qualityId }) return
         if (qualityFor(entryId)?.id == qualityId) return
         engine.savePositions()
-        selectedQualities = selectedQualities + (media.id to qualityId)
+        selectedQualities += (media.id to qualityId)
         engine.qualityChanged(media.id)
     }
 
@@ -863,16 +914,35 @@ class PlayerSession(
         return queue.copy(entries = order.mapNotNull(byId::get), shuffleEnabled = true)
     }
 
+    private fun shuffleQueueCompletely(queue: PlayerQueue): PlayerQueue {
+        val byId = queue.entries.associateBy { it.id }
+        val ids = queue.entryIds
+        val shuffled = ids.shuffled()
+        val order = if (ids.size > 1 && shuffled == ids) shuffled.reversed() else shuffled
+        return queue.copy(entries = order.mapNotNull(byId::get), shuffleEnabled = true)
+    }
+
     fun setShuffle(enabled: Boolean, currentEntryId: Int = this.currentEntryId) {
         updateQueue(currentEntryId) { queue ->
             if (queue.shuffleEnabled == enabled) queue
             else if (enabled) shuffleQueueKeepingCurrent(queue, currentEntryId)
-            else {
-                val byId = queue.entries.associateBy { it.id }
-                queue.copy(entries = queue.unshuffledOrder.mapNotNull(byId::get), shuffleEnabled = false)
-            }
+            else restoreUnshuffledOrder(queue)
         }
         engine.queueChanged()
+    }
+
+    private fun restoreUnshuffledOrder(queue: PlayerQueue): PlayerQueue {
+        val byId = queue.entries.associateBy { it.id }
+        val seen = HashSet<Int>(queue.entries.size)
+        val ordered = buildList(queue.entries.size) {
+            for (entryId in queue.unshuffledOrder) {
+                if (seen.add(entryId)) byId[entryId]?.let(::add)
+            }
+            for (entry in queue.entries) {
+                if (seen.add(entry.id)) add(entry)
+            }
+        }
+        return queue.copy(entries = ordered, shuffleEnabled = false)
     }
 
     fun moveQueueEntry(fromEntryId: Int, toIndex: Int) {
@@ -1014,15 +1084,15 @@ class PlayerSession(
             systemMedia::close,
             {
                 timelines.clear()
-                resumePositions.clear()
-                queueResumePositions = emptyMap()
+                removedTrackPositions.clear()
             },
-            { scope.cancel() },
+            { scope.cancelScope() },
         )
     }
 
     private companion object {
-        const val MAX_RESUME_POSITIONS = 128
+        val REMOVED_TRACK_RESUME_TTL = 2.minutes
+        const val MAX_REMOVED_TRACK_POSITIONS = 32
         const val MAX_ERROR_CAUSE_DEPTH = 16
     }
 }

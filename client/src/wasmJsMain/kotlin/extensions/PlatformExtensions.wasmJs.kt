@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import dev.brahmkshatriya.echo.app.platform.awaitWasm
 import dev.brahmkshatriya.echo.app.platform.jsPickBrowserFiles
 import dev.brahmkshatriya.echo.app.platform.jsSaveBrowserBinaryFile
+import dev.brahmkshatriya.echo.host.EchoWasmExtensionLoader
 import dev.brahmkshatriya.echo.host.NativeExtensionLoader
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import kotlin.io.encoding.Base64
@@ -38,6 +39,8 @@ actual suspend fun readLocalExtensionFile(path: String): PickedExtensionFile {
 actual fun currentHostNativeFormats(): List<EchoPackageFormat> = emptyList()
 
 actual fun createPlatformNativeExtensionLoader(): NativeExtensionLoader? = null
+
+actual fun createPlatformWasmExtensionLoader(): EchoWasmExtensionLoader? = null
 
 @Serializable
 private data class WebPickedFilePayload(

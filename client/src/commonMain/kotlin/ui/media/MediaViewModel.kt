@@ -275,6 +275,11 @@ internal class MediaViewModel(
                 supportsFollow = snap.supportsFollow,
                 supportsHide = snap.supportsHide,
                 actionableFor = { resolvedItem },
+                followCountTarget = when {
+                    snap.supportsFollow -> resolvedItem
+                    resolvedItem is Artist && Capability.Follow in handle.capabilities -> resolvedItem
+                    else -> null
+                },
                 gen = gen,
                 overwriteWithNull = resetActionStates,
             )
@@ -302,23 +307,30 @@ internal class MediaViewModel(
             null
         }
         if (cached != null && gen == actionsController.generation) {
-            pageState = applyCapabilityFlags(pageState, cached.item, handle.capabilities).copy(
-                item = cached.item,
+            val cachedItem = applyRequestedStartMs(cached.item, item)
+            pageState = applyCapabilityFlags(pageState, cachedItem, handle.capabilities).copy(
+                item = cachedItem,
                 isLoadingDetails = false,
             )
             if (cached.isFresh()) {
-                return cached.item
+                return cachedItem
             }
         }
 
         val targetForLoad = cached?.item ?: item
+        val canonicalForLoad =
+            if (targetForLoad is Track && targetForLoad.startMs != null) {
+                targetForLoad.copy(startMs = null)
+            } else {
+                targetForLoad
+            }
         return try {
-            val fresh = hydrateMediaItemFromHandle(handle, targetForLoad)
+            val fresh = hydrateMediaItemFromHandle(handle, canonicalForLoad)
             viewModelScope.launch {
                 runCatchingNonCancellation { cacheRepo.saveMediaDetails(extensionId, accountId, fresh) }
                 runCatchingNonCancellation { extensionComponent.database.history.upsertMediaItem(extensionId, fresh) }
             }
-            fresh
+            applyRequestedStartMs(fresh, item)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -327,8 +339,13 @@ internal class MediaViewModel(
             if (gen == actionsController.generation && cached == null) {
                 pageState = pageState.copy(detailsError = classified)
             }
-            targetForLoad
+            applyRequestedStartMs(targetForLoad, item)
         }
+    }
+
+    private fun applyRequestedStartMs(resolved: MediaItem, requested: MediaItem): MediaItem {
+        val requestedStartMs = (requested as? Track)?.startMs ?: return resolved
+        return if (resolved is Track) resolved.copy(startMs = requestedStartMs) else resolved
     }
 
     private fun bindChildFeeds(
@@ -552,6 +569,10 @@ internal class MediaViewModel(
         }
         val loadedTracks = tracksController.state.displayItems.extractTracks()
         if (loadedTracks.isNotEmpty()) {
+            if (tracksController.state.nextCursor != null) {
+                launchSeededPrimaryPlayback(playbackBridge, item, shuffle, mediaSource, onError)
+                return
+            }
             playbackBridge.playTracks(
                 extensionId = extensionId,
                 tracks = loadedTracks,
@@ -569,6 +590,29 @@ internal class MediaViewModel(
                         playPrimary(playbackBridge, shuffle, onError)
                     }
                 }
+        }
+    }
+
+    private fun launchSeededPrimaryPlayback(
+        playbackBridge: ExtensionPlaybackBridge,
+        item: MediaItem,
+        shuffle: Boolean,
+        mediaSource: QueueSource,
+        onError: (Throwable, String, (() -> Unit)?) -> Unit,
+    ) {
+        val seed = tracksController.createTrackPaginationSeed()
+        viewModelScope.launch {
+            playbackBridge.playSeededTracks(
+                extensionId = extensionId,
+                seed = seed,
+                queueTitle = item.title,
+                shuffle = shuffle,
+                source = mediaSource,
+            ).onFailure { err ->
+                onError(err, "Could not play '${item.title}'") {
+                    playPrimary(playbackBridge, shuffle, onError)
+                }
+            }
         }
     }
 

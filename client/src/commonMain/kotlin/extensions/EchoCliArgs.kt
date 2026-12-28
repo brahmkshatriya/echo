@@ -1,10 +1,12 @@
 package dev.brahmkshatriya.echo.app.extensions
 
+import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 
 data class EchoCliCommand(
     val installTargets: List<String> = emptyList(),
     val uninstallTargets: List<String> = emptyList(),
+    val playFiles: List<String> = emptyList(),
     val listExtensions: Boolean = false,
     val openGui: Boolean = false,
     val showHelp: Boolean = false,
@@ -41,6 +43,7 @@ fun isLikelyLocalFilePath(raw: String): Boolean {
     }
     val lower = trimmed.lowercase()
     return EchoPackageFormat.fromFileName(lower) != null ||
+        isPlayableAudioFile(lower) ||
         lower.endsWith(".zip") ||
         lower.endsWith(".json")
 }
@@ -57,6 +60,7 @@ fun parseEchoCliArgs(
 ): EchoCliCommand {
     val installTargets = mutableListOf<String>()
     val uninstallTargets = mutableListOf<String>()
+    val playFiles = mutableListOf<String>()
     val unknownOptions = mutableListOf<String>()
     val missingValueOptions = mutableListOf<String>()
     var listExtensions = false
@@ -117,8 +121,14 @@ fun parseEchoCliArgs(
                 unknownOptions += raw
             }
             isExistingLocalFile(raw) || isLikelyLocalFilePath(raw) -> {
-                installTargets += raw
-                if (!hasExplicitActionFlag) openGui = true
+                val baseName = raw.substringAfterLast('/').substringAfterLast('\\')
+                if (EchoPackageFormat.fromFileName(baseName) == null && isPlayableAudioFile(baseName)) {
+                    playFiles += raw
+                    openGui = true
+                } else {
+                    installTargets += raw
+                    if (!hasExplicitActionFlag) openGui = true
+                }
             }
             openUrl == null && isIncomingUrlArg(raw) -> {
                 openUrl = raw
@@ -132,6 +142,7 @@ fun parseEchoCliArgs(
     return EchoCliCommand(
         installTargets = installTargets,
         uninstallTargets = uninstallTargets,
+        playFiles = playFiles,
         listExtensions = listExtensions,
         openGui = openGui,
         showHelp = showHelp,
@@ -142,7 +153,10 @@ fun parseEchoCliArgs(
 }
 
 fun echoCliUsage(programName: String = "echo"): String = """
-    Usage: $programName [options] [file-or-url]
+    Usage: $programName [options] [file-or-url...]
+
+    Pass local audio files (.mp3, .flac, .ogg, .opus, .m4a, .wav, ...),
+    extension packages (.ewasm, .eso, .edll, .edylib, .edex), or URLs to open in Echo.
 
     Options:
       -i, --install <source>     Install or update extension(s) from a local file

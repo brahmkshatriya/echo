@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-private fun EchoStorage.StorageArea.toKmpStorageArea(): KmpStorageArea = when (this) {
+internal fun EchoStorage.StorageArea.toKmpStorageArea(): KmpStorageArea = when (this) {
     EchoStorage.StorageArea.Persistent -> KmpStorageArea.Persistent
     EchoStorage.StorageArea.Cache -> KmpStorageArea.Cache
     EchoStorage.StorageArea.Temporary -> KmpStorageArea.Temporary
@@ -149,14 +149,14 @@ public class KmpStorageEchoCredentialVault(
         val encoded = lock.withLock { vault.get(bindingsScope(scopeKey), name) }
             ?: throw EchoError.Unauthorized.asException("Unknown credential binding '$name'")
         val binding = vaultJson.decodeFromString<PersistedBoundCredential>(encoded)
-        val (headerName, headerValue) = resolveBoundHttpHeader(
+        val resolved = resolveBoundHttpHeader(
             name = name,
             url = url,
             headerName = binding.headerName,
             headerValue = binding.headerValue,
             allowedHosts = binding.allowedHosts,
         )
-        return listOf(WasmtimeHttpHeader(headerName, headerValue))
+        return listOf(WasmtimeHttpHeader(resolved.first, resolved.second))
     }
 
     override suspend fun resolveHttpHeadersOrNull(
@@ -166,13 +166,13 @@ public class KmpStorageEchoCredentialVault(
     ): List<WasmtimeHttpHeader>? {
         val encoded = lock.withLock { vault.get(bindingsScope(scopeKey), name) } ?: return null
         val binding = vaultJson.decodeFromString<PersistedBoundCredential>(encoded)
-        val (headerName, headerValue) = resolveBoundHttpHeaderOrNull(
+        val resolved = resolveBoundHttpHeaderOrNull(
             url = url,
             headerName = binding.headerName,
             headerValue = binding.headerValue,
             allowedHosts = binding.allowedHosts,
         ) ?: return null
-        return listOf(WasmtimeHttpHeader(headerName, headerValue))
+        return listOf(WasmtimeHttpHeader(resolved.first, resolved.second))
     }
 
     private companion object {
@@ -203,6 +203,7 @@ public fun createPersistentEchoHostConfig(
     enforceWebViewPermissions: Boolean = true,
     enforceWebSocketPermissions: Boolean = true,
     enforceSocketPermissions: Boolean = true,
+    wasmExtensionLoader: EchoWasmExtensionLoader? = null,
 ): EchoWasmHostConfig = EchoWasmHostConfig(
     echoVersion = echoVersion,
     runtime = runtime,
@@ -230,4 +231,5 @@ public fun createPersistentEchoHostConfig(
     enforceWebViewPermissions = enforceWebViewPermissions,
     enforceWebSocketPermissions = enforceWebSocketPermissions,
     enforceSocketPermissions = enforceSocketPermissions,
+    wasmExtensionLoader = wasmExtensionLoader,
 )

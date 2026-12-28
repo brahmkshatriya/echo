@@ -24,6 +24,7 @@ kotlin {
     mingwX64()
     macosArm64()
     iosArm64()
+    iosSimulatorArm64()
     wasmJs { browser() }
 
     applyDefaultHierarchyTemplate()

@@ -177,19 +177,24 @@ suspend fun observeWebViewTask(
 ): WebViewResult {
     val messagesLock = Mutex()
     val capturedMessages = mutableListOf<String>()
+    val needsMessaging = task.awaitPostMessage || task.userScripts.isNotEmpty()
     return coroutineScope {
-        val messageCollector = launch {
-            controller.messages.collect { msg ->
-                messagesLock.withLock {
-                    capturedMessages += msg.data
+        val messageCollector = if (needsMessaging) {
+            launch {
+                controller.messages.collect { msg ->
+                    messagesLock.withLock {
+                        capturedMessages += msg.data
+                    }
                 }
             }
+        } else {
+            null
         }
         try {
             val finalUrl = awaitWebViewTaskCompletion(controller, task)
             val jsResult = evaluateStopScript(controller, task.evaluateJsOnStop)
             val cookiesByUrl = readCookiesWithRetry(controller, task, finalUrl, isCookieUrlAllowed)
-            messageCollector.cancelAndJoin()
+            messageCollector?.cancelAndJoin()
             val messagesSnapshot = messagesLock.withLock { capturedMessages.toList() }
             WebViewResult(
                 finalUrl = finalUrl,
@@ -198,7 +203,7 @@ suspend fun observeWebViewTask(
                 messages = messagesSnapshot,
             )
         } finally {
-            messageCollector.cancel()
+            messageCollector?.cancel()
         }
     }
 }
@@ -313,8 +318,7 @@ private fun isFinalUrlCompatibleWithTaskHosts(task: WebViewTask, finalUrl: Strin
     val taskHosts = (task.captureCookieUrls + task.url)
         .mapNotNull(EchoPermissionEnforcer::extractHttpHost)
         .distinct()
-    if (taskHosts.isEmpty()) return false
-    return taskHosts.any { allowedHost ->
+    return taskHosts.isNotEmpty() && taskHosts.any { allowedHost ->
         finalHost == allowedHost ||
             finalHost.endsWith(".$allowedHost") ||
             allowedHost.endsWith(".$finalHost")

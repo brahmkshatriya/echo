@@ -49,6 +49,15 @@ internal fun formatCompactCount(value: Long): String {
     }
 }
 
+private val FOLLOWER_COUNT_SUBTITLE_REGEX =
+    Regex("""^[\d,.\s]+[kKmMbB]?\s+followers?$""", RegexOption.IGNORE_CASE)
+
+internal fun formatFollowerCountLabel(count: Long): String =
+    if (count == 1L) "1 follower" else "${formatCompactCount(count)} followers"
+
+internal fun isFollowerCountSubtitle(subtitle: String): Boolean =
+    FOLLOWER_COUNT_SUBTITLE_REGEX.matches(subtitle.trim())
+
 private fun formatOneDecimal(value: Long, unit: Long): String {
     val tenths = (value * 10L) / unit
     val whole = tenths / 10L

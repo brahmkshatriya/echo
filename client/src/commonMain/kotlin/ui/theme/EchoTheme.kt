@@ -13,6 +13,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -120,7 +121,8 @@ private data class ThemeSettingsSlice(
 fun EchoTheme(
     content: @Composable () -> Unit,
 ) {
-    val rawDensityMultiplier = LocalDensityMultiplier.current
+    val settingsStore = LocalAppSettings.current ?: rememberAppSettingsStore()
+    val rawDensityMultiplier = LocalDensityMultiplier.current * settingsStore.snapshot.uiZoomMultiplier
     val densityMultiplier = if (rawDensityMultiplier.isFinite()) {
         rawDensityMultiplier.coerceIn(MIN_SCALE_MULTIPLIER, MAX_SCALE_MULTIPLIER)
     } else {
@@ -151,7 +153,7 @@ fun EchoTheme(
         LocalDensity provides scaledDensity,
         LocalWindowInfo provides scaledWindowInfo,
     ) {
-        EchoThemeContent(content = content)
+        EchoThemeContent(settingsStore = settingsStore, content = content)
     }
 }
 
@@ -172,9 +174,9 @@ private class ScaledWindowInfo(
 
 @Composable
 private fun EchoThemeContent(
+    settingsStore: AppSettingsStore,
     content: @Composable () -> Unit,
 ) {
-    val settingsStore = LocalAppSettings.current ?: rememberAppSettingsStore()
     val themeSettings by remember(settingsStore) {
         derivedStateOf {
             val s = settingsStore.snapshot
@@ -233,7 +235,9 @@ private fun EchoThemeContent(
         AppThemeMode.Dark -> true
     }
     val onDarkThemeChanged = LocalOnDarkThemeChanged.current
-    SideEffect { onDarkThemeChanged?.invoke(isDarkTheme) }
+    LaunchedEffect(onDarkThemeChanged, isDarkTheme) {
+        onDarkThemeChanged?.invoke(isDarkTheme)
+    }
     val customTheme = LocalCustomTheme.current
     val systemTheme = LocalPlatformSystemTheme.current
     val imagePalette = remember(themeSettings.seedImageSwatches) {
@@ -627,6 +631,7 @@ fun ShaderBG(
     pauseWhile: (() -> Boolean)? = null,
     lowFrameRate: () -> Boolean = { false },
     transitionActive: () -> Boolean = { false },
+    visibleHeight: ((totalHeightPx: Float, density: Density) -> Float)? = null,
 ) {
     val dark = LocalIsDarkTheme.current
     val vividPaletteFlow = !dark && !useArtworkColors
@@ -711,5 +716,6 @@ fun ShaderBG(
         pauseWhile = pauseWhile,
         lowFrameRate = lowFrameRate,
         transitionActive = transitionActive,
+        visibleHeight = visibleHeight,
     )
 }

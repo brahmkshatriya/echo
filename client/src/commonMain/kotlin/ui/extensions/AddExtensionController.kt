@@ -345,7 +345,7 @@ internal class AddExtensionController(
     }
 }
 
-private fun deduplicateCandidateItems(
+internal fun deduplicateCandidateItems(
     candidates: List<EchoResolvedExtensionCandidate>,
 ): List<SelectionCandidateItem> {
     val seenCounts = hashMapOf<String, Int>()

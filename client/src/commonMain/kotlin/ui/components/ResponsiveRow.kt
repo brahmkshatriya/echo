@@ -220,8 +220,8 @@ private class ResponsiveRowPlan(val definitions: List<ResponsiveRowDefinition>) 
                 used += needed
                 if (occupiesWidth) count++
             }
-            required.indices.forEach { if (required[it]) add(it, true) }
-            ranked.forEach { if (eligible[it]) add(it, false) }
+            required.indices.forEach { if (required[it]) add(it, force = true) }
+            ranked.forEach { if (eligible[it]) add(it, force = false) }
             return selected
         }
 

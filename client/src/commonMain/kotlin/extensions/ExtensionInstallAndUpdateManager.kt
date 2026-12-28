@@ -124,7 +124,7 @@ internal class ExtensionInstallAndUpdateManager(
                 ?: return@runDetached Result.failure(IllegalStateException("No update available for '$packageId'"))
             val alreadyUpdating = withContext(component.uiDispatcher) {
                 if (packageId in updatingPackageIds) true else {
-                    updatingPackageIds = updatingPackageIds + packageId
+                    updatingPackageIds += packageId
                     false
                 }
             }
@@ -142,7 +142,7 @@ internal class ExtensionInstallAndUpdateManager(
                         storeName = existingRecord?.storeName,
                     ).getOrThrow()
                     withContext(component.uiDispatcher) {
-                        availableUpdates = availableUpdates - packageId
+                        availableUpdates -= packageId
                     }
                     loaded
                 }.onFailure { error ->
@@ -150,7 +150,7 @@ internal class ExtensionInstallAndUpdateManager(
                 }
             } finally {
                 withContext(NonCancellable + component.uiDispatcher) {
-                    updatingPackageIds = updatingPackageIds - packageId
+                    updatingPackageIds -= packageId
                 }
             }
         }
@@ -484,7 +484,7 @@ internal class ExtensionInstallAndUpdateManager(
         component.runDetached {
             val alreadyInstalling = withContext(component.uiDispatcher) {
                 if (extension.packageId in installingPackageIds) true else {
-                    installingPackageIds = installingPackageIds + extension.packageId
+                    installingPackageIds += extension.packageId
                     false
                 }
             }
@@ -516,7 +516,7 @@ internal class ExtensionInstallAndUpdateManager(
                 installResolvedCandidates(listOf(candidate), saveStore = null)
             } finally {
                 withContext(NonCancellable + component.uiDispatcher) {
-                    installingPackageIds = installingPackageIds - extension.packageId
+                    installingPackageIds -= extension.packageId
                 }
             }
         }
@@ -657,7 +657,7 @@ internal class ExtensionInstallAndUpdateManager(
             .associateBy { it.packageId }
     }
 
-    private suspend inline fun <T> withUpdater(block: (EchoExtensionUpdater) -> T): T {
+    private inline fun <T> withUpdater(block: (EchoExtensionUpdater) -> T): T {
         val httpClient = HttpClient {
             expectSuccess = false
             followRedirects = true

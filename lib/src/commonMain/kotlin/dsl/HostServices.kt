@@ -600,8 +600,8 @@ public interface EchoLogger {
  */
 public interface EchoWebView {
     /**
-     * Executes [task] in an interactive or headless browser WebView and returns captured URL,
-     * cookies, JS evaluation result, and posted messages.
+     * Executes [task] in a foreground interactive or hidden background browser WebView and returns
+     * captured URL, cookies, JS evaluation result, and posted messages.
      *
      * @param task WebView automation/login specification.
      * @return Result captured once [WebViewTask.stopUrlPattern][dev.brahmkshatriya.echo.models.WebViewTask.stopUrlPattern] matches, a page `postMessage`

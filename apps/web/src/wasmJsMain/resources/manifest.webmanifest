@@ -1,0 +1,44 @@
+{
+  "name": "Echo",
+  "short_name": "Echo",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "file_handlers": [
+    {
+      "action": ".",
+      "accept": {
+        "application/x-echo-extension": [
+          ".ewasm",
+          ".emjs",
+          ".eapk",
+          ".edex",
+          ".eso",
+          ".edll",
+          ".edylib"
+        ]
+      }
+    },
+    {
+      "action": ".",
+      "accept": {
+        "audio/*": [
+          ".mp3",
+          ".flac",
+          ".ogg",
+          ".oga",
+          ".opus",
+          ".m4a",
+          ".m4b",
+          ".aac",
+          ".wav",
+          ".aif",
+          ".aiff",
+          ".webm",
+          ".mka"
+        ]
+      }
+    }
+  ]
+}

@@ -13,7 +13,7 @@ data class LyricsWaitingGap(val afterLineIndex: Int, val startMs: Long, val endM
     }
 }
 
-private fun upperBound(values: LongArray, value: Long): Int {
+internal fun upperBound(values: LongArray, value: Long): Int {
     var low = 0
     var high = values.size
     while (low < high) {
@@ -23,7 +23,7 @@ private fun upperBound(values: LongArray, value: Long): Int {
     return low
 }
 
-private fun lowerBound(values: LongArray, value: Long): Int {
+internal fun lowerBound(values: LongArray, value: Long): Int {
     var low = 0
     var high = values.size
     while (low < high) {
@@ -94,7 +94,7 @@ class WordLineTiming(override val line: WordsLyric) : FullLyricsLineTiming {
         var bestStart = Long.MIN_VALUE
         for (index in tokenStarts.indices) {
             val start = tokenStarts[index]
-            if (start <= positionMs && start >= bestStart) {
+            if (start in bestStart..positionMs) {
                 bestStart = start
                 bestIndex = index
             }
@@ -142,6 +142,19 @@ private data class PeakTimelineSegment(
     val endPosition: Float,
 )
 
+private data class PeakTokenRun(
+    val lineTiming: WordLineTiming,
+    val tokenIndex: Int,
+    val token: TimedToken,
+)
+
+private fun collectPeakTokenRuns(lines: List<WordLineTiming>): List<PeakTokenRun> =
+    lines.flatMap { lineTiming ->
+        lineTiming.line.tokens.mapIndexed { tokenIndex, token ->
+            PeakTokenRun(lineTiming, tokenIndex, token)
+        }
+    }.sortedBy { it.token.startMs }
+
 private class LyricsPeakTimeline
 private constructor(
     private val segments: List<PeakTimelineSegment>,
@@ -152,20 +165,7 @@ private constructor(
 ) {
     companion object {
         fun build(lines: List<WordLineTiming>): LyricsPeakTimeline {
-            data class TokenRun(
-                val lineTiming: WordLineTiming,
-                val tokenIndex: Int,
-                val token: TimedToken,
-            )
-
-            val runs =
-                lines
-                    .flatMap { lineTiming ->
-                        lineTiming.line.tokens.mapIndexed { tokenIndex, token ->
-                            TokenRun(lineTiming, tokenIndex, token)
-                        }
-                    }
-                    .sortedBy { it.token.startMs }
+            val runs = collectPeakTokenRuns(lines)
 
             var totalTimedDurationMs = 0L
             var totalCharacters = 0
@@ -257,18 +257,33 @@ class LineTiming(override val line: LineLyric) : FullLyricsLineTiming {
     override val text: String = line.text
 }
 
+data class LyricsPlaybackState(
+    val activeIndices: List<Int>,
+    val completedPrefixEnd: Int,
+    val completedAfterPrefix: List<Int>,
+) {
+    fun isActive(lineIndex: Int): Boolean = lineIndex in activeIndices
+
+    fun isPast(lineIndex: Int): Boolean =
+        lineIndex <= completedPrefixEnd || lineIndex in completedAfterPrefix
+}
+
 class LyricsTimingIndex
 private constructor(
     val lines: List<FullLyricsLineTiming>,
     private val peakTimeline: LyricsPeakTimeline? = null,
 ) {
     private val lineStarts = LongArray(lines.size) { lines[it].line.startMs }
-    private val prefixMaxEndMs = LongArray(lines.size).also { maxEnds ->
+    private val prefixMaxEndMs = buildPrefixMaxEndMs(lines)
+
+    private fun buildPrefixMaxEndMs(lines: List<FullLyricsLineTiming>): LongArray {
+        val maxEnds = LongArray(lines.size)
         var runningMax = Long.MIN_VALUE
         for (index in lines.indices) {
             runningMax = maxOf(runningMax, lines[index].line.endMs)
             maxEnds[index] = runningMax
         }
+        return maxEnds
     }
 
     companion object {
@@ -290,13 +305,14 @@ private constructor(
     }
 
     fun waitingGapAfter(lineIndex: Int): LyricsWaitingGap? {
-        val line = lines.getOrNull(lineIndex)?.line ?: return null
+        if (lineIndex !in lines.indices) return null
         val nextLine = lines.getOrNull(lineIndex + 1)?.line ?: return null
-        val gapMs = nextLine.startMs - line.endMs
+        val effectiveEndMs = prefixMaxEndMs[lineIndex]
+        val gapMs = nextLine.startMs - effectiveEndMs
         if (gapMs < LYRICS_WAITING_GAP_MS) return null
         return LyricsWaitingGap(
             afterLineIndex = lineIndex,
-            startMs = line.endMs,
+            startMs = effectiveEndMs,
             endMs = nextLine.startMs,
         )
     }
@@ -312,30 +328,87 @@ private constructor(
 
     fun lineIndexAtOrBefore(positionMs: Long): Int = upperBound(lineStarts, positionMs) - 1
 
-    fun currentLineIndex(positionMs: Long): Int = lineIndexAtOrBefore(positionMs).coerceAtLeast(0)
-
-    fun activeLineIndex(positionMs: Long): Int {
-        var index = lineIndexAtOrBefore(positionMs)
-        while (index >= 0 && prefixMaxEndMs[index] >= positionMs) {
-            val line = lines[index].line
-            if (positionMs in line.startMs..line.endMs) return index
-            index--
-        }
-        return -1
+    fun currentLineIndex(positionMs: Long): Int {
+        val active = activeLineIndices(positionMs)
+        if (active.isNotEmpty()) return active.first()
+        return lineIndexAtOrBefore(positionMs).coerceAtLeast(0)
     }
 
-    fun latestCompletedLineIndex(positionMs: Long): Int = lowerBound(prefixMaxEndMs, positionMs) - 1
+    fun hasLineStartingAt(positionMs: Long): Boolean {
+        val index = lowerBound(lineStarts, positionMs)
+        return index < lineStarts.size && lineStarts[index] == positionMs
+    }
+
+    private fun isLineActiveAt(line: TimedLyricsLine, positionMs: Long, hasHandOffAtPosition: Boolean): Boolean {
+        if (positionMs < line.startMs) return false
+        if (line.endMs <= line.startMs) return positionMs == line.startMs
+        return positionMs < line.endMs || (positionMs == line.endMs && !hasHandOffAtPosition)
+    }
+
+    fun activeLineIndices(positionMs: Long): List<Int> {
+        var index = lineIndexAtOrBefore(positionMs)
+        if (index < 0 || prefixMaxEndMs[index] < positionMs) return emptyList()
+        val hasHandOff = hasLineStartingAt(positionMs)
+        val active = ArrayList<Int>(2)
+        while (index >= 0 && prefixMaxEndMs[index] >= positionMs) {
+            val line = lines[index].line
+            if (isLineActiveAt(line, positionMs, hasHandOff)) {
+                active += index
+            }
+            index--
+        }
+        active.reverse()
+        return active
+    }
+
+    fun activeLineIndex(positionMs: Long): Int = activeLineIndices(positionMs).lastOrNull() ?: -1
+
+    fun latestCompletedLineIndex(positionMs: Long): Int {
+        val hasHandOff = hasLineStartingAt(positionMs)
+        return if (hasHandOff) {
+            upperBound(prefixMaxEndMs, positionMs) - 1
+        } else {
+            lowerBound(prefixMaxEndMs, positionMs) - 1
+        }
+    }
+
+    fun playbackStateAt(positionMs: Long): LyricsPlaybackState {
+        val lastStarted = lineIndexAtOrBefore(positionMs)
+        val completedPrefixEnd = latestCompletedLineIndex(positionMs).coerceAtMost(lastStarted)
+        if (lastStarted < 0) {
+            return LyricsPlaybackState(
+                activeIndices = emptyList(),
+                completedPrefixEnd = -1,
+                completedAfterPrefix = emptyList(),
+            )
+        }
+        val hasHandOff = hasLineStartingAt(positionMs)
+        val active = ArrayList<Int>(2)
+        val extraCompleted = ArrayList<Int>(2)
+        for (index in (completedPrefixEnd + 1)..lastStarted) {
+            val line = lines[index].line
+            if (isLineActiveAt(line, positionMs, hasHandOff)) {
+                active += index
+            } else if (positionMs >= line.endMs) {
+                extraCompleted += index
+            }
+        }
+        return LyricsPlaybackState(
+            activeIndices = active,
+            completedPrefixEnd = completedPrefixEnd,
+            completedAfterPrefix = extraCompleted,
+        )
+    }
 
     fun scrollTargetIndex(positionMs: Long): Int {
         if (lines.isEmpty()) return -1
         val lookAheadMs = if (lines.firstOrNull() is LineTiming) 250L else 0L
         val anticipatedPosition = positionMs + lookAheadMs
+        val active = activeLineIndices(anticipatedPosition)
+        if (active.isNotEmpty()) return active.first()
+
         val previousIndex = lineIndexAtOrBefore(anticipatedPosition)
         if (previousIndex < 0) return 0
-
-        val previousLine = lines[previousIndex].line
-        if (anticipatedPosition <= previousLine.endMs) return previousIndex
-
         return (previousIndex + 1).coerceAtMost(lines.lastIndex)
     }
 }

@@ -110,7 +110,7 @@ public class EchoHostNetwork(
 
     private fun extractWebSocketResponseHeaders(session: DefaultClientWebSocketSession): List<WasmtimeHttpHeader> =
         try {
-            session.call.response.headers.entries().flatMap { (name, values) ->
+            session.call.response.headers.entries().flatMap { [name, values] ->
                 if (name.startsWith("X-Ktor-Wasi-", ignoreCase = true)) {
                     emptyList()
                 } else {
@@ -204,7 +204,7 @@ public class EchoHostNetwork(
         }
     }
 
-    private fun wrapUdpSendGuard(
+    internal fun wrapUdpSendGuard(
         extensionId: String,
         permissionsProvider: () -> EchoEffectivePermissions,
         delegate: WasmtimeUdpSocket,
@@ -243,7 +243,7 @@ public class EchoHostNetwork(
         }
     }
 
-    private suspend fun ensureSocketDriver(): PlatformSocketDriver {
+    internal suspend fun ensureSocketDriver(): PlatformSocketDriver {
         check(!closed) { "EchoHostNetwork is closed" }
         socketDriver?.let { return it }
         return initLock.withLock {
@@ -276,7 +276,7 @@ public class EchoHostNetwork(
     }
 }
 
-private inline fun checkPermission(block: () -> Unit) {
+internal inline fun checkPermission(block: () -> Unit) {
     try {
         block()
     } catch (ex: EchoException) {
@@ -419,7 +419,7 @@ private class PermissionEnforcedUdpSocket(
     override fun closeNow(): Unit = delegate.closeNow()
 }
 
-private fun encodeClosePayload(code: Short, reason: String): ByteArray {
+internal fun encodeClosePayload(code: Short, reason: String): ByteArray {
     val rawReason = reason.encodeToByteArray()
     val reasonLen = minOf(rawReason.size, 123)
     val out = ByteArray(2 + reasonLen)
@@ -429,14 +429,14 @@ private fun encodeClosePayload(code: Short, reason: String): ByteArray {
     return out
 }
 
-private fun decodeCloseReason(data: ByteArray): CloseReason {
+internal fun decodeCloseReason(data: ByteArray): CloseReason {
     if (data.size < 2) return CloseReason(CloseReason.Codes.NORMAL, "")
     val code = (((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)).toShort()
     val message = if (data.size > 2) data.decodeToString(startIndex = 2, endIndex = data.size) else ""
     return CloseReason(code, message)
 }
 
-private fun isRestrictedWebSocketHeader(name: String): Boolean =
+internal fun isRestrictedWebSocketHeader(name: String): Boolean =
     name.equals(HttpHeaders.Host, ignoreCase = true) ||
         name.equals(HttpHeaders.Upgrade, ignoreCase = true) ||
         name.equals(HttpHeaders.Connection, ignoreCase = true) ||

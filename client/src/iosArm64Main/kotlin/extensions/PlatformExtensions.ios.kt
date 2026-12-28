@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.app.extensions
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
+import dev.brahmkshatriya.echo.host.EchoWasmExtensionLoader
 import dev.brahmkshatriya.echo.host.NativeExtensionLoader
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import dev.brahmkshatriya.kmpstorage.observeDirectoryChanges
@@ -34,6 +35,8 @@ actual suspend fun readLocalExtensionFile(path: String): PickedExtensionFile {
 actual fun currentHostNativeFormats(): List<EchoPackageFormat> = emptyList()
 
 actual fun createPlatformNativeExtensionLoader(): NativeExtensionLoader? = null
+
+actual fun createPlatformWasmExtensionLoader(): EchoWasmExtensionLoader? = null
 
 @Composable
 actual fun rememberExtensionFilePicker(onResult: (Result<List<PickedExtensionFile>>?) -> Unit): () -> Unit {

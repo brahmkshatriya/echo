@@ -209,29 +209,7 @@ public object EchoWasmTestRunnerMain {
                 results = listOf(WasmValueType.I32),
             ) { call ->
                 val req = requests[(call.arguments[0] as WasmValue.I32).value] ?: return@function listOf(WasmValue.I32(-1))
-                val status = try {
-                    val fields = decodeMetadata(req.metadata)
-                    if (fields.size < 2 || (fields.size - 2) % 2 != 0) return@function listOf(WasmValue.I32(-1))
-                    val method = fields[0]
-                    val url = fields[1]
-                    val headers = fields.drop(2).chunked(2).map { [k, v] -> k to v }
-                    val [respStatus, respHeaders, respBody] = runBlocking {
-                        executeKtorRequest(httpClient, method, url, headers, req.body)
-                    }
-                    req.responseMetadata = encodeMetadata(
-                        buildList {
-                            add(respStatus.toString())
-                            respHeaders.forEach { [k, v] ->
-                                add(k.replace('\u0000', ' '))
-                                add(v.replace('\u0000', ' '))
-                            }
-                        },
-                    )
-                    req.responseBody = respBody
-                    0
-                } catch (_: Throwable) {
-                    -1
-                }
+                val status = executeHostedWasiRequest(httpClient, req)
                 listOf(WasmValue.I32(status))
             }
 
@@ -368,7 +346,7 @@ public object EchoWasmTestRunnerMain {
             headers = headers,
             body = body,
         )
-        val responseHeaders = response.headers.entries().flatMap { (name, values) ->
+        val responseHeaders = response.headers.entries().flatMap { [name, values] ->
             values.map { value -> name to value }
         }
         return Triple(response.status.value, responseHeaders, response.bodyAsBytes())
@@ -385,6 +363,36 @@ public object EchoWasmTestRunnerMain {
         }
         require(start == metadata.size) { "Unterminated ktor_wasi HTTP metadata" }
         return result
+    }
+
+    private fun executeHostedWasiRequest(
+        httpClient: HttpClient,
+        req: ActiveHttpRequest,
+    ): Int = try {
+        val fields = decodeMetadata(req.metadata)
+        if (fields.size < 2 || (fields.size - 2) % 2 != 0) {
+            -1
+        } else {
+            val method = fields[0]
+            val url = fields[1]
+            val headers = fields.drop(2).chunked(2).map { [k, v] -> k to v }
+            val [respStatus, respHeaders, respBody] = runBlocking {
+                executeKtorRequest(httpClient, method, url, headers, req.body)
+            }
+            req.responseMetadata = encodeMetadata(
+                buildList {
+                    add(respStatus.toString())
+                    respHeaders.forEach { [k, v] ->
+                        add(k.replace('\u0000', ' '))
+                        add(v.replace('\u0000', ' '))
+                    }
+                },
+            )
+            req.responseBody = respBody
+            0
+        }
+    } catch (_: Throwable) {
+        -1
     }
 
     private fun encodeMetadata(fields: List<String>): ByteArray {

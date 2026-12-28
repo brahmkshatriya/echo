@@ -699,13 +699,11 @@ private fun SongMetadataArtistText(
     val playerSheet = LocalPlayerSheet.current
     val artistColor = playerItemContentColor.copy(0.66f)
     val openArtist: (Artist) -> Unit = { artist ->
-        val extId = extensionId
-        val stack = backStack
-        if (extId != null && stack != null) {
+        if (extensionId != null && backStack != null) {
             playerSheet?.collapse()
-            stack.navigateFrom(
-                sourceKey = stack.lastOrNull(),
-                target = Media(extensionId = extId, item = artist, loaded = false),
+            backStack.navigateFrom(
+                sourceKey = backStack.lastOrNull(),
+                target = Media(extensionId = extensionId, item = artist, loaded = false),
                 isSameDestination = ::isSameAppDestination,
             )
         }

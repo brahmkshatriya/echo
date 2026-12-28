@@ -157,6 +157,10 @@ internal data class FeedUiState(
      * indices when duplicate track IDs appear in a feed.
      */
     val extractedTrackIndexByItemIndex: IntArray by lazy(LazyThreadSafetyMode.NONE) {
+        computeExtractedTrackIndices()
+    }
+
+    private fun computeExtractedTrackIndices(): IntArray {
         val indices = IntArray(displayItems.size) { -1 }
         var trackOffset = 0
         for (i in displayItems.indices) {
@@ -175,7 +179,7 @@ internal data class FeedUiState(
                 else -> Unit
             }
         }
-        indices
+        return indices
     }
 }
 

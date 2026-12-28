@@ -1,12 +1,22 @@
 package dev.brahmkshatriya.echo
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.view.KeyEvent as AndroidKeyEvent
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -16,19 +26,19 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.tooling.preview.Wallpapers
+import androidx.compose.ui.platform.LocalResources
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import dev.brahmkshatriya.echo.app.extensions.EchoAndroidExtensions
-import dev.brahmkshatriya.echo.app.extensions.EchoAppRuntime
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponentOwner
 import dev.brahmkshatriya.echo.app.extensions.ExtensionPlaybackBridge
@@ -38,36 +48,57 @@ import dev.brahmkshatriya.echo.app.extensions.MAX_ANDROID_EXTENSION_FILE_BYTES
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
 import dev.brahmkshatriya.echo.app.extensions.readAndroidUriBytesBounded
 import dev.brahmkshatriya.echo.app.extensions.resolveAndroidDisplayName
-import dev.brahmkshatriya.echo.extensions.kmplayer.kmplayerBuiltInExtension
-import dev.brahmkshatriya.echo.offline.offlineBuiltInExtension
-import dev.brahmkshatriya.echo.offline.source.OfflineAndroid
+import dev.brahmkshatriya.echo.app.platform.EXTRA_EXPAND_PLAYER
+import dev.brahmkshatriya.echo.app.platform.LocalWindowAttentionRequester
 import dev.brahmkshatriya.echo.app.platform.LocalWindowFullscreenControl
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponent
+import dev.brahmkshatriya.echo.app.platform.PlaybackComponentOwner
+import dev.brahmkshatriya.echo.app.platform.WindowAttentionRequester
 import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
 import dev.brahmkshatriya.echo.app.platform.rememberAndroidFontAdapter
-import dev.brahmkshatriya.echo.app.playback.EXTRA_EXPAND_PLAYER
-import dev.brahmkshatriya.echo.app.playback.PlaybackComponent
-import dev.brahmkshatriya.echo.app.playback.PlaybackComponentOwner
-import dev.brahmkshatriya.echo.app.playback.createPlaybackComponent
+import dev.brahmkshatriya.echo.app.playback.LocalAudioFile
+import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
+import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
 import dev.brahmkshatriya.echo.app.ui.App
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutAction
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.shortcuts.LocalEchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.theme.LocalFontAdapter
 import dev.brahmkshatriya.echo.app.ui.theme.LocalOnDarkThemeChanged
-import androidx.compose.ui.graphics.Color as ComposeColor
 import dev.brahmkshatriya.echo.app.ui.theme.LocalPlatformSystemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.PlatformSystemTheme
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 
 private const val EXTENSIONS_LOG_TAG = "EchoExtensions"
+private const val ATTENTION_CHANNEL_ID = "echo_extension_attention"
+private const val ATTENTION_NOTIFICATION_ID = 4102
 
 class MainActivity : ComponentActivity() {
     private val shortcutController = EchoShortcutController(
         usesMeta = false,
         allowFullscreenShortcut = true,
+        handlePointerHistoryNavigation = false,
     )
+    private val windowAttentionRequester = object : WindowAttentionRequester {
+        override fun requestAttention(reason: String?) {
+            requestAndroidWindowAttention(reason)
+        }
+
+        override fun clearAttention() {
+            clearAndroidAttentionNotification()
+        }
+    }
+    private var lastAppliedDarkTheme: Boolean? = null
+    private var isFullscreenMode: Boolean = false
+    private var swallowingMouseHistoryTouch: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,22 +110,34 @@ class MainActivity : ComponentActivity() {
         val darkMode =
             resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                     Configuration.UI_MODE_NIGHT_YES
-        val transparentNavigationBar =
+        val transparentBarStyle =
             if (darkMode) SystemBarStyle.dark(Color.TRANSPARENT)
             else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-        enableEdgeToEdge(navigationBarStyle = transparentNavigationBar)
+        enableEdgeToEdge(
+            statusBarStyle = transparentBarStyle,
+            navigationBarStyle = transparentBarStyle,
+        )
+        ensureSystemBarsVisibleIfNotFullscreen()
         setContent {
             val playback = (application as PlaybackComponentOwner).playbackComponent
             val extOwner = application as ExtensionComponentOwner
             val onDarkThemeChanged: (Boolean) -> Unit = remember(window) {
                 { dark ->
-                    val controller = WindowCompat.getInsetsController(window, window.decorView)
-                    controller.isAppearanceLightStatusBars = !dark
-                    controller.isAppearanceLightNavigationBars = !dark
+                    if (lastAppliedDarkTheme != dark) {
+                        lastAppliedDarkTheme = dark
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        controller.isAppearanceLightStatusBars = !dark
+                        controller.isAppearanceLightNavigationBars = !dark
+                        ensureSystemBarsVisibleIfNotFullscreen()
+                    }
                 }
             }
             CompositionLocalProvider(
-                LocalWindowFullscreenControl provides rememberWindowFullscreenControl(window),
+                LocalWindowFullscreenControl provides rememberWindowFullscreenControl(
+                    window = window,
+                    onFullscreenChanged = { isFullscreenMode = it },
+                ),
+                LocalWindowAttentionRequester provides windowAttentionRequester,
                 LocalOnDarkThemeChanged provides onDarkThemeChanged,
                 LocalEchoShortcutController provides shortcutController,
             ) {
@@ -124,17 +167,118 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ensureSystemBarsVisibleIfNotFullscreen()
         lifecycleScope.launch(Dispatchers.IO) {
             PlatformLinkOpener.refreshInstalledState()
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            clearAndroidAttentionNotification()
+            ensureSystemBarsVisibleIfNotFullscreen()
+        }
+    }
+
+    internal fun requestAndroidWindowAttention(reason: String?) {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            window.decorView.requestFocus()
+        }
+        if (hasWindowFocus()) return
+        postAndroidAttentionNotification(reason)
+    }
+
+    private fun postAndroidAttentionNotification(reason: String?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                ATTENTION_CHANNEL_ID,
+                "Extension prompts",
+                NotificationManager.IMPORTANCE_HIGH,
+            )
+            manager?.createNotificationChannel(channel)
+        }
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            ATTENTION_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val title = if (reason.isNullOrBlank()) {
+            "Action required in Echo"
+        } else {
+            "$reason needs your attention"
+        }
+        val notification = NotificationCompat.Builder(this, ATTENTION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mono)
+            .setContentTitle(title)
+            .setContentText("Tap to return to Echo")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(this).notify(ATTENTION_NOTIFICATION_ID, notification)
+        }.let {}
+    }
+
+    internal fun clearAndroidAttentionNotification() {
+        runCatching {
+            NotificationManagerCompat.from(this).cancel(ATTENTION_NOTIFICATION_ID)
+        }.let {}
+    }
+
+    private fun ensureSystemBarsVisibleIfNotFullscreen() {
+        if (isFullscreenMode) return
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        controller.show(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
+    }
+
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
         val composeEvent = ComposeKeyEvent(event)
-        if (shortcutController.handlePreviewKeyEvent(composeEvent)) return true
-        if (super.dispatchKeyEvent(event)) return true
-        return shortcutController.handleFallbackKeyEvent(composeEvent)
+        return shortcutController.handlePreviewKeyEvent(composeEvent) ||
+                super.dispatchKeyEvent(event) ||
+                shortcutController.handleFallbackKeyEvent(composeEvent)
     }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        shouldSwallowAndroidMouseHistoryTouch(ev) || super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        handleAndroidMouseHistoryMotionEvent(
+            ev,
+            shortcutController
+        ) || super.dispatchGenericMotionEvent(ev)
+
+    private fun shouldSwallowAndroidMouseHistoryTouch(ev: MotionEvent): Boolean =
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swallowingMouseHistoryTouch = isPureMouseHistoryButtonDown(ev)
+                swallowingMouseHistoryTouch
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasSwallowing = swallowingMouseHistoryTouch
+                swallowingMouseHistoryTouch = false
+                wasSwallowing
+            }
+
+            else -> swallowingMouseHistoryTouch
+        }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -157,10 +301,18 @@ class MainActivity : ComponentActivity() {
 
     private fun handleExtensionIntent(intent: Intent?) {
         val action = intent?.action ?: return
-        val app = application as MainApplication
-        val appContext = applicationContext
-        val extComponent = (application as ExtensionComponentOwner).extensionComponent
+        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+            handleAndroidSendIntent(intent, action)
+            return
+        }
+        if (action == Intent.ACTION_VIEW) {
+            handleAndroidViewIntent(intent)
+        }
+    }
 
+    private fun handleAndroidSendIntent(intent: Intent, action: String) {
+        val app = application as MainApplication
+        val extComponent = (application as ExtensionComponentOwner).extensionComponent
         if (action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             val url = extractFirstUrl(sharedText) ?: return
@@ -170,9 +322,41 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+        val uris = extractSendStreamUris(intent, action)
+        if (uris.isEmpty()) return
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        val audioUris = mutableListOf<Uri>()
+        for (uri in uris) {
+            val fileName = resolveAndroidDisplayName(this, uri, fallback = null)
+            if (fileName != null && EchoPackageFormat.fromFileName(fileName) != null) {
+                installIncomingAndroidExtension(uri, fileName)
+            } else {
+                audioUris += uri
+            }
+        }
+        if (audioUris.isNotEmpty()) {
+            playIncomingAndroidAudioUris(audioUris, intent.type)
+        }
+    }
 
-        if (action != Intent.ACTION_VIEW) return
+    private fun extractSendStreamUris(intent: Intent, action: String): List<Uri> =
+        if (action == Intent.ACTION_SEND_MULTIPLE) {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                .orEmpty()
+        } else {
+            listOfNotNull(
+                IntentCompat.getParcelableExtra(
+                    intent,
+                    Intent.EXTRA_STREAM,
+                    Uri::class.java
+                )
+            )
+        }
+
+    private fun handleAndroidViewIntent(intent: Intent) {
         val uri = intent.data ?: return
+        val app = application as MainApplication
+        val extComponent = (application as ExtensionComponentOwner).extensionComponent
         if (uri.scheme.equals("echo", ignoreCase = true)) {
             intent.data = null
             app.appScope.launch {
@@ -180,12 +364,127 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-
         if (uri.scheme != "content" && uri.scheme != "file") return
-        val fileName = resolveAndroidDisplayName(this, uri, fallback = null) ?: return
-        if (EchoPackageFormat.fromFileName(fileName) == null) return
+        val fileName = resolveAndroidDisplayName(this, uri, fallback = null)
+        if (fileName != null && EchoPackageFormat.fromFileName(fileName) != null) {
+            intent.data = null
+            installIncomingAndroidExtension(uri, fileName)
+            return
+        }
+        val mimeType = intent.type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+        if (isPlayableAudioFile(fileName.orEmpty(), mimeType)) {
+            intent.data = null
+            playIncomingAndroidAudioUris(listOf(uri), mimeType)
+            return
+        }
         intent.data = null
+        val label = fileName ?: uri.lastPathSegment ?: "file"
+        app.appScope.launch {
+            extComponent.postMessage("echo", "Unsupported file: $label")
+        }
+    }
 
+    private fun playIncomingAndroidAudioUris(uris: List<Uri>, fallbackMimeType: String?) {
+        val app = application as MainApplication
+        val appContext = applicationContext
+        val session = (application as PlaybackComponentOwner).playbackComponent.session
+        val playbackBridge = (application as ExtensionComponentOwner).playbackBridge
+        app.appScope.launch(Dispatchers.IO) {
+            val audioFiles = uris.mapNotNull { uri ->
+                buildAndroidLocalAudioFile(appContext, uri, fallbackMimeType)
+            }
+            if (audioFiles.isEmpty()) return@launch
+            playbackBridge.ensureReadyForPlayback()
+            withContext(Dispatchers.Main) {
+                if (session.playLocalAudioFiles(audioFiles)) {
+                    session.requestExpandPlayer()
+                }
+            }
+        }
+    }
+
+    private fun buildAndroidLocalAudioFile(
+        context: Context,
+        uri: Uri,
+        fallbackMimeType: String?,
+    ): LocalAudioFile? {
+        val fileName = resolveAndroidDisplayName(context, uri, fallback = null)
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+            ?: "Audio"
+        val mimeType =
+            runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: fallbackMimeType
+        if (!isPlayableAudioFile(fileName, mimeType)) return null
+        if (uri.scheme.equals("content", ignoreCase = true)) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }.let {}
+        }
+        return extractAndroidAudioMetadata(context, uri, fileName, mimeType)
+    }
+
+    private fun extractAndroidAudioMetadata(
+        context: Context,
+        uri: Uri,
+        fileName: String,
+        mimeType: String?,
+    ): LocalAudioFile {
+        var title: String? = null
+        var artist = ""
+        var album = ""
+        var durationMs: Long? = null
+        var artworkUri: String? = null
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                ?.trim()?.takeIf(String::isNotEmpty)
+            artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                ?.trim()?.takeIf(String::isNotEmpty)
+                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                    ?.trim().orEmpty()
+            album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                ?.trim().orEmpty()
+            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.takeIf { it > 0L }
+            val artBytes = retriever.embeddedPicture
+            if (artBytes != null && artBytes.isNotEmpty()) {
+                val artDir = File(context.cacheDir, "opened-audio-art").apply { mkdirs() }
+                val ext = if (
+                    artBytes.size >= 4 &&
+                    artBytes[0] == 0x89.toByte() &&
+                    artBytes[1] == 0x50.toByte() &&
+                    artBytes[2] == 0x4E.toByte() &&
+                    artBytes[3] == 0x47.toByte()
+                ) "png" else "jpg"
+                val artFile =
+                    File(artDir, "${uri.toString().hashCode().toUInt().toString(16)}.$ext")
+                artFile.writeBytes(artBytes)
+                artworkUri = Uri.fromFile(artFile).toString()
+            }
+        } catch (_: Throwable) {
+            // Fall back to filename-derived title when tags cannot be read.
+        } finally {
+            runCatching { retriever.release() }.let {}
+        }
+        return LocalAudioFile(
+            uri = uri.toString(),
+            fileName = fileName,
+            mimeType = mimeType,
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUri = artworkUri,
+            durationMs = durationMs,
+        )
+    }
+
+    private fun installIncomingAndroidExtension(uri: Uri, fileName: String) {
+        val app = application as MainApplication
+        val appContext = applicationContext
+        val extComponent = (application as ExtensionComponentOwner).extensionComponent
         app.appScope.launch(Dispatchers.IO) {
             val bytesResult = runCatching {
                 readAndroidUriBytesBounded(
@@ -223,23 +522,26 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun rememberWindowFullscreenControl(window: Window): WindowFullscreenControl =
+internal fun rememberWindowFullscreenControl(
+    window: Window,
+    onFullscreenChanged: (Boolean) -> Unit = {},
+): WindowFullscreenControl =
     remember(window) {
         val fullscreen = mutableStateOf(false)
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val bars = WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
-        var windowedBehavior = controller.systemBarsBehavior
         WindowFullscreenControl(fullscreen) {
-            if (fullscreen.value) {
-                controller.show(bars)
-                controller.systemBarsBehavior = windowedBehavior
-            } else {
-                windowedBehavior = controller.systemBarsBehavior
+            val nextFullscreen = !fullscreen.value
+            if (nextFullscreen) {
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(bars)
+            } else {
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                controller.show(bars)
             }
-            fullscreen.value = !fullscreen.value
+            fullscreen.value = nextFullscreen
+            onFullscreenChanged(nextFullscreen)
         }
     }
 
@@ -252,13 +554,31 @@ fun AppContent(
     val systemTheme: PlatformSystemTheme? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val context = LocalContext.current
-            remember(context) {
+            val resources = LocalResources.current
+            remember(context, resources) {
                 PlatformSystemTheme(
-                    primaryColor = ComposeColor(context.getColor(android.R.color.system_accent1_500)),
-                    secondaryColor = ComposeColor(context.getColor(android.R.color.system_accent2_500)),
-                    tertiaryColor = ComposeColor(context.getColor(android.R.color.system_accent3_500)),
+                    primaryColor = ComposeColor(
+                        resources.getColor(
+                            android.R.color.system_accent1_500,
+                            context.theme
+                        )
+                    ),
+                    secondaryColor = ComposeColor(
+                        resources.getColor(
+                            android.R.color.system_accent2_500,
+                            context.theme
+                        )
+                    ),
+                    tertiaryColor = ComposeColor(
+                        resources.getColor(
+                            android.R.color.system_accent3_500,
+                            context.theme
+                        )
+                    ),
                     colorScheme = { isDark ->
-                        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(
+                            context
+                        )
                     },
                 )
             }
@@ -276,30 +596,38 @@ fun AppContent(
     }
 }
 
-@Preview(
-    showBackground = false,
-    wallpaper = Wallpapers.BLUE_DOMINATED_EXAMPLE,
-    showSystemUi = false,
-    uiMode = Configuration.UI_MODE_NIGHT_YES or Configuration.UI_MODE_TYPE_NORMAL,
-    device = "spec:parent=pixel_5,navigation=buttons",
-)
-@Composable
-fun AppAndroidPreview() {
-    val context = LocalContext.current
-    val runtime = remember(context) {
-        EchoAndroidExtensions.init(context)
-        OfflineAndroid.init(context)
-        EchoAppRuntime.create(
-            playback = createPlaybackComponent(context, R.drawable.ic_mono),
-            builtInExtensions = listOf(
-                kmplayerBuiltInExtension(),
-                offlineBuiltInExtension(),
-            ),
-            initializeExtensions = false,
-        )
+internal fun isPureMouseHistoryButtonDown(ev: MotionEvent): Boolean {
+    if (!ev.isFromSource(InputDevice.SOURCE_MOUSE)) return false
+    val buttons = ev.buttonState
+    val historyMask = MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD
+    val otherMask = MotionEvent.BUTTON_PRIMARY or
+            MotionEvent.BUTTON_SECONDARY or
+            MotionEvent.BUTTON_TERTIARY
+    return (buttons and historyMask) != 0 && (buttons and otherMask) == 0
+}
+
+internal fun handleAndroidMouseHistoryMotionEvent(
+    ev: MotionEvent,
+    shortcutController: EchoShortcutController,
+): Boolean {
+    val action = ev.actionMasked
+    val isButtonEvent =
+        action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE
+    return isButtonEvent && when (ev.actionButton) {
+        MotionEvent.BUTTON_BACK -> {
+            if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+                shortcutController.dispatch(EchoShortcutAction.NavigateBack)
+            }
+            true
+        }
+
+        MotionEvent.BUTTON_FORWARD -> {
+            if (action == MotionEvent.ACTION_BUTTON_PRESS) {
+                shortcutController.dispatch(EchoShortcutAction.NavigateForward)
+            }
+            true
+        }
+
+        else -> false
     }
-    DisposableEffect(runtime) {
-        onDispose { runtime.close() }
-    }
-    AppContent(runtime.playback, runtime.extensions, runtime.playbackBridge)
 }

@@ -14,7 +14,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.tasks.KotlinNativeCompile
 import javax.inject.Inject
 
-internal const val ECHO_NATIVE_ABI_STAMP: String = "echo-0.0.1-kt2.5.0-cmp1.14.0"
+internal const val ECHO_NATIVE_ABI_STAMP: String = "echo-0.1.0-kt2.5.0-cmp1.14.0"
 
 private data class DesktopNativePackageTarget(
     val kmpTarget: String,
@@ -107,6 +107,7 @@ class EchoNativeExtensionPlugin @Inject constructor(
             echoExt = echoExt,
             snapshots = snapshots,
             assetDirs = assetDirs,
+            sdkVersion = pluginSdkVersion,
             outputRelativePath = "echo/manifest.json",
         )
 
@@ -135,8 +136,8 @@ class EchoNativeExtensionPlugin @Inject constructor(
 
         gradle.projectsEvaluated {
             collectEchoUserSourceDirs(kmp, sourceDirs)
-            val androidTask = configureAndroidPackaging(echoExt, snapshots, generateBundle, assetDirs, baseName)
-            val desktopTasks = configureDesktopPackaging(echoExt, snapshots, generateBundle, assetDirs, baseName)
+            val androidTask = configureAndroidPackaging(echoExt, snapshots, generateBundle, assetDirs, baseName, pluginSdkVersion)
+            val desktopTasks = configureDesktopPackaging(echoExt, snapshots, generateBundle, assetDirs, baseName, pluginSdkVersion)
             wireUmbrellaPackageTasks(echoExt, echoPackage, echoPackageAllDesktop, androidTask, desktopTasks)
         }
 
@@ -149,6 +150,7 @@ class EchoNativeExtensionPlugin @Inject constructor(
         generateBundle: TaskProvider<GenerateEchoBundleTask>,
         assetDirs: ConfigurableFileCollection,
         baseName: Provider<String>,
+        sdkVersion: String,
     ): TaskProvider<PackageEchoArchiveTask>? {
         val bundleClassesTask = tasks.findByName("bundleAndroidMainClassesToRuntimeJar") ?: return null
         val classesJarFile = layout.buildDirectory.file(
@@ -185,6 +187,7 @@ class EchoNativeExtensionPlugin @Inject constructor(
             echoExt = echoExt,
             snapshots = snapshots,
             assetDirs = assetDirs,
+            sdkVersion = sdkVersion,
             outputRelativePath = "echo/android/manifest.json",
         )
         androidManifest.configure {
@@ -222,6 +225,7 @@ class EchoNativeExtensionPlugin @Inject constructor(
         generateBundle: TaskProvider<GenerateEchoBundleTask>,
         assetDirs: ConfigurableFileCollection,
         baseName: Provider<String>,
+        sdkVersion: String,
     ): Map<String, TaskProvider<PackageEchoArchiveTask>> {
         val result = linkedMapOf<String, TaskProvider<PackageEchoArchiveTask>>()
         for (spec in DESKTOP_NATIVE_PACKAGE_TARGETS) {
@@ -260,6 +264,7 @@ class EchoNativeExtensionPlugin @Inject constructor(
                 echoExt = echoExt,
                 snapshots = snapshots,
                 assetDirs = assetDirs,
+                sdkVersion = sdkVersion,
                 outputRelativePath = "echo/native/${spec.kmpTarget}/manifest.json",
             )
             targetManifest.configure {
@@ -371,6 +376,7 @@ class EchoNativeExtensionPlugin @Inject constructor(
         echoExt: EchoNativeExtensionRepo,
         snapshots: Provider<List<EchoExtensionSnapshot>>,
         assetDirs: ConfigurableFileCollection,
+        sdkVersion: String,
         outputRelativePath: String,
     ): TaskProvider<GenerateEchoManifestTask> = tasks.register<GenerateEchoManifestTask>(taskName) {
         group = "echo"
@@ -381,6 +387,7 @@ class EchoNativeExtensionPlugin @Inject constructor(
         versionCode.set(echoExt.versionCode)
         runtimeKind.set("native")
         minEchoVersion.set(echoExt.minEchoVersion)
+        this.sdkVersion.set(sdkVersion)
         abiVersion.set(ECHO_NATIVE_ABI_STAMP)
         authors.set(echoExt.authors)
         repoUrl.set(echoExt.repoUrl)

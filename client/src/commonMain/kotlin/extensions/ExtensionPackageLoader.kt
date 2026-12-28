@@ -107,7 +107,7 @@ internal class ExtensionPackageLoader(
             .mapNotNull { it.icon?.replace('\\', '/')?.trimStart('/') }
             .toSet()
         return buildMap {
-            for ((rawKey, bytes) in archive.entries) {
+            for ([rawKey, bytes] in archive.entries) {
                 val clean = rawKey.replace('\\', '/').trimStart('/')
                 if (isBinaryCodeEntry(clean)) continue
                 val isIcon = clean in iconPaths || clean.removePrefix("assets/") in iconPaths
@@ -354,6 +354,7 @@ internal class ExtensionPackageLoader(
         component.clearActiveSelectionIfMatchingLocked(existingHandle)
         startupJobs.remove(id)?.cancel()
         nativeHost.cancelEventStream(id)
+        nativeHost.cancelWebViews(id)
         component.cancelAccountSync(id)
         when (runtime) {
             EchoRuntimeKind.Wasm -> wasmHost.unload(id)

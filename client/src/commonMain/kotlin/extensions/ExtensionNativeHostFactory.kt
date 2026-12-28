@@ -1,9 +1,7 @@
 package dev.brahmkshatriya.echo.app.extensions
 
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import dev.brahmkshatriya.echo.dsl.ECHO_CREDENTIAL_HEADER
 import dev.brahmkshatriya.echo.dsl.EchoCredentials
 import dev.brahmkshatriya.echo.dsl.EchoExtensions
@@ -18,8 +16,6 @@ import dev.brahmkshatriya.echo.host.KmpStorageEchoSettingsStore
 import dev.brahmkshatriya.echo.host.KmpStorageEchoStorage
 import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import dev.brahmkshatriya.echo.models.Capability
-import dev.brahmkshatriya.echo.models.EchoError
-import dev.brahmkshatriya.echo.models.EchoException
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.ExtensionInfo
 import dev.brahmkshatriya.echo.models.FeedRef
@@ -28,7 +24,6 @@ import dev.brahmkshatriya.echo.models.RemoteExtensionInfo
 import dev.brahmkshatriya.echo.models.WebProfile
 import dev.brahmkshatriya.echo.models.WebViewResult
 import dev.brahmkshatriya.echo.models.WebViewTask
-import dev.brahmkshatriya.echo.models.asException
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.api.createClientPlugin
@@ -48,7 +43,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * Builds native [EchoHostServices] and [NativeHostContext] bindings for extensions, and coordinates
- * interactive WebView sessions, extension snackbar messages, and extension event streams.
+ * foreground and hidden WebView sessions, extension snackbar messages, and extension event streams.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class ExtensionNativeHostFactory(
@@ -60,11 +55,18 @@ internal class ExtensionNativeHostFactory(
     private val eventStreamLock = Mutex()
     private val eventStreamJobs = linkedMapOf<String, Job>()
     private val nextRequestId = AtomicLong(1L)
+    private val webViewCoordinator = ExtensionWebViewCoordinator(
+        uiDispatcher = component.uiDispatcher,
+        nextRequestId = { nextRequestId.fetchAndAdd(1L) },
+    )
 
     val pendingMessages = mutableStateListOf<ExtensionSnackbarMessage>()
 
-    var activeWebViewRequest by mutableStateOf<ActiveWebViewRequest?>(null)
-        private set
+    val activeWebViewRequest: ActiveWebViewRequest?
+        get() = webViewCoordinator.activeInteractiveRequest
+
+    val backgroundWebViewRequests: SnapshotStateList<ActiveWebViewRequest>
+        get() = webViewCoordinator.backgroundRequests
 
     val currentRequestId: Long
         get() = nextRequestId.load()
@@ -93,7 +95,7 @@ internal class ExtensionNativeHostFactory(
             },
             webView = object : EchoWebView {
                 override suspend fun run(task: WebViewTask): WebViewResult =
-                    runInteractiveWebView(info.id, task)
+                    runWebView(info.id, task)
             },
             extensions = object : EchoExtensions {
                 override suspend fun list(): List<RemoteExtensionInfo> = emptyList()
@@ -241,7 +243,7 @@ internal class ExtensionNativeHostFactory(
         }
     }
 
-    suspend fun runInteractiveWebView(extensionId: String, task: WebViewTask): WebViewResult {
+    suspend fun runWebView(extensionId: String, task: WebViewTask): WebViewResult {
         val effectiveWasmPermissions = component.getExtensionSnapshot(extensionId)
             ?.takeIf { it.runtime == EchoRuntimeKind.Wasm }
             ?.let { ext ->
@@ -269,32 +271,11 @@ internal class ExtensionNativeHostFactory(
             val scopedName = scopedPersistentWebViewProfileName(extensionId, persistentProfile.name)
             component.recordWebViewProfile(extensionId, scopedName)
         }
-        val deferred = CompletableDeferred<WebViewResult>()
-        val request = ActiveWebViewRequest(
-            id = nextRequestId.fetchAndAdd(1L),
+        val rawResult = webViewCoordinator.run(
             extensionId = extensionId,
             task = task,
-            deferred = deferred,
             isCookieUrlAllowed = cookieUrlAllowed,
         )
-        val superseded = withContext(component.uiDispatcher) {
-            val previous = activeWebViewRequest
-            activeWebViewRequest = request
-            previous
-        }
-        superseded?.deferred?.completeExceptionally(
-            CancellationException("Superseded by newer WebView request"),
-        )
-        val rawResult = try {
-            deferred.await()
-        } catch (e: CancellationException) {
-            withContext(NonCancellable + component.uiDispatcher) {
-                if (activeWebViewRequest?.id == request.id) {
-                    activeWebViewRequest = null
-                }
-            }
-            throw e
-        }
         return if (effectiveWasmPermissions != null && rawResult.cookies.isNotEmpty()) {
             rawResult.copy(cookies = rawResult.cookies.filterKeys(cookieUrlAllowed))
         } else {
@@ -302,39 +283,20 @@ internal class ExtensionNativeHostFactory(
         }
     }
 
-    fun completeWebView(requestId: Long, result: WebViewResult) {
-        val active = takeActiveWebViewRequest(requestId) ?: return
-        active.deferred.complete(result)
-    }
+    fun completeWebView(requestId: Long, result: WebViewResult) =
+        webViewCoordinator.complete(requestId, result)
 
-    fun cancelWebView(requestId: Long) {
-        val active = takeActiveWebViewRequest(requestId) ?: return
-        active.deferred.completeExceptionally(
-            EchoError.Custom("cancelled", "Authentication WebView cancelled by user").asException(),
-        )
-    }
+    fun cancelWebView(requestId: Long) =
+        webViewCoordinator.cancel(requestId)
 
-    fun failWebView(requestId: Long, error: Throwable) {
-        val active = takeActiveWebViewRequest(requestId) ?: return
-        val mapped = when (error) {
-            is EchoException -> error
-            else -> EchoError.Custom(
-                "webview_error",
-                error.message ?: "Embedded WebView failed",
-            ).asException()
-        }
-        active.deferred.completeExceptionally(mapped)
-    }
+    fun failWebView(requestId: Long, error: Throwable) =
+        webViewCoordinator.fail(requestId, error)
 
-    private fun takeActiveWebViewRequest(requestId: Long): ActiveWebViewRequest? {
-        val active = activeWebViewRequest ?: return null
-        if (active.id != requestId) return null
-        activeWebViewRequest = null
-        return active
-    }
+    suspend fun cancelWebViews(extensionId: String) =
+        webViewCoordinator.cancelForExtension(extensionId)
 
     fun closeHttpClient(extensionId: String) {
-        var removed: HttpClient? = null
+        val removed: HttpClient
         while (true) {
             val current = nativeHttpClients.load()
             val target = current[extensionId] ?: return
@@ -351,6 +313,7 @@ internal class ExtensionNativeHostFactory(
     }
 
     fun closeAllSync() {
+        webViewCoordinator.closeAllSync()
         if (eventStreamLock.tryLock()) {
             try {
                 eventStreamJobs.values.forEach { it.cancel() }
@@ -394,7 +357,7 @@ internal class ExtensionNativeHostFactory(
             followRedirects = true
             install(credentialPlugin)
         }
-        var previousClient: HttpClient? = null
+        var previousClient: HttpClient?
         while (true) {
             val current = nativeHttpClients.load()
             previousClient = current[extensionId]

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.ui.shortcuts.mouseModalBackNavigation
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_close
 import kotlinx.coroutines.launch
@@ -220,7 +221,9 @@ fun EchoAlertDialog(
             shape = RoundedCornerShape(24.dp),
             color = AlertDialogDefaults.containerColor,
             tonalElevation = AlertDialogDefaults.TonalElevation,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .mouseModalBackNavigation(dismissEnabled = dismissEnabled),
         ) {
             EchoAlertDialogBody(
                 title = title,

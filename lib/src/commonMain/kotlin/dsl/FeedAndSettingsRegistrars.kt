@@ -23,14 +23,14 @@ internal class SettingsSnapshotStore(initial: Map<String, String>) {
 
     suspend fun put(key: String, value: String) {
         writeLock.withLock {
-            current = current + (key to value)
+            current += (key to value)
         }
     }
 
     suspend fun remove(key: String) {
         writeLock.withLock {
             if (key in current) {
-                current = current - key
+                current -= key
             }
         }
     }
@@ -60,7 +60,7 @@ internal class RegisteredSettingEntry<T>(
     }
 
     override fun onChange(listener: suspend (T) -> Unit) {
-        listeners = listeners + listener
+        listeners += listener
     }
 
     suspend fun notifyFromRaw(raw: String) {
@@ -265,7 +265,7 @@ internal class SettingsRegistrar(
     }
 }
 
-private fun missingPageError(ownerLabel: String): String =
+internal fun missingPageError(ownerLabel: String): String =
     "$ownerLabel { feed { ... } } requires `page { tab, cursor -> ... }`"
 
 internal class FeedRegistrar<F : FeedItem> : FeedScope<F> {

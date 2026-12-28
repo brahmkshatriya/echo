@@ -88,8 +88,11 @@ internal fun ExtensionComponent.recordReportedError(
         summary = title,
         extensionId = resolvedExtId,
         extensionName = ext?.name,
+        extensionVersion = ext?.version,
+        extensionSdkVersion = ext?.sdkVersion,
         error = error,
         rawMessage = cleanRaw,
+        includeEnvironmentHeader = false,
     )
     recordCrashLogAsync(
         CrashLogDraft(
@@ -119,8 +122,10 @@ internal fun ExtensionComponent.recordExtensionLoadFailure(
         summary = message,
         extensionId = extensionId,
         extensionName = extensionName,
+        extensionVersion = extensionVersion,
         error = error,
         rawMessage = message,
+        includeEnvironmentHeader = false,
     )
     val subtitle = listOfNotNull(
         extensionName.takeIf(String::isNotBlank),
