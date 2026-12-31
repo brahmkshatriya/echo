@@ -130,6 +130,7 @@ jobs:
           ./gradlew --no-daemon --stacktrace --no-configuration-cache \
             "-PECHO_SDK_VERSION=$SDK_VERSION" \
             :host:packageEchoRuntime \
+            :lib:dokkaGeneratePublicationHtml \
             publishEchoSdkLinuxCommonToEchoRepository \
             publishEchoSdkWindowsToEchoRepository
 
@@ -140,6 +141,7 @@ jobs:
           runtime_id="$(tr -d '\r\n' < host/build/echo-runtime/runtime-id.txt)"
           test -n "$runtime_id"
           test -s "host/build/echo-runtime/${runtime_id}.zip"
+          test -s "lib/build/dokka/html/index.html"
       - uses: actions/upload-artifact@v4
         with:
           name: echo-repo-linux-${{ needs.prepare.outputs.artifact_tag }}
@@ -150,6 +152,12 @@ jobs:
         with:
           name: echo-runtime-${{ needs.prepare.outputs.artifact_tag }}
           path: host/build/echo-runtime
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-docs-${{ needs.prepare.outputs.artifact_tag }}
+          path: lib/build/dokka/html
           if-no-files-found: error
           retention-days: 7
 
@@ -467,3 +475,33 @@ jobs:
           path: release/echo-runtime
       - name: Publish Echo runtime pack to runtime branch
         run: ./gradlew --no-daemon --stacktrace --no-configuration-cache :host:publishEchoRuntime -PechoRuntimeDir=release/echo-runtime
+
+  publish-docs:
+    name: Deploy Echo SDK Dokka docs
+    if: needs.prepare.outputs.publish == 'true'
+    needs:
+      - prepare
+      - linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: echo-docs-${{ needs.prepare.outputs.artifact_tag }}
+          path: release/dokka-html
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: release/dokka-html
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

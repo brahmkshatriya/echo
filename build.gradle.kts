@@ -8,6 +8,7 @@ plugins {
 
     alias(libs.plugins.androidApplication) apply false
     alias(libs.plugins.androidKMPLibrary) apply false
+    alias(libs.plugins.dokka) apply false
     id("dev.brahmkshatriya.echo.workspace")
     id("dev.brahmkshatriya.echo.wasm") apply false
 }

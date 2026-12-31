@@ -100,6 +100,10 @@ abstract class BuildAndroidDriverDexTask @Inject constructor(
         val runnerCodeSource = runCatching {
             File(EchoR8Runner::class.java.protectionDomain.codeSource.location.toURI())
         }.getOrNull()?.takeIf(File::exists)
+        val kotlinStdlibCodeSource = runCatching {
+            File(Unit::class.java.protectionDomain.codeSource.location.toURI())
+        }.getOrNull()?.takeIf(File::exists)
+        val useEchoRunner = runnerCodeSource != null && kotlinStdlibCodeSource != null
 
         val workDir = File(temporaryDir, "r8-work").apply {
             deleteRecursively()
@@ -130,7 +134,7 @@ abstract class BuildAndroidDriverDexTask @Inject constructor(
         if (outFile.exists()) outFile.delete()
 
         val r8Args = buildList {
-            if (runnerCodeSource != null && logger.isInfoEnabled) {
+            if (useEchoRunner && logger.isInfoEnabled) {
                 add("--echo-verbose")
             }
             add("--release")
@@ -149,8 +153,8 @@ abstract class BuildAndroidDriverDexTask @Inject constructor(
 
         execOperations.javaexec {
             classpath(r8Jars)
-            if (runnerCodeSource != null) {
-                classpath(runnerCodeSource)
+            if (useEchoRunner) {
+                classpath(runnerCodeSource, kotlinStdlibCodeSource)
                 mainClass.set(EchoR8Runner::class.java.name)
             } else {
                 mainClass.set("com.android.tools.r8.R8")

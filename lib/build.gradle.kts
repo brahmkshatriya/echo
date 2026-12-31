@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.androidKMPLibrary)
+    alias(libs.plugins.dokka)
     `maven-publish`
 }
 
@@ -37,5 +38,24 @@ kotlin {
                 compileOnly(libs.ktorwasi.client.wasi)
             }
         }
+    }
+}
+
+dokka {
+    moduleName.set("lib")
+    moduleVersion.set(providers.provider { version.toString() })
+    dokkaSourceSets.configureEach {
+        includes.from("README.md")
+        sourceLink {
+            localDirectory.set(file("src"))
+            remoteUrl("https://github.com/brahmkshatriya/echo/tree/main/lib/src")
+            remoteLineSuffix.set("#L")
+        }
+    }
+    pluginsConfiguration.html {
+        customStyleSheets.from("styles.css")
+        footerMessage.set(
+            """made by <a style="color: inherit; text-decoration: underline;" href="https://github.com/brahmkshatriya">@brahmkshatriya</a>""",
+        )
     }
 }

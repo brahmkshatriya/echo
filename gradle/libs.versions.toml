@@ -116,3 +116,4 @@ androidKMPLibrary = { id = "com.android.kotlin.multiplatform.library", version.r
 androidApplication = { id = "com.android.application", version.ref = "agp" }
 
 composeNative = { id = "dev.brahmkshatriya.compose", version.ref = "composeNative" }
+dokka = { id = "org.jetbrains.dokka", version = "2.3.1" }
