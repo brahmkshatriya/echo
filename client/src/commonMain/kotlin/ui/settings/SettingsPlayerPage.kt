@@ -256,6 +256,9 @@ internal fun SettingsPlayerPage(
             onAutoRadioChange = { enabled ->
                 settingsStore?.update { it.copy(autoStartRadio = enabled) }
             },
+            onAutoSkipUnplayableChange = { enabled ->
+                settingsStore?.update { it.copy(autoSkipUnplayableTracks = enabled) }
+            },
         )
 
         settingsPlayerReplayGainGroup(
@@ -409,6 +412,7 @@ private fun LazyListScope.settingsPlayerBehaviorGroup(
     onKeepQueueChange: (Boolean) -> Unit,
     onStopPlayerChange: (Boolean) -> Unit,
     onAutoRadioChange: (Boolean) -> Unit,
+    onAutoSkipUnplayableChange: (Boolean) -> Unit,
 ) {
     val cardModifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding)
     settingsSectionHeading(listState, "player-behavior-header", "Behavior", topSpace = true)
@@ -459,6 +463,20 @@ private fun LazyListScope.settingsPlayerBehaviorGroup(
                 summary = "Queue more tracks before silence wins",
                 checked = settings.autoStartRadio,
                 onCheckedChange = onAutoRadioChange,
+            )
+        }
+        card(
+            key = "player-auto-skip-unplayable",
+            contentType = "settings-switch",
+            colors = cardColors,
+            elevation = cardElevation,
+            modifier = cardModifier,
+        ) {
+            EchoSwitchSettingRow(
+                title = "Auto-skip unplayable songs",
+                summary = "Skip up to 2 broken songs in a row",
+                checked = settings.autoSkipUnplayableTracks,
+                onCheckedChange = onAutoSkipUnplayableChange,
             )
         }
     }

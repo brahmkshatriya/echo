@@ -140,6 +140,16 @@ jobs:
         with:
           path: ~/.cache/echo-sdl3
           key: echo-sdl3-bookworm-${{ matrix.arch }}-3.4.22-v1
+      - name: Expand runner swap for native release linking
+        run: |
+          set -euo pipefail
+          swap_path="$(df -BG /mnt 2>/dev/null | awk 'NR==2 && $4+0 >= 10 {print "/mnt/echo-swapfile"}' || true)"
+          swap_path="${swap_path:-/echo-swapfile}"
+          sudo fallocate -l 8G "$swap_path" || sudo dd if=/dev/zero of="$swap_path" bs=1M count=8192 status=none
+          sudo chmod 600 "$swap_path"
+          sudo mkswap "$swap_path"
+          sudo swapon "$swap_path"
+          free -h
       - name: Build Linux AppImage in Debian Bookworm
         env:
           TARGET_ARCH: ${{ matrix.arch }}
@@ -174,6 +184,7 @@ jobs:
           fi
           docker run --rm \
             "${extra_args[@]}" \
+            -e "CI=true" \
             -e "HOST_UID=$(id -u)" \
             -e "HOST_GID=$(id -g)" \
             -e "GITHUB_WORKSPACE=$GITHUB_WORKSPACE" \
@@ -342,10 +353,13 @@ jobs:
               test -s "$JAVA_HOME/lib/security/cacerts" || { echo "Missing Java cacerts at $JAVA_HOME/lib/security/cacerts" >&2; exit 1; }
               keytool -list -cacerts -storepass changeit >/dev/null
 
-              export GRADLE_OPTS="-Xmx6144M -Dfile.encoding=UTF-8"
+              export GRADLE_OPTS="-Xmx512M -Dfile.encoding=UTF-8"
               ./gradlew --no-daemon --stacktrace --no-configuration-cache \
-                "-Dorg.gradle.jvmargs=-Xmx6144M -Dfile.encoding=UTF-8" \
-                "-Pkotlin.native.jvmArgs=-Xmx8g" \
+                "-Dorg.gradle.jvmargs=-Xmx2048M -Dfile.encoding=UTF-8" \
+                "-Pkotlin.daemon.jvmargs=-Xmx1536M" \
+                "-Pkotlin.native.disableCompilerDaemon=true" \
+                "-Pkotlin.native.jvmArgs=-Xmx5g" \
+                "-Pecho.backendThreads=2" \
                 "-PVERSION=$NIGHTLY_VERSION" \
                 ":apps:desktop:$GRADLE_TASK"
             '
@@ -354,8 +368,9 @@ jobs:
           APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
+          command -v zstd >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq zstd)
           python3 - <<'PY'
-          import os, re, subprocess, tempfile, zipfile
+          import os, re, struct, subprocess, tempfile, zipfile, zlib
           from pathlib import Path
 
           appimage_arch = os.environ["APPIMAGE_ARCH"]
@@ -423,15 +438,32 @@ jobs:
           if checked_bins == 0:
               raise SystemExit(f"No ELF executables found under {appdir / 'usr/bin'}")
 
+          def read_zip_member(zf, archive_path, info):
+              if info.compress_type != 93:
+                  return zf.read(info)
+              with archive_path.open("rb") as raw:
+                  raw.seek(info.header_offset)
+                  sig, _, _, _, _, _, _, _, _, name_len, extra_len = struct.unpack("<4sHHHHHIIIHH", raw.read(30))
+                  if sig != b"PK\x03\x04":
+                      raise SystemExit(f"{archive_path.name}:{info.filename}: invalid ZIP local header")
+                  raw.seek(name_len + extra_len, 1)
+                  compressed = raw.read(info.compress_size)
+              data = subprocess.check_output(["zstd", "-dc"], input=compressed)
+              if (zlib.crc32(data) & 0xFFFFFFFF) != info.CRC:
+                  raise SystemExit(f"{archive_path.name}:{info.filename}: CRC mismatch after zstd decompression")
+              return data
+
           driver_platform = "linux-x64" if appimage_arch == "x86_64" else "linux-arm64"
           for ewasm in sorted(appdir.rglob("*.ewasm")):
               with zipfile.ZipFile(ewasm) as zf:
-                  for member in zf.namelist():
-                      if f"drivers/{driver_platform}/" in member and not member.endswith("/"):
+                  for info in zf.infolist():
+                      member = info.filename
+                      if f"drivers/{driver_platform}/" in member and not info.is_dir():
                           with tempfile.TemporaryDirectory() as td:
                               extracted = Path(td) / Path(member).name
-                              extracted.write_bytes(zf.read(member))
-                              if extracted.read_bytes()[:4] == b"\x7fELF":
+                              data = read_zip_member(zf, ewasm, info)
+                              extracted.write_bytes(data)
+                              if data[:4] == b"\x7fELF":
                                   check_elf(extracted, f"{ewasm.name}:{member}")
 
           appimage = dist_dir / f"Echo-{nightly_version}-linux-{appimage_arch}.AppImage"
@@ -469,8 +501,8 @@ jobs:
           key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
       - env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
-          GRADLE_OPTS: "-Xmx6144M -Dfile.encoding=UTF-8"
-        run: .\gradlew.bat "-Dorg.gradle.jvmargs=-Xmx6144M -Dfile.encoding=UTF-8" "-Pkotlin.native.jvmArgs=-Xmx8g" "-PVERSION=$env:NIGHTLY_VERSION" :apps:desktop:packageWindowsX64ReleaseZip
+          GRADLE_OPTS: "-Xmx512M -Dfile.encoding=UTF-8"
+        run: .\gradlew.bat "-Dorg.gradle.jvmargs=-Xmx2048M -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx1536M" "-Pkotlin.native.disableCompilerDaemon=true" "-Pkotlin.native.jvmArgs=-Xmx5g" "-Pecho.backendThreads=2" "-PVERSION=$env:NIGHTLY_VERSION" :apps:desktop:packageWindowsX64ReleaseZip
       - uses: actions/upload-artifact@v4
         with:
           name: echo-windows-x64
@@ -497,8 +529,8 @@ jobs:
       - run: brew install sdl3
       - env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
-          GRADLE_OPTS: "-Xmx6144M -Dfile.encoding=UTF-8"
-        run: ./gradlew "-Dorg.gradle.jvmargs=-Xmx6144M -Dfile.encoding=UTF-8" "-Pkotlin.native.jvmArgs=-Xmx8g" "-PVERSION=$NIGHTLY_VERSION" :apps:desktop:packageMacosArm64ReleaseDmg
+          GRADLE_OPTS: "-Xmx512M -Dfile.encoding=UTF-8"
+        run: ./gradlew "-Dorg.gradle.jvmargs=-Xmx2048M -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx1536M" "-Pkotlin.native.disableCompilerDaemon=true" "-Pkotlin.native.jvmArgs=-Xmx5g" "-Pecho.backendThreads=2" "-PVERSION=$NIGHTLY_VERSION" :apps:desktop:packageMacosArm64ReleaseDmg
       - uses: actions/upload-artifact@v4
         with:
           name: echo-macos-arm64

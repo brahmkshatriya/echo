@@ -142,6 +142,7 @@ data class AppSettingsSnapshot(
     val motionEffectsEnabled: Boolean = true,
     val streamQuality: StreamQualityPreference = StreamQualityPreference.Highest,
     val autoStartRadio: Boolean = true,
+    val autoSkipUnplayableTracks: Boolean = true,
     val keepPlayerQueue: Boolean = true,
     val stopPlayerOnTaskRemoved: Boolean = false,
     val audioFadeSeconds: Int = 0,
@@ -288,10 +289,26 @@ class AppSettingsStore(
 
     fun exportJson(): String = json.encodeToString(AppSettingsSnapshot.serializer(), snapshot)
 
-    fun importJson(raw: String): Result<Unit> = runCatching {
+    fun importJsonWithSeedImage(raw: String, restoredSeedImage: ByteArray?): Result<Unit> = runCatching {
         val decoded = json.decodeFromString(AppSettingsSnapshot.serializer(), raw).sanitized()
-        snapshot = decoded
-        persist(decoded)
+        val hasRestoredImage = restoredSeedImage != null && restoredSeedImage.isNotEmpty()
+        val effective = if (!hasRestoredImage && decoded.themeSeedSource == AppThemeSeedSource.Image) {
+            decoded.copy(
+                themeSeedSource = AppThemeSeedSource.Color,
+                seedImageName = null,
+                seedImageSwatches = emptyList(),
+            )
+        } else {
+            decoded
+        }
+        snapshot = effective
+        if (hasRestoredImage) {
+            seedImageBytes = restoredSeedImage.copyOf()
+            persist(effective, SeedImageWrite.Put(Base64.encode(restoredSeedImage)))
+        } else {
+            seedImageBytes = null
+            persist(effective, SeedImageWrite.Remove)
+        }
     }
 
     private fun persist(

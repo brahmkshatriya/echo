@@ -602,6 +602,26 @@ internal suspend fun dispatchCoreExtensionRequest(
         val imported = extensions.importSettingsJson(req.extensionId, req.rawJson).getOrThrow()
         CoreResponse.IntResult(imported)
     }
+    is CoreRequest.ExtExportBackup -> {
+        val zipBytes = extensions.exportExtensionBackup(req.extensionId)
+        CoreResponse.BytesResult(Base64.encode(zipBytes))
+    }
+    is CoreRequest.ExtImportBackup -> {
+        val imported = extensions.importExtensionBackup(req.extensionId, Base64.decode(req.zipBase64)).getOrThrow()
+        CoreResponse.ExtensionBackupImportResponse(imported)
+    }
+    is CoreRequest.ExportUnifiedBackup -> {
+        val seedBytes = req.themeSeedImageBase64?.let { Base64.decode(it) }
+        val zipBytes = extensions.exportUnifiedBackup(
+            appSettingsJson = req.appSettingsJson,
+            themeSeedImageBytes = seedBytes,
+        )
+        CoreResponse.BytesResult(Base64.encode(zipBytes))
+    }
+    is CoreRequest.ImportUnifiedBackup -> {
+        val imported = extensions.importUnifiedBackup(Base64.decode(req.zipBase64)).getOrThrow()
+        CoreResponse.UnifiedBackupImportResponse(imported)
+    }
     is CoreRequest.ExtUpdateSetting -> {
         extensions.updateSetting(req.extensionId, req.key, req.encodedValue).getOrThrow()
         CoreResponse.UnitOk

@@ -1225,6 +1225,7 @@ private class EchoCoreServerInstance(
             runtime.playbackBridge.autoStartRadio = snapshot.autoStartRadio
             runtime.playbackBridge.setKeepPlayerQueue(snapshot.keepPlayerQueue)
             runtime.playback.session.stopPlayerOnTaskRemoved = snapshot.stopPlayerOnTaskRemoved
+            runtime.playback.session.autoSkipUnplayableTracks = snapshot.autoSkipUnplayableTracks
             runtime.playback.session.engine.setAudioFadeDurationMs(snapshot.audioFadeSeconds * 1_000L)
             runtime.playback.session.engine.setReplayGainConfig(
                 ReplayGainConfig(

@@ -171,7 +171,9 @@ private fun VideoPlayerItem(
                         Text(artistText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                LikeToggle(session.isFavourite(entryId)) { session.setFavourite(entryId, it) }
+                if (session.canFavourite(entryId)) {
+                    LikeToggle(session.isFavourite(entryId)) { session.setFavourite(entryId, it) }
+                }
                 TextButton(onClick = { sheet?.collapse() }) { Text("Collapse") }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {

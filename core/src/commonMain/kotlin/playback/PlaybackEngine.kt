@@ -9,6 +9,7 @@ import dev.brahmkshatriya.echo.app.settings.ReplayGainMode
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.ReplayGain
 import dev.brahmkshatriya.echo.models.StreamMedia
+import dev.brahmkshatriya.echo.models.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -38,7 +39,14 @@ import kotlin.time.TimeSource
 internal const val MAX_AUDIO_FADE_DURATION_MS = 10_000L
 private const val PRELOAD_FADE_HEADROOM_MS = 5_000L
 private val STUCK_PRELOAD_RELOAD_THRESHOLD = 5.seconds
+internal const val MAX_CONSECUTIVE_AUTO_SKIPS = 2
+private const val AUTO_SKIP_RESET_PLAYED_MS = 2_000L
+private val AUTO_SKIP_RESET_ELAPSED = 3.seconds
 private const val WEB_BEAT_FFT_SIZE = 4096
+
+internal fun PlayableMedia.isAutoSkipEligibleSong(): Boolean =
+    sourceTrack?.let { it.type == Track.Type.Song || it.type == Track.Type.VideoSong }
+        ?: (kind == MediaKind.Audio)
 const val MAX_PLAYBACK_VOLUME = 1.5f
 internal const val MIN_REPLAY_GAIN_PREAMP_DB = -12
 internal const val MAX_REPLAY_GAIN_PREAMP_DB = 12
@@ -117,6 +125,8 @@ class PlaybackEngine(
         var commandedPlaying = false
         var handledEnd = false
         var loadStartedMark: TimeMark? = null
+        var playbackConfirmMark: TimeMark? = null
+        var playbackConfirmPositionMs: Long = 0L
         val beat = LiveBeatInterpolation()
         private var lastSpectrumFrame: PlayerAudioFrame? = null
         private var beatMeter: KineticBeatMeter? = null
@@ -282,6 +292,8 @@ class PlaybackEngine(
             resetSpectrum()
             handledEnd = false
             loadStartedMark = null
+            playbackConfirmMark = null
+            playbackConfirmPositionMs = 0L
         }
 
         private var closed = false
@@ -435,6 +447,9 @@ class PlaybackEngine(
     private var closed = false
     private var pendingPlayWaitingForEngine = false
     private var reportingFailure = false
+    private var preparingIncoming = false
+    private var consecutiveAutoSkips = 0
+    private val autoSkippedEntryIds = mutableSetOf<Int>()
     private var ducking = 1f
     private var dismissalGain = 1f
     var audioFadeDurationMs: Long = 0L
@@ -577,8 +592,24 @@ class PlaybackEngine(
         }
     }
 
+    private fun resetAutoSkipStreak() {
+        consecutiveAutoSkips = 0
+        autoSkippedEntryIds.clear()
+    }
+
     fun select(id: Int, forceReload: Boolean = false) {
+        selectInternal(id = id, forceReload = forceReload, resetAutoSkipStreak = true)
+    }
+
+    private fun selectInternal(
+        id: Int,
+        forceReload: Boolean = false,
+        resetAutoSkipStreak: Boolean = true,
+    ) {
         if (closed) return
+        if (resetAutoSkipStreak) {
+            resetAutoSkipStreak()
+        }
         val entry = session.entry(id) ?: return clear()
         if (
             !forceReload &&
@@ -664,6 +695,8 @@ class PlaybackEngine(
                     currentCoroutineContext().ensureActive()
                     if (generation != epoch) return@launch
                     deck.timeline?.beginSelection()
+                    deck.playbackConfirmMark = null
+                    deck.playbackConfirmPositionMs = 0L
                     deck.published = true
                     deck.handledEnd = false
                     deck.gain = 1f
@@ -746,6 +779,7 @@ class PlaybackEngine(
     fun setPlaying(playing: Boolean) {
         if (!playing && !reportingFailure) {
             pendingPlayWaitingForEngine = false
+            resetAutoSkipStreak()
         }
         try {
             val current = selected?.takeIf { it.published }
@@ -949,6 +983,8 @@ class PlaybackEngine(
             deck.published = false
             deck.handledEnd = false
             deck.loadStartedMark = TimeSource.Monotonic.markNow()
+            deck.playbackConfirmMark = null
+            deck.playbackConfirmPositionMs = 0L
             val playableSource = buildPlayableSource(source)
             val loadResult = deck.player.load(playableSource, playWhenReady = false, uriOverride = source.uri)
             if (loadResult.isFailure) {
@@ -1108,20 +1144,12 @@ class PlaybackEngine(
             }
             return
         }
-        if (deck === incoming) {
-            val id = deck.entry?.id
-            cancelAutomaticTransition()
-            session.reportError(
-                "Could not transition to the next item",
-                deckErrorThrowable(errorEvent),
-                id,
+        if (deck === incoming && !preparingIncoming) {
+            handleIncomingTransitionFailure(
+                outgoing = selected,
+                failedEntryId = deck.entry?.id,
+                error = deckErrorThrowable(errorEvent),
             )
-            selected?.let {
-                if (it.player.state.value.status == PlayerMediaStatus.Ended) {
-                    it.handledEnd = false
-                    session.pause()
-                }
-            }
         }
     }
 
@@ -1154,6 +1182,24 @@ class PlaybackEngine(
                     )
                 return
             }
+            if (
+                consecutiveAutoSkips > 0 &&
+                state.status == PlayerMediaStatus.Ready &&
+                !state.isBuffering &&
+                state.isPlaying &&
+                session.isPlaying
+            ) {
+                val startMark = deck.playbackConfirmMark
+                if (startMark == null) {
+                    deck.playbackConfirmMark = TimeSource.Monotonic.markNow()
+                    deck.playbackConfirmPositionMs = state.positionMs
+                } else if (
+                    abs(state.positionMs - deck.playbackConfirmPositionMs) >= AUTO_SKIP_RESET_PLAYED_MS ||
+                    startMark.elapsedNow() >= AUTO_SKIP_RESET_ELAPSED
+                ) {
+                    resetAutoSkipStreak()
+                }
+            }
             val timeline = deck.timeline ?: return
             if (state.isLive && state.status != PlayerMediaStatus.Ended && incoming != null)
                 cancelAutomaticTransition()
@@ -1179,23 +1225,15 @@ class PlaybackEngine(
                 scheduleNextPreload()
                 scheduleAutomaticTransition()
             }
-        } else if (deck === incoming && state.status == PlayerMediaStatus.Error) {
-            val id = deck.entry?.id
-            cancelAutomaticTransition()
-            session.reportError(
-                "Could not transition to the next item",
-                IllegalStateException(
+        } else if (deck === incoming && !preparingIncoming && state.status == PlayerMediaStatus.Error) {
+            handleIncomingTransitionFailure(
+                outgoing = selected,
+                failedEntryId = deck.entry?.id,
+                error = IllegalStateException(
                     state.errorMessage ?: "The next item failed",
                     state.errorCause,
                 ),
-                id,
             )
-            selected?.let {
-                if (it.player.state.value.status == PlayerMediaStatus.Ended) {
-                    it.handledEnd = false
-                    session.pause()
-                }
-            }
         }
     }
 
@@ -1242,6 +1280,7 @@ class PlaybackEngine(
         val entry = deck.entry ?: return
         if (entry.id != session.currentEntryId) return
         completedEntries += entry.id
+        resetAutoSkipStreak()
         if (session.consumeEndOfTrackSleepTimer(entry.id)) {
             deck.handledEnd = true
             cancelAutomaticTransition()
@@ -1479,7 +1518,13 @@ class PlaybackEngine(
                     previousPreload?.join()
                     standby.gain = 0f
                     applyVolumes()
-                    if (!prepare(standby, entry, forceReloadUnready = outgoingAlreadyEnded)) {
+                    preparingIncoming = true
+                    val prepared = try {
+                        prepare(standby, entry, forceReloadUnready = outgoingAlreadyEnded)
+                    } finally {
+                        preparingIncoming = false
+                    }
+                    if (!prepared) {
                         if (outgoingAlreadyEnded && selected === outgoing) loading.value = false
                         cancelAutomaticTransition()
                         return@launch
@@ -1513,12 +1558,11 @@ class PlaybackEngine(
                     throw cancelled
                 } catch (error: Exception) {
                     if (outgoingAlreadyEnded && selected === outgoing) loading.value = false
-                    cancelAutomaticTransition()
-                    session.reportError("Could not transition to the next item", error, id)
-                    if (outgoing.player.state.value.status == PlayerMediaStatus.Ended) {
-                        outgoing.handledEnd = false
-                        session.pause()
-                    }
+                    handleIncomingTransitionFailure(
+                        outgoing = outgoing,
+                        failedEntryId = id,
+                        error = error,
+                    )
                 }
             }
     }
@@ -1597,6 +1641,8 @@ class PlaybackEngine(
         radioPreparedForEntryId = -1
         selected = standby
         requestedEntry = entry.id
+        standby.playbackConfirmMark = null
+        standby.playbackConfirmPositionMs = 0L
         standby.published = true
         standby.gain = 1f
         standby.timeline?.beginSelection()
@@ -1640,6 +1686,7 @@ class PlaybackEngine(
         }
         incoming = null
         fade = null
+        preparingIncoming = false
         selected?.gain = 1f
         applyVolumes()
     }
@@ -1675,7 +1722,77 @@ class PlaybackEngine(
         return beat.coerceAtLeast(0f)
     }
 
+    private fun retryActionFor(id: Int?): (() -> Unit)? = id?.let { targetId ->
+        {
+            if (session.entry(targetId) != null) {
+                session.selectEntry(targetId)
+                session.play()
+            }
+        }
+    }
+
+    private fun handleIncomingTransitionFailure(
+        outgoing: Deck?,
+        failedEntryId: Int?,
+        error: Throwable,
+    ) {
+        cancelAutomaticTransition()
+        val outgoingEnded = outgoing != null &&
+            outgoing.player.state.value.status == PlayerMediaStatus.Ended
+        if (outgoingEnded && tryAutoSkipFailedEntry(failedEntryId, error, outgoingToComplete = outgoing)) {
+            return
+        }
+        session.reportError(
+            "Could not transition to the next item",
+            error,
+            failedEntryId,
+            onRetry = retryActionFor(failedEntryId),
+        )
+        if (outgoingEnded) {
+            outgoing.handledEnd = false
+            reportingFailure = true
+            try {
+                session.pause()
+            } finally {
+                reportingFailure = false
+            }
+            if (error is NoPlayerEngineException) {
+                pendingPlayWaitingForEngine = true
+            }
+        }
+    }
+
+    private fun tryAutoSkipFailedEntry(
+        failedEntryId: Int?,
+        error: Throwable,
+        outgoingToComplete: Deck? = null,
+    ): Boolean {
+        if (closed || !session.autoSkipUnplayableTracks || !session.isPlaying) return false
+        if (error is NoPlayerEngineException) return false
+        val targetId = failedEntryId ?: return false
+        val media = session.mediaFor(targetId) ?: return false
+        if (!media.isAutoSkipEligibleSong()) return false
+        if (consecutiveAutoSkips >= MAX_CONSECUTIVE_AUTO_SKIPS) return false
+        val nextId = session.nextEntryId(targetId) ?: return false
+        if (nextId == targetId || nextId in autoSkippedEntryIds) return false
+        if (session.entry(nextId) == null) return false
+
+        outgoingToComplete?.let { outgoing ->
+            outgoing.timeline?.markComplete()
+            outgoing.entry?.let { completedEntries += it.id }
+        }
+        consecutiveAutoSkips++
+        autoSkippedEntryIds += targetId
+        loading.value = false
+        cancelAutomaticTransition()
+        session.reportError("Skipped unplayable song", error, targetId)
+        session.selectEntry(nextId, automatic = true)
+        selectInternal(nextId, forceReload = false, resetAutoSkipStreak = false)
+        return true
+    }
+
     internal fun fail(title: String, error: Throwable, id: Int?) {
+        if (tryAutoSkipFailedEntry(id, error)) return
         val preserveEngineWait = error is NoPlayerEngineException
         failed = true
         requestedEntry = null
@@ -1696,15 +1813,7 @@ class PlaybackEngine(
         if (preserveEngineWait) {
             pendingPlayWaitingForEngine = true
         }
-        val retryAction = id?.let { targetId ->
-            {
-                if (session.entry(targetId) != null) {
-                    session.selectEntry(targetId)
-                    session.play()
-                }
-            }
-        }
-        session.reportError(title, error, id, onRetry = retryAction)
+        session.reportError(title, error, id, onRetry = retryActionFor(id))
     }
 
     fun resetForQueueReplacement() = clear(keepDecks = true)
@@ -1746,6 +1855,7 @@ class PlaybackEngine(
         endedRecheckJob = null
         incoming = null
         fade = null
+        preparingIncoming = false
         radioPreparedForEntryId = -1
         requestedEntry = null
         preloadEntry = null
@@ -1755,6 +1865,7 @@ class PlaybackEngine(
         activeAudioInfo = null
         completedEntries.clear()
         failedPreloads.clear()
+        resetAutoSkipStreak()
     }
 
     private fun stopAndRetainHealthyDecks() {

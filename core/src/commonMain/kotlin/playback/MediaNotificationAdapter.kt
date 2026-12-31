@@ -232,7 +232,7 @@ class MediaNotificationAdapter(
             )
         val actions =
             notification.supportedActions.toMutableSet().apply {
-                if (state.media == null) remove(MediaAction.SetLiked)
+                if (state.media == null || !state.canFavourite) remove(MediaAction.SetLiked)
                 if (!state.canGoNext) remove(MediaAction.Next)
                 if (!state.canGoPrevious) remove(MediaAction.Previous)
                 if (state.durationMs <= 0) {
@@ -255,7 +255,7 @@ class MediaNotificationAdapter(
                 queue = queueItems,
                 availableActions = actions,
                 buttons = notificationButtons,
-                liked = state.favourite.takeIf { state.media != null },
+                liked = state.favourite.takeIf { state.media != null && state.canFavourite },
                 volume = volumeToSliderPosition(state.volume).coerceAtMost(1f).toDouble(),
                 shuffle = state.shuffle,
                 repeatMode =
@@ -287,6 +287,7 @@ class MediaNotificationAdapter(
             old.entryId != next.entryId ||
             old.queue != next.queue ||
             old.favourite != next.favourite ||
+            old.canFavourite != next.canFavourite ||
             old.idle != next.idle
         ) {
             return false

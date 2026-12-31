@@ -33,7 +33,7 @@ class EchoWorkspacePlugin : Plugin<Project> {
         val echoGroup = property("GROUP").toString()
         val echoSdkVersion = providers.gradleProperty("ECHO_SDK_VERSION")
             .orElse(providers.environmentVariable("ECHO_SDK_VERSION"))
-            .orElse("1.1.0")
+            .orElse("1.1.1")
             .get()
         val echoMavenRepository = providers.gradleProperty("echoMavenRepository")
             .orElse(providers.environmentVariable("ECHO_MAVEN_REPOSITORY"))

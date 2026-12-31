@@ -4,10 +4,12 @@ package dev.brahmkshatriya.echo.core
 
 import dev.brahmkshatriya.echo.app.extensions.AvailableExtension
 import dev.brahmkshatriya.echo.app.extensions.EchoWebViewProfileDeleter
+import dev.brahmkshatriya.echo.app.extensions.ExtensionBackupImportResult
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ExtensionLinkPolicy
 import dev.brahmkshatriya.echo.app.extensions.RemoteExtensionHostDelegate
 import dev.brahmkshatriya.echo.app.extensions.RemotePlaybackBridgeDelegate
+import dev.brahmkshatriya.echo.app.extensions.UnifiedBackupImportResult
 import dev.brahmkshatriya.echo.app.platform.EchoLogLevel
 import dev.brahmkshatriya.echo.app.platform.echoPlatformLog
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
@@ -817,6 +819,51 @@ class EchoCoreClient private constructor(
         runCatchingNonCancellation {
             val resp = call(CoreRequest.ExtImportSettingsJson(extensionId, rawJson), timeout = 30.seconds)
             (resp as? CoreResponse.IntResult)?.value ?: 0
+        }
+
+    override suspend fun exportExtensionBackup(extensionId: String): ByteArray {
+        val resp = call(CoreRequest.ExtExportBackup(extensionId), timeout = 60.seconds)
+        val encoded = (resp as? CoreResponse.BytesResult)?.base64
+            ?: error("Core did not return extension backup archive")
+        return Base64.decode(encoded)
+    }
+
+    override suspend fun importExtensionBackup(
+        extensionId: String,
+        zipBytes: ByteArray,
+    ): Result<ExtensionBackupImportResult> = runCatchingNonCancellation {
+        val resp = call(
+            CoreRequest.ExtImportBackup(extensionId, Base64.encode(zipBytes)),
+            timeout = 120.seconds,
+        )
+        (resp as? CoreResponse.ExtensionBackupImportResponse)?.result
+            ?: error("Core did not return backup import result")
+    }
+
+    override suspend fun exportUnifiedBackup(
+        appSettingsJson: String?,
+        themeSeedImageBytes: ByteArray?,
+    ): ByteArray {
+        val resp = call(
+            CoreRequest.ExportUnifiedBackup(
+                appSettingsJson = appSettingsJson,
+                themeSeedImageBase64 = themeSeedImageBytes?.takeIf { it.isNotEmpty() }?.let { Base64.encode(it) },
+            ),
+            timeout = 120.seconds,
+        )
+        val encoded = (resp as? CoreResponse.BytesResult)?.base64
+            ?: error("Core did not return unified backup archive")
+        return Base64.decode(encoded)
+    }
+
+    override suspend fun importUnifiedBackup(zipBytes: ByteArray): Result<UnifiedBackupImportResult> =
+        runCatchingNonCancellation {
+            val resp = call(
+                CoreRequest.ImportUnifiedBackup(Base64.encode(zipBytes)),
+                timeout = 120.seconds,
+            )
+            (resp as? CoreResponse.UnifiedBackupImportResponse)?.result
+                ?: error("Core did not return unified backup import result")
         }
 
     override suspend fun updateSetting(extensionId: String, key: String, encodedValue: String): Result<Unit> =

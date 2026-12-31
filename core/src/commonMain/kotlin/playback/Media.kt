@@ -324,6 +324,7 @@ data class SystemMediaState(
     val entryId: Int? = null,
     val queue: List<QueueEntry> = emptyList(),
     val favourite: Boolean = false,
+    val canFavourite: Boolean = false,
     val idle: Boolean = false,
 )
 

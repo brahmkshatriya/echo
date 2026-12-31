@@ -1071,35 +1071,36 @@ private suspend fun activateSettingsRow(ctx: CliRuntimeContext, model: EchoTuiSe
         }
         2 -> ctx.client.updateAppSettings(current.copy(replayGainPreventClipping = !current.replayGainPreventClipping))
         3 -> ctx.client.updateAppSettings(current.copy(autoStartRadio = !current.autoStartRadio))
-        4 -> ctx.client.updateAppSettings(current.copy(keepPlayerQueue = !current.keepPlayerQueue))
-        5 -> {
+        4 -> ctx.client.updateAppSettings(current.copy(autoSkipUnplayableTracks = !current.autoSkipUnplayableTracks))
+        5 -> ctx.client.updateAppSettings(current.copy(keepPlayerQueue = !current.keepPlayerQueue))
+        6 -> {
             val steps = listOf(0, 2, 4, 6, 8, 10)
             val next = steps.firstOrNull { it > current.audioFadeSeconds } ?: steps.first()
             ctx.client.updateAppSettings(current.copy(audioFadeSeconds = next).sanitized())
         }
-        6 -> {
+        7 -> {
             val all = AppThemeMode.entries
             ctx.client.updateAppSettings(current.copy(themeMode = all[(current.themeMode.ordinal + 1) % all.size]))
         }
-        7 -> {
+        8 -> {
             val all = TrayIconColor.entries
             ctx.client.updateAppSettings(current.copy(trayIconColor = all[(current.trayIconColor.ordinal + 1) % all.size]))
         }
-        8 -> ctx.client.updateAppSettings(current.copy(nativeTitleBar = !current.nativeTitleBar))
-        9 -> {
+        9 -> ctx.client.updateAppSettings(current.copy(nativeTitleBar = !current.nativeTitleBar))
+        10 -> {
             val nextWant = !ctx.trayActive
             val active = ctx.client.setTrayEnabled(nextWant)
             ctx.trayActive = active
             ctx.explicitTrayOverride = nextWant
             ctx.statusNotice = "Tray ${if (active) "on" else "off"}"
         }
-        10 -> {
+        11 -> {
             ctx.client.selectAudioOutput(null)
             model.selectedAudioOutputId = null
             ctx.statusNotice = "Output: system default"
         }
         else -> {
-            val dev = model.audioOutputs.getOrNull(idx - 11) ?: return
+            val dev = model.audioOutputs.getOrNull(idx - 12) ?: return
             ctx.client.selectAudioOutput(dev.id)
             model.selectedAudioOutputId = dev.id
             ctx.statusNotice = "Output: ${dev.name}"

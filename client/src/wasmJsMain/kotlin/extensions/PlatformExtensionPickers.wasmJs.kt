@@ -19,7 +19,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 private const val MAX_WEB_EXTENSION_FILE_BYTES: Int = 128 * 1024 * 1024
-private const val MAX_WEB_JSON_FILE_BYTES: Int = 16 * 1024 * 1024
+private const val MAX_WEB_BACKUP_FILE_BYTES: Int = 128 * 1024 * 1024
 private const val MAX_WEB_IMAGE_FILE_BYTES: Int = 32 * 1024 * 1024
 
 internal fun registerWasmJsBundledWasmRuntimeLoader() {
@@ -104,11 +104,11 @@ actual fun rememberBinaryFileSaver(
 }
 
 @Composable
-actual fun rememberJsonFilePicker(
+actual fun rememberZipFilePicker(
     onResult: (Result<PickedExtensionFile>?) -> Unit,
 ): () -> Unit = rememberWebSingleFilePicker(
-    accept = ".json,application/json",
-    maxBytes = MAX_WEB_JSON_FILE_BYTES,
+    accept = ".zip,application/zip",
+    maxBytes = MAX_WEB_BACKUP_FILE_BYTES,
     onResult = onResult,
 )
 

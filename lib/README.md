@@ -44,7 +44,7 @@ Apply `dev.brahmkshatriya.echo.wasm` in `build.gradle.kts` and configure `echoEx
 
 ```kotlin
 plugins {
-    id("dev.brahmkshatriya.echo.wasm") version "1.1.0"
+    id("dev.brahmkshatriya.echo.wasm") version "1.1.1"
 }
 
 echoExtensionRepo {

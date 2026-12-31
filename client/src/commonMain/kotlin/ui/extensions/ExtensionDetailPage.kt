@@ -170,14 +170,12 @@ fun ExtensionDetailPage(
             }
         }
     }
-    val backupHandlers = rememberJsonSettingsBackupHandlers(
+    val backupHandlers = rememberZipBackupHandlers(
         onMessage = showMessage,
-        onImportRawJson = { rawJson ->
-            viewModel.importSettings(
-                rawJson = rawJson,
-                onSuccess = { count ->
-                    showMessage("Imported $count setting${if (count == 1) "" else "s"}")
-                },
+        onImportZipBytes = { zipBytes ->
+            viewModel.importBackup(
+                zipBytes = zipBytes,
+                onSuccess = { result -> showMessage(formatExtensionBackupImportSummary(result)) },
                 onError = showMessage,
             )
         },
@@ -229,8 +227,6 @@ fun ExtensionDetailPage(
         val settingsSections = remember(extension.settingsSchema) {
             partitionSettingsSchema(extension.settingsSchema)
         }
-        val showSettingsBackup =
-            extension.settingsSchema.isNotEmpty() || extension.settingsValues.isNotEmpty()
         val otherWasmExtensions = remember(extensionComponent.extensions, extension.id) {
             extensionComponent.extensions
                 .filter { it.id != extension.id }
@@ -309,15 +305,14 @@ fun ExtensionDetailPage(
                 canOpen = canOpen,
                 showAuthSection = showAuthSection,
                 settingsSections = settingsSections,
-                showSettingsBackup = showSettingsBackup,
                 otherWasmExtensions = otherWasmExtensions,
                 allowAdultContent = extensionComponent.showAdultExtensions,
                 linkOpenerStatus = linkOpenerStatus,
                 isBuildingLinkOpener = linkOpenerInstaller.isBuilding,
                 onInstallOrUpdateLinkOpener = linkOpenerInstaller::installOrUpdate,
                 onOpenUrl = openUrl,
-                onExportSettings = backupHandlers.exportJson,
-                onImportSettings = backupHandlers.launchImport,
+                onExportBackup = backupHandlers.exportZip,
+                onImportBackup = backupHandlers.launchImport,
                 crashLogCount = extensionCrashCount,
                 onOpenCrashLogs = openCrashLogs,
                 onMessage = showMessage,

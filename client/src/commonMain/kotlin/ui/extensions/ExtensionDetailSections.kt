@@ -87,15 +87,14 @@ internal fun ExtensionDetailBody(
     canOpen: Boolean,
     showAuthSection: Boolean,
     settingsSections: List<SettingsSectionGroup>,
-    showSettingsBackup: Boolean,
     otherWasmExtensions: List<ManagedExtension>,
     allowAdultContent: Boolean,
     linkOpenerStatus: LinkOpenerStatus,
     isBuildingLinkOpener: Boolean,
     onInstallOrUpdateLinkOpener: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onExportSettings: (fileName: String, payload: String) -> Unit,
-    onImportSettings: () -> Unit,
+    onExportBackup: (fileName: String, bytes: ByteArray) -> Unit,
+    onImportBackup: () -> Unit,
     crashLogCount: Long,
     onOpenCrashLogs: () -> Unit,
     onMessage: (String) -> Unit,
@@ -104,11 +103,14 @@ internal fun ExtensionDetailBody(
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
-    val exportExtensionSettings: () -> Unit = {
-        viewModel.exportSettings { jsonPayload ->
-            val safeId = extension.id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "extension" }
-            onExportSettings("$safeId-settings.json", jsonPayload)
-        }
+    val exportExtensionBackup: () -> Unit = {
+        viewModel.exportBackup(
+            onExported = { zipBytes ->
+                val safeId = extension.id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "extension" }
+                onExportBackup("$safeId-backup.zip", zipBytes)
+            },
+            onError = onMessage,
+        )
     }
     val openDefaultLinkSettings: (String?) -> Unit = { packageName ->
         PlatformLinkOpener.openDefaultLinkSettings(packageName)
@@ -166,14 +168,12 @@ internal fun ExtensionDetailBody(
                 onMessage = onMessage,
             )
 
-            if (showSettingsBackup) {
-                extensionDetailBackupSection(
-                    listState = listState,
-                    cardColors = cardColors,
-                    onExport = exportExtensionSettings,
-                    onImport = onImportSettings,
-                )
-            }
+            extensionDetailBackupSection(
+                listState = listState,
+                cardColors = cardColors,
+                onExport = exportExtensionBackup,
+                onImport = onImportBackup,
+            )
 
             if (extension.links.isNotEmpty()) {
                 extensionExternalLinksSection(
@@ -557,7 +557,7 @@ private fun LazyListScope.extensionDetailBackupSection(
     }
     item(key = "detail-backup-header", contentType = "section-header") {
         EchoSectionHeader(
-            title = "Settings backup",
+            title = "Backup",
             modifier = Modifier
                 .echoLazyItemAnimation(this)
                 .stickyHeaderEdgeMask(
@@ -574,14 +574,14 @@ private fun LazyListScope.extensionDetailBackupSection(
         animateItems = true,
     ) {
         card(
-            key = "detail-export-settings",
+            key = "detail-export-backup",
             contentType = "settings-backup",
             colors = cardColors,
             modifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding),
         ) {
             EchoSettingRow(
-                title = "Export settings",
-                summary = "Save preferences to a JSON file",
+                title = "Export backup",
+                summary = "Save settings and extension data to a ZIP archive",
                 leadingContent = {
                     Icon(
                         painter = painterResource(Res.drawable.ic_download),
@@ -594,14 +594,14 @@ private fun LazyListScope.extensionDetailBackupSection(
             )
         }
         card(
-            key = "detail-import-settings",
+            key = "detail-import-backup",
             contentType = "settings-backup",
             colors = cardColors,
             modifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding),
         ) {
             EchoSettingRow(
-                title = "Import settings",
-                summary = "Restore preferences from a JSON file",
+                title = "Import backup",
+                summary = "Restore settings and extension data from a ZIP archive",
                 leadingContent = {
                     Icon(
                         painter = painterResource(Res.drawable.ic_upload_file),

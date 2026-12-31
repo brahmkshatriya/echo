@@ -194,6 +194,13 @@ interface RemoteExtensionHostDelegate {
     suspend fun updateLinkPolicy(extensionId: String, policy: ExtensionLinkPolicy): Result<Unit>
     suspend fun exportSettingsJson(extensionId: String): String
     suspend fun importSettingsJson(extensionId: String, rawJson: String): Result<Int>
+    suspend fun exportExtensionBackup(extensionId: String): ByteArray
+    suspend fun importExtensionBackup(extensionId: String, zipBytes: ByteArray): Result<ExtensionBackupImportResult>
+    suspend fun exportUnifiedBackup(
+        appSettingsJson: String? = null,
+        themeSeedImageBytes: ByteArray? = null,
+    ): ByteArray
+    suspend fun importUnifiedBackup(zipBytes: ByteArray): Result<UnifiedBackupImportResult>
     suspend fun updateSetting(extensionId: String, key: String, encodedValue: String): Result<Unit>
     suspend fun invokeSettingAction(extensionId: String, key: String): Result<Boolean>
     suspend fun submitFormLogin(

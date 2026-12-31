@@ -488,6 +488,13 @@ class ExtensionComponent(
         packageLoader = packageLoader,
     )
 
+    private val backupManager = ExtensionBackupManager(
+        component = this,
+        registryStore = registryStore,
+        settingsStore = settingsStore,
+        packageLoader = packageLoader,
+    )
+
     private val deepLinkRouter = ExtensionDeepLinkRouter(this)
 
     val resolvedDeepLinks: SharedFlow<ResolvedDeepLink> = deepLinkRouter.resolvedDeepLinks
@@ -1379,6 +1386,35 @@ class ExtensionComponent(
     suspend fun importSettingsJson(extensionId: String, rawJson: String): Result<Int> =
         remoteHost?.importSettingsJson(extensionId, rawJson)
             ?: authAndSettings.importSettingsJson(extensionId, rawJson)
+
+    suspend fun exportExtensionBackup(extensionId: String): ByteArray =
+        remoteHost?.exportExtensionBackup(extensionId) ?: backupManager.exportExtensionBackup(extensionId)
+
+    suspend fun importExtensionBackup(
+        extensionId: String,
+        zipBytes: ByteArray,
+    ): Result<ExtensionBackupImportResult> =
+        (remoteHost?.importExtensionBackup(extensionId, zipBytes)
+            ?: backupManager.importExtensionBackup(extensionId, zipBytes)).also { result ->
+            if (result.isSuccess) customImageCache.invalidateExtension(extensionId)
+        }
+
+    suspend fun exportUnifiedBackup(
+        appSettingsJson: String? = null,
+        themeSeedImageBytes: ByteArray? = null,
+    ): ByteArray =
+        remoteHost?.exportUnifiedBackup(appSettingsJson, themeSeedImageBytes)
+            ?: backupManager.exportUnifiedBackup(appSettingsJson, themeSeedImageBytes)
+
+    suspend fun importUnifiedBackup(zipBytes: ByteArray): Result<UnifiedBackupImportResult> =
+        (remoteHost?.importUnifiedBackup(zipBytes)
+            ?: backupManager.importUnifiedBackup(zipBytes)).also { result ->
+            if (result.isSuccess) {
+                for (ext in extensions) {
+                    customImageCache.invalidateExtension(ext.id)
+                }
+            }
+        }
 
     suspend fun updateSetting(extensionId: String, key: String, encodedValue: String): Result<Unit> =
         (remoteHost?.updateSetting(extensionId, key, encodedValue)

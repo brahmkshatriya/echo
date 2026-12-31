@@ -46,8 +46,8 @@ private const val MAX_MARQUEE_FRAME_DELTA_NANOS: Long = 100_000_000L
 private const val MARQUEE_FRAME_INTERVAL_NANOS: Long = 16_000_000L
 private const val MARQUEE_FRAME_SLEEP_MS: Long = 12L
 private const val NANOS_PER_SECOND: Double = 1_000_000_000.0
-private val MarqueeFadeInColors: List<Color> = listOf(Color.Transparent, Color.Black)
-private val MarqueeFadeOutColors: List<Color> = listOf(Color.Black, Color.Transparent)
+private val MarqueeEraseStartColors: List<Color> = listOf(Color.Black, Color.Transparent)
+private val MarqueeEraseEndColors: List<Color> = listOf(Color.Transparent, Color.Black)
 
 private class MarqueeMeasuredWidths {
     var availableWidthPx: Int = 0
@@ -166,6 +166,10 @@ private suspend fun runMarqueeScrollLoop(
                     val deltaNanos = rawDelta.coerceIn(0L, MAX_MARQUEE_FRAME_DELTA_NANOS)
                     lastFrameNanos = frameNanos
                     scrollElapsed += deltaNanos
+                    if (scrollElapsed >= scrollDurationNanos) {
+                        onOffsetChanged(0f)
+                        return@withFrameNanos
+                    }
                     val progress = (scrollElapsed.toDouble() / scrollDurationNanos.toDouble())
                         .coerceIn(0.0, 1.0)
                     onOffsetChanged(progress.toFloat() * cyclePx)
@@ -204,7 +208,7 @@ private fun Modifier.fadedMarqueeScrollDraw(
     val minSpacingPx = MinMarqueeSpacing.toPx()
     val leftBrush = if (leftPx > 0f) {
         Brush.horizontalGradient(
-            colors = MarqueeFadeInColors,
+            colors = MarqueeEraseStartColors,
             startX = 0f,
             endX = leftPx,
         )
@@ -213,7 +217,7 @@ private fun Modifier.fadedMarqueeScrollDraw(
     }
     val rightBrush = if (rightPx > 0f) {
         Brush.horizontalGradient(
-            colors = MarqueeFadeOutColors,
+            colors = MarqueeEraseEndColors,
             startX = size.width - rightPx,
             endX = size.width,
         )
@@ -248,6 +252,8 @@ private fun Modifier.fadedMarqueeScrollDraw(
             drawMarqueeEdgeFades(
                 isRtl = isRtl,
                 offset = offset,
+                contentWidthPx = currentContentWidth,
+                cyclePx = cyclePx,
                 leftPx = leftPx,
                 rightPx = rightPx,
                 leftBrush = leftBrush,
@@ -288,9 +294,36 @@ private fun ContentDrawScope.drawMarqueeCopies(
     }
 }
 
+private fun marqueeLeadingFadeAlpha(
+    offset: Float,
+    contentWidthPx: Int,
+    cyclePx: Float,
+    leadingPx: Float,
+): Float {
+    if (leadingPx <= 0f || offset <= 0f || contentWidthPx <= 0) return 0f
+    val contentEnd = contentWidthPx.toFloat()
+    if (offset <= contentEnd) {
+        return smoothStep((offset / leadingPx).coerceIn(0f, 1f))
+    }
+    // Copy 1 has exited the leading edge; smoothly fade the leading mask out across the
+    // blank spacing gap before Copy 2 reaches the leading fade zone so Copy 2 settles crisply
+    // at offset = 0 without dimming or flickering on cycle wrap.
+    val spacingPx = (cyclePx - contentEnd).coerceAtLeast(0f)
+    val exitSpan = minOf(leadingPx, (spacingPx - leadingPx).coerceAtLeast(0f))
+    if (exitSpan <= 0f) return 0f
+    return smoothStep(((contentEnd + exitSpan - offset) / exitSpan).coerceIn(0f, 1f))
+}
+
+private fun smoothStep(t: Float): Float {
+    val clamped = t.coerceIn(0f, 1f)
+    return clamped * clamped * (3f - 2f * clamped)
+}
+
 private fun ContentDrawScope.drawMarqueeEdgeFades(
     isRtl: Boolean,
     offset: Float,
+    contentWidthPx: Int,
+    cyclePx: Float,
     leftPx: Float,
     rightPx: Float,
     leftBrush: Brush?,
@@ -300,30 +333,45 @@ private fun ContentDrawScope.drawMarqueeEdgeFades(
     rightSize: Size,
 ) {
     val leadingPx = if (isRtl) rightPx else leftPx
-    val leadingAlpha = if (leadingPx > 0f) (offset / leadingPx).coerceIn(0f, 1f) else 0f
+    val leadingAlpha = marqueeLeadingFadeAlpha(
+        offset = offset,
+        contentWidthPx = contentWidthPx,
+        cyclePx = cyclePx,
+        leadingPx = leadingPx,
+    )
     if (!isRtl) {
         if (leftBrush != null && leadingAlpha > 0.001f) {
-            val shift = leftPx * (1f - leadingAlpha)
-            clipRect(left = 0f, top = 0f, right = (leftPx - shift).coerceAtLeast(0f), bottom = size.height) {
-                translate(left = -shift) {
-                    drawRect(brush = leftBrush, size = leftSize, blendMode = BlendMode.DstIn)
-                }
-            }
+            drawRect(
+                brush = leftBrush,
+                size = leftSize,
+                alpha = leadingAlpha,
+                blendMode = BlendMode.DstOut,
+            )
         }
         if (rightBrush != null) {
-            drawRect(brush = rightBrush, topLeft = rightTopLeft, size = rightSize, blendMode = BlendMode.DstIn)
+            drawRect(
+                brush = rightBrush,
+                topLeft = rightTopLeft,
+                size = rightSize,
+                blendMode = BlendMode.DstOut,
+            )
         }
     } else {
         if (leftBrush != null) {
-            drawRect(brush = leftBrush, size = leftSize, blendMode = BlendMode.DstIn)
+            drawRect(
+                brush = leftBrush,
+                size = leftSize,
+                blendMode = BlendMode.DstOut,
+            )
         }
         if (rightBrush != null && leadingAlpha > 0.001f) {
-            val shift = rightPx * (1f - leadingAlpha)
-            clipRect(left = (size.width - rightPx + shift).coerceAtMost(size.width), top = 0f, right = size.width, bottom = size.height) {
-                translate(left = shift) {
-                    drawRect(brush = rightBrush, topLeft = rightTopLeft, size = rightSize, blendMode = BlendMode.DstIn)
-                }
-            }
+            drawRect(
+                brush = rightBrush,
+                topLeft = rightTopLeft,
+                size = rightSize,
+                alpha = leadingAlpha,
+                blendMode = BlendMode.DstOut,
+            )
         }
     }
 }
@@ -342,7 +390,7 @@ internal fun Modifier.fadedMarqueeEdge(
     val rightPx = rightFade.toPx().coerceIn(0f, size.width / 4f)
     val leftBrush = if (leftPx > 0f) {
         Brush.horizontalGradient(
-            colors = MarqueeFadeInColors,
+            colors = MarqueeEraseStartColors,
             startX = 0f,
             endX = leftPx,
         )
@@ -351,7 +399,7 @@ internal fun Modifier.fadedMarqueeEdge(
     }
     val rightBrush = if (rightPx > 0f) {
         Brush.horizontalGradient(
-            colors = MarqueeFadeOutColors,
+            colors = MarqueeEraseEndColors,
             startX = size.width - rightPx,
             endX = size.width,
         )
@@ -369,7 +417,7 @@ internal fun Modifier.fadedMarqueeEdge(
             drawRect(
                 brush = leftBrush,
                 size = leftSize,
-                blendMode = BlendMode.DstIn,
+                blendMode = BlendMode.DstOut,
             )
         }
         if (rightBrush != null) {
@@ -377,7 +425,7 @@ internal fun Modifier.fadedMarqueeEdge(
                 brush = rightBrush,
                 topLeft = rightTopLeft,
                 size = rightSize,
-                blendMode = BlendMode.DstIn,
+                blendMode = BlendMode.DstOut,
             )
         }
     }

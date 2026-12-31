@@ -34,7 +34,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val MAX_ANDROID_PICKED_JSON_BYTES: Int = 16 * 1024 * 1024
+private const val MAX_ANDROID_PICKED_BACKUP_BYTES: Int = 128 * 1024 * 1024
 private const val MAX_ANDROID_PICKED_IMAGE_BYTES: Int = 32 * 1024 * 1024
 
 internal fun registerAndroidBundledWasmRuntimeLoader() {
@@ -215,13 +215,13 @@ actual fun rememberBinaryFileSaver(
 }
 
 @Composable
-actual fun rememberJsonFilePicker(
+actual fun rememberZipFilePicker(
     onResult: (Result<PickedExtensionFile>?) -> Unit,
 ): () -> Unit = rememberSingleDocumentPicker(
-    mimeTypes = arrayOf("*/*"),
-    fallbackName = "settings.json",
-    errorLabel = "JSON",
-    maxBytes = MAX_ANDROID_PICKED_JSON_BYTES,
+    mimeTypes = arrayOf("application/zip", "application/octet-stream", "*/*"),
+    fallbackName = "backup.zip",
+    errorLabel = "backup ZIP",
+    maxBytes = MAX_ANDROID_PICKED_BACKUP_BYTES,
     onResult = onResult,
 )
 

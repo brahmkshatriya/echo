@@ -229,6 +229,17 @@ private fun playerSettingsEntries(
     )
     add(
         SettingsSearchEntry(
+            id = "player:auto-skip-unplayable",
+            title = "Auto-skip unplayable songs",
+            subtitle = "Skip up to 2 broken songs in a row",
+            breadcrumb = "Player · Behavior",
+            keywords = listOf("auto-skip", "skip", "unplayable", "broken", "failed", "not working", "error", "next song"),
+            icon = Res.drawable.ic_play_circle,
+            target = SettingsSearchTarget.Section(AppSettingsSection.Player, "player-auto-skip-unplayable"),
+        ),
+    )
+    add(
+        SettingsSearchEntry(
             id = "player:replay-gain-mode",
             title = "ReplayGain",
             subtitle = "Level track or album loudness",
@@ -530,10 +541,10 @@ private fun otherSettingsEntries(
     add(
         SettingsSearchEntry(
             id = "other:export",
-            title = "Export settings",
-            subtitle = "Save to JSON",
+            title = "Export backup",
+            subtitle = "App settings and all extension data (ZIP)",
             breadcrumb = "Other · Backup",
-            keywords = listOf("export app settings", "backup", "save", "json", "file", "export"),
+            keywords = listOf("export app settings", "backup", "save", "zip", "extensions", "storage", "file", "export"),
             icon = Res.drawable.ic_more_horiz,
             target = SettingsSearchTarget.Section(AppSettingsSection.Other, "other-export"),
         ),
@@ -541,10 +552,10 @@ private fun otherSettingsEntries(
     add(
         SettingsSearchEntry(
             id = "other:import",
-            title = "Import settings",
-            subtitle = "Load from JSON",
+            title = "Import backup",
+            subtitle = "Restore from ZIP backup archive",
             breadcrumb = "Other · Backup",
-            keywords = listOf("import app settings", "restore", "load", "json", "file", "backup"),
+            keywords = listOf("import app settings", "restore", "load", "zip", "extensions", "storage", "file", "backup"),
             icon = Res.drawable.ic_more_horiz,
             target = SettingsSearchTarget.Section(AppSettingsSection.Other, "other-import"),
         ),

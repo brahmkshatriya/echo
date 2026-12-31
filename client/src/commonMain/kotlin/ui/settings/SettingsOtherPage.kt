@@ -27,9 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.LinkOpenerStatus
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
+import dev.brahmkshatriya.echo.app.settings.AppSettingsStore
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
 import dev.brahmkshatriya.echo.app.storage.FeedCacheStats
 import dev.brahmkshatriya.echo.app.storage.LyricsCacheStats
@@ -42,8 +44,10 @@ import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
 import dev.brahmkshatriya.echo.app.ui.components.materialGroup
 import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
-import dev.brahmkshatriya.echo.app.ui.extensions.rememberJsonSettingsBackupHandlers
+import dev.brahmkshatriya.echo.app.ui.extensions.ZipBackupHandlers
+import dev.brahmkshatriya.echo.app.ui.extensions.formatUnifiedBackupImportSummary
 import dev.brahmkshatriya.echo.app.ui.extensions.rememberLinkOpenerInstaller
+import dev.brahmkshatriya.echo.app.ui.extensions.rememberZipBackupHandlers
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.webview.WebViewBackendAvailability
 import dev.brahmkshatriya.webview.platformWebViewBackends
@@ -57,6 +61,7 @@ import echo.client.generated.resources.ic_link
 import echo.client.generated.resources.ic_more_horiz
 import echo.client.generated.resources.ic_restart_alt
 import echo.client.generated.resources.ic_upload_file
+import kotlin.io.encoding.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -77,6 +82,7 @@ internal fun SettingsOtherPage(
     var webViewSheetOpen by remember { mutableStateOf(false) }
     var resetConfirmOpen by remember { mutableStateOf(false) }
     var clearHistoryConfirmOpen by remember { mutableStateOf(false) }
+    var isBackupBusy by remember { mutableStateOf(false) }
 
     val database = extensionComponent.database
     val feedCacheStats by remember(database) { database.feedCache.observeStats() }
@@ -108,26 +114,30 @@ internal fun SettingsOtherPage(
             }
         }
     }
-    val backupHandlers = rememberJsonSettingsBackupHandlers(
+    val backupHandlers = rememberZipBackupHandlers(
         onMessage = showMessage,
-        onImportRawJson = { raw ->
-            settingsStore?.importJson(raw)
-                ?.onSuccess { showMessage("Imported app settings") }
-                ?.onFailure { err -> showMessage(err.message ?: "Invalid settings file") }
+        onImportZipBytes = { zipBytes ->
+            if (isBackupBusy) return@rememberZipBackupHandlers
+            isBackupBusy = true
+            scope.launch {
+                try {
+                    applyUnifiedBackupImport(extensionComponent, settingsStore, zipBytes, showMessage)
+                } finally {
+                    isBackupBusy = false
+                }
+            }
         },
-        saveErrorFallback = "Could not export settings",
-        readErrorFallback = "Could not read file",
-        openErrorFallback = "Could not open file",
+        saveErrorFallback = "Could not export backup",
+        openErrorFallback = "Could not open backup file",
     )
     val linkOpenerInstaller = rememberLinkOpenerInstaller(
         onError = showMessage,
         defaultErrorMessage = "Could not install Link Opener",
     )
-    BlockDesktopUnmountEffect(blocked = linkOpenerInstaller.isBuilding)
+    BlockDesktopUnmountEffect(blocked = linkOpenerInstaller.isBuilding || isBackupBusy)
 
     val cardColors = MaterialGroupDefaults.surfaceCardColors()
     val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    val cardModifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding)
     val showSystemGroup = linkOpenerStatus.supported || webViewBackends.size > 1
     val handleLinkOpenerClick: () -> Unit = {
         if (!linkOpenerStatus.installed || linkOpenerStatus.needsUpdate) {
@@ -208,58 +218,24 @@ internal fun SettingsOtherPage(
             onOpenCrashLogs = openCrashLogs,
         )
 
-        settingsSectionHeading(listState, "other-backup-header", "Backup", topSpace = true)
-        materialGroup(
-            lazyListState = listState,
-            roundedCornerRadius = MaterialGroupDefaults.OuterRadius,
-            gap = MaterialGroupDefaults.CardGap,
-        ) {
-            card(
-                key = "other-export",
-                contentType = "settings-action",
-                colors = cardColors,
-                elevation = cardElevation,
-                modifier = cardModifier,
-            ) {
-                SettingsNavigationRow(
-                    icon = Res.drawable.ic_upload_file,
-                    title = "Export settings",
-                    subtitle = "Save to JSON",
-                    onClick = {
-                        val content = settingsStore?.exportJson() ?: return@SettingsNavigationRow
-                        backupHandlers.exportJson("echo-settings.json", content)
-                    },
-                )
-            }
-            card(
-                key = "other-import",
-                contentType = "settings-action",
-                colors = cardColors,
-                elevation = cardElevation,
-                modifier = cardModifier,
-            ) {
-                SettingsNavigationRow(
-                    icon = Res.drawable.ic_download,
-                    title = "Import settings",
-                    subtitle = "Load from JSON",
-                    onClick = backupHandlers.launchImport,
-                )
-            }
-            card(
-                key = "other-reset",
-                contentType = "settings-action",
-                colors = cardColors,
-                elevation = cardElevation,
-                modifier = cardModifier,
-            ) {
-                SettingsNavigationRow(
-                    icon = Res.drawable.ic_restart_alt,
-                    title = "Reset settings",
-                    subtitle = "Nuke it back to defaults",
-                    onClick = { resetConfirmOpen = true },
-                )
-            }
-        }
+        settingsOtherBackupGroup(
+            listState = listState,
+            cardColors = cardColors,
+            cardElevation = cardElevation,
+            onExportBackup = {
+                if (isBackupBusy) return@settingsOtherBackupGroup
+                isBackupBusy = true
+                scope.launch {
+                    try {
+                        runUnifiedBackupExport(extensionComponent, settingsStore, backupHandlers, showMessage)
+                    } finally {
+                        isBackupBusy = false
+                    }
+                }
+            },
+            onImportBackup = { if (!isBackupBusy) backupHandlers.launchImport() },
+            onResetSettings = { resetConfirmOpen = true },
+        )
     }
 
     if (webViewSheetOpen) {
@@ -631,4 +607,105 @@ private fun SettingsLinkOpenerRow(
         onClick = onClick,
         trailingContent = trailing,
     )
+}
+
+private suspend fun applyUnifiedBackupImport(
+    extensionComponent: ExtensionComponent,
+    settingsStore: AppSettingsStore?,
+    zipBytes: ByteArray,
+    showMessage: (String) -> Unit,
+) {
+    val result = extensionComponent.importUnifiedBackup(zipBytes).getOrElse { err ->
+        showMessage(err.message ?: "Invalid backup archive")
+        return
+    }
+    val rawSettings = result.appSettingsJson
+    if (rawSettings != null && settingsStore != null) {
+        val seedBytes = result.themeSeedImageBase64?.let { Base64.decode(it) }
+        val settingsResult = settingsStore.importJsonWithSeedImage(rawSettings, seedBytes)
+        settingsResult.onFailure { err ->
+            showMessage(err.message ?: "Failed to apply app settings")
+            return
+        }
+    }
+    showMessage(formatUnifiedBackupImportSummary(result))
+}
+
+private suspend fun runUnifiedBackupExport(
+    extensionComponent: ExtensionComponent,
+    settingsStore: AppSettingsStore?,
+    backupHandlers: ZipBackupHandlers,
+    showMessage: (String) -> Unit,
+) {
+    try {
+        val bytes = extensionComponent.exportUnifiedBackup(
+            appSettingsJson = settingsStore?.exportJson(),
+            themeSeedImageBytes = settingsStore?.seedImageBytes,
+        )
+        backupHandlers.exportZip("echo-backup.zip", bytes)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (err: Throwable) {
+        showMessage(err.message ?: "Could not export backup")
+    }
+}
+
+private fun LazyListScope.settingsOtherBackupGroup(
+    listState: LazyListState,
+    cardColors: CardColors,
+    cardElevation: CardElevation,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onResetSettings: () -> Unit,
+) {
+    val cardModifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding)
+    settingsSectionHeading(listState, "other-backup-header", "Backup", topSpace = true)
+    materialGroup(
+        lazyListState = listState,
+        roundedCornerRadius = MaterialGroupDefaults.OuterRadius,
+        gap = MaterialGroupDefaults.CardGap,
+    ) {
+        card(
+            key = "other-export",
+            contentType = "settings-action",
+            colors = cardColors,
+            elevation = cardElevation,
+            modifier = cardModifier,
+        ) {
+            SettingsNavigationRow(
+                icon = Res.drawable.ic_upload_file,
+                title = "Export backup",
+                subtitle = "App settings and all extension data (ZIP)",
+                onClick = onExportBackup,
+            )
+        }
+        card(
+            key = "other-import",
+            contentType = "settings-action",
+            colors = cardColors,
+            elevation = cardElevation,
+            modifier = cardModifier,
+        ) {
+            SettingsNavigationRow(
+                icon = Res.drawable.ic_download,
+                title = "Import backup",
+                subtitle = "Restore from ZIP backup archive",
+                onClick = onImportBackup,
+            )
+        }
+        card(
+            key = "other-reset",
+            contentType = "settings-action",
+            colors = cardColors,
+            elevation = cardElevation,
+            modifier = cardModifier,
+        ) {
+            SettingsNavigationRow(
+                icon = Res.drawable.ic_restart_alt,
+                title = "Reset settings",
+                subtitle = "Nuke it back to defaults",
+                onClick = onResetSettings,
+            )
+        }
+    }
 }

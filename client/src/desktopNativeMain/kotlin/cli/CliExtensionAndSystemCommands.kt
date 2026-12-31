@@ -953,6 +953,7 @@ private suspend fun cmdSettings(ctx: CliRuntimeContext, args: List<String>): Int
                     rows = listOf(
                         listOf("streamQuality", current.streamQuality.name),
                         listOf("autoStartRadio", current.autoStartRadio.toString()),
+                        listOf("autoSkipUnplayableTracks", current.autoSkipUnplayableTracks.toString()),
                         listOf("keepPlayerQueue", current.keepPlayerQueue.toString()),
                         listOf("audioFadeSeconds", current.audioFadeSeconds.toString()),
                         listOf("replayGainMode", current.replayGainMode.name),
@@ -994,6 +995,7 @@ private suspend fun cmdSettings(ctx: CliRuntimeContext, args: List<String>): Int
 private fun applyAppSettingUpdate(s: AppSettingsSnapshot, key: String, v: String): AppSettingsSnapshot? = when (key) {
     "streamQuality" -> StreamQualityPreference.entries.firstOrNull { it.name.equals(v, ignoreCase = true) }?.let { s.copy(streamQuality = it) }
     "autoStartRadio" -> v.toBooleanStrictOrNull()?.let { s.copy(autoStartRadio = it) }
+    "autoSkipUnplayableTracks" -> v.toBooleanStrictOrNull()?.let { s.copy(autoSkipUnplayableTracks = it) }
     "keepPlayerQueue" -> v.toBooleanStrictOrNull()?.let { s.copy(keepPlayerQueue = it) }
     "audioFadeSeconds" -> v.toIntOrNull()?.let { s.copy(audioFadeSeconds = it).sanitized() }
     "replayGainMode" -> ReplayGainMode.entries.firstOrNull { it.name.equals(v, ignoreCase = true) }?.let { s.copy(replayGainMode = it) }

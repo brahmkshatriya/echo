@@ -17,6 +17,7 @@ import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.ImageSource
+import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import kotlinx.coroutines.CompletableDeferred
@@ -197,7 +198,7 @@ internal class ExtensionPlaybackPersistence(
         queuePagers.values.forEach { it.loadJob?.cancel() }
         queuePagers.clear()
         for (queueId in existingIds) {
-            session.setQueueHasMorePages(queueId, false)
+            session.setQueueHasMorePages(queueId, hasMore = false)
         }
     }
 
@@ -296,7 +297,7 @@ internal class ExtensionPlaybackPersistence(
             )
             return
         }
-        if (Capability.Like !in handle.capabilities) return
+        if (Capability.Like !in handle.capabilities || ItemAction.Like !in track.actions) return
         runCatchingNonCancellation {
             withContext(extensions.dispatcher) { handle.setLiked(track, favourite) }
         }.onFailure { e ->
@@ -443,6 +444,7 @@ internal class ExtensionPlaybackPersistence(
             keepPlayerQueue = initialSettings.keepPlayerQueue
             session.keepPlayerQueue = initialSettings.keepPlayerQueue
             session.stopPlayerOnTaskRemoved = initialSettings.stopPlayerOnTaskRemoved
+            session.autoSkipUnplayableTracks = initialSettings.autoSkipUnplayableTracks
             session.engine.setAudioFadeDurationMs(initialSettings.audioFadeSeconds * 1_000L)
             session.engine.setReplayGainConfig(
                 ReplayGainConfig(
@@ -700,9 +702,9 @@ internal class ExtensionPlaybackPersistence(
         val hasLocalFileArtwork = media.artworkUri?.startsWith("file://", ignoreCase = true) == true
         val canCheckMissingArtwork = !reloadTrack && hasLocalFileArtwork && Capability.TrackLoad in caps
         val canReloadTrack = (reloadTrack || canCheckMissingArtwork) && Capability.TrackLoad in caps
-        val canSyncLike = Capability.Like in caps
+        val canSyncLike = Capability.Like in caps && ItemAction.Like in track.actions
         if (!canReloadTrack && !canSyncLike) {
-            if (clearFavouriteOnFailure) {
+            if (clearFavouriteOnFailure || session.isFavouriteMedia(mediaId)) {
                 session.setFavouriteLocal(mediaId, favourite = false)
             }
             return
@@ -724,7 +726,13 @@ internal class ExtensionPlaybackPersistence(
                 recordSyncedMediaGeneration(mediaId, targetGen)
                 track
             }
-            if (!canSyncLike) return@launch
+            val canSyncTargetLike = Capability.Like in caps && ItemAction.Like in targetTrack.actions
+            if (!canSyncTargetLike) {
+                if (session.currentMedia?.id == mediaId) {
+                    session.setFavouriteLocal(mediaId, favourite = false)
+                }
+                return@launch
+            }
             val liked = runCatchingNonCancellation {
                 withContext(extensions.dispatcher) { handle.isLiked(targetTrack) }
             }.getOrNull()

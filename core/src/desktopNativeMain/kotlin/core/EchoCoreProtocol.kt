@@ -1,9 +1,11 @@
 package dev.brahmkshatriya.echo.core
 
 import dev.brahmkshatriya.echo.app.extensions.AvailableExtension
+import dev.brahmkshatriya.echo.app.extensions.ExtensionBackupImportResult
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ExtensionLinkPolicy
 import dev.brahmkshatriya.echo.app.extensions.RemoteExtensionsSnapshot
+import dev.brahmkshatriya.echo.app.extensions.UnifiedBackupImportResult
 import dev.brahmkshatriya.echo.app.playback.MediaKind
 import dev.brahmkshatriya.echo.app.playback.MediaQuality
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
@@ -438,6 +440,13 @@ sealed interface CoreRequest {
     ) : CoreRequest
     @Serializable data class ExtExportSettingsJson(val extensionId: String) : CoreRequest
     @Serializable data class ExtImportSettingsJson(val extensionId: String, val rawJson: String) : CoreRequest
+    @Serializable data class ExtExportBackup(val extensionId: String) : CoreRequest
+    @Serializable data class ExtImportBackup(val extensionId: String, val zipBase64: String) : CoreRequest
+    @Serializable data class ExportUnifiedBackup(
+        val appSettingsJson: String? = null,
+        val themeSeedImageBase64: String? = null,
+    ) : CoreRequest
+    @Serializable data class ImportUnifiedBackup(val zipBase64: String) : CoreRequest
     @Serializable data class ExtUpdateSetting(
         val extensionId: String,
         val key: String,
@@ -505,6 +514,12 @@ sealed interface CoreResponse {
     @Serializable data class StringResult(val value: String? = null) : CoreResponse
     @Serializable data class StringListResult(val values: List<String> = emptyList()) : CoreResponse
     @Serializable data class BytesResult(val base64: String? = null) : CoreResponse
+    @Serializable data class ExtensionBackupImportResponse(
+        val result: ExtensionBackupImportResult,
+    ) : CoreResponse
+    @Serializable data class UnifiedBackupImportResponse(
+        val result: UnifiedBackupImportResult,
+    ) : CoreResponse
     @Serializable data class UpdatesResult(val updates: Map<String, EchoAvailableUpdate> = emptyMap()) : CoreResponse
     @Serializable data class ResolvedSourceResult(val source: EchoResolvedSource) : CoreResponse
     @Serializable data class AuthResultResponse(val auth: AuthResult) : CoreResponse

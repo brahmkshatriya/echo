@@ -619,6 +619,7 @@ internal fun SettingsTabView(
         add("ReplayGain: ${s.replayGainMode.label}")
         add("Protect speakers: ${if (s.replayGainPreventClipping) "ON" else "OFF"}")
         add("Auto-radio: ${if (s.autoStartRadio) "ON" else "OFF"}")
+        add("Auto-skip unplayable songs: ${if (s.autoSkipUnplayableTracks) "ON" else "OFF"}")
         add("Keep queue: ${if (s.keepPlayerQueue) "ON" else "OFF"}")
         add("Audio fade: ${if (s.audioFadeSeconds <= 0) "Off" else "${s.audioFadeSeconds}s"}")
         add("Theme: ${s.themeMode.label}")

@@ -242,8 +242,10 @@ private fun CollapsedPlayerContent(
             weight = 1f,
         )
 
-        item(priority = 105, key = "favourite", preferredWidth = 44.dp) {
-            LikeToggle(session.isFavourite(i)) { session.setFavourite(i, it) }
+        if (session.canFavourite(i)) {
+            item(priority = 105, key = "favourite", preferredWidth = 44.dp) {
+                LikeToggle(session.isFavourite(i)) { session.setFavourite(i, it) }
+            }
         }
 
         item(priority = 50, key = "timeline-volume", weight = 1f, preferredWidth = 256.dp) {

@@ -750,6 +750,7 @@ private fun AppContent(
         appSettings?.loaded,
         appSettings?.snapshot?.streamQuality,
         appSettings?.snapshot?.autoStartRadio,
+        appSettings?.snapshot?.autoSkipUnplayableTracks,
         appSettings?.snapshot?.keepPlayerQueue,
         appSettings?.snapshot?.stopPlayerOnTaskRemoved,
         appSettings?.snapshot?.audioFadeSeconds,
@@ -766,6 +767,7 @@ private fun AppContent(
         playbackBridge.autoStartRadio = snapshot.autoStartRadio
         playbackBridge.setKeepPlayerQueue(snapshot.keepPlayerQueue)
         playbackBridge.session.stopPlayerOnTaskRemoved = snapshot.stopPlayerOnTaskRemoved
+        playbackBridge.session.autoSkipUnplayableTracks = snapshot.autoSkipUnplayableTracks
         playbackBridge.session.engine.setAudioFadeDurationMs(snapshot.audioFadeSeconds * 1_000L)
         playbackBridge.session.engine.setReplayGainConfig(
             ReplayGainConfig(

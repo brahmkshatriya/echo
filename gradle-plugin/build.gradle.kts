@@ -20,7 +20,7 @@ group = providers.gradleProperty("GROUP")
     .get()
 version = providers.gradleProperty("ECHO_SDK_VERSION")
     .orElse(providers.environmentVariable("ECHO_SDK_VERSION"))
-    .orElse(rootGradleProperties.getProperty("ECHO_SDK_VERSION") ?: "1.1.0")
+    .orElse(rootGradleProperties.getProperty("ECHO_SDK_VERSION") ?: "1.1.1")
     .get()
 
 kotlin {

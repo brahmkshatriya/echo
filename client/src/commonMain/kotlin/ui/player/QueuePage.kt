@@ -614,6 +614,7 @@ private fun QueueScaffoldBody(
                 .then(headerPinning?.scrollModifier ?: Modifier),
             userScrollEnabled = interactive && drag == null,
         ) {
+            val canRemoveGroup = groupRenderData.size > 1
             groupRenderData.forEach { model ->
                 queueGroupSection(
                     model = model,
@@ -621,6 +622,7 @@ private fun QueueScaffoldBody(
                     currentEntryId = currentEntryId,
                     interactive = interactive,
                     editable = editable,
+                    canRemoveGroup = canRemoveGroup,
                     headerHeight = headerHeight,
                     listState = listState,
                     headerPinning = headerPinning,
@@ -662,6 +664,7 @@ private fun LazyListScope.queueGroupSection(
     currentEntryId: Int,
     interactive: Boolean,
     editable: Boolean,
+    canRemoveGroup: Boolean,
     headerHeight: Dp,
     listState: LazyListState,
     headerPinning: CompactListHeaders?,
@@ -692,6 +695,7 @@ private fun LazyListScope.queueGroupSection(
             currentEntryId = currentEntryId,
             interactive = interactive,
             editable = editable,
+            canRemoveGroup = canRemoveGroup,
             headerHeight = headerHeight,
             listState = listState,
             measureModifier = headerPinning?.measureModifier ?: Modifier,
@@ -1639,6 +1643,7 @@ private fun QueueGroupStickyHeader(
     currentEntryId: Int,
     interactive: Boolean,
     editable: Boolean,
+    canRemoveGroup: Boolean,
     headerHeight: Dp,
     listState: LazyListState,
     measureModifier: Modifier,
@@ -1720,7 +1725,7 @@ private fun QueueGroupStickyHeader(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (editable) IconButton(
+        if (editable && canRemoveGroup) IconButton(
             enabled = interactive,
             onClick = onRemoveGroup,
         ) {

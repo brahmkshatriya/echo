@@ -708,8 +708,10 @@ internal fun SongMetadataRow(
                 marqueeActive = marqueeActive,
             )
         }
-        Spacer(Modifier.width(4.dp))
-        LikeToggle(session.isFavourite(entryId)) { session.setFavourite(entryId, it) }
+        if (session.canFavourite(entryId)) {
+            Spacer(Modifier.width(4.dp))
+            LikeToggle(session.isFavourite(entryId)) { session.setFavourite(entryId, it) }
+        }
         AnimatedVisibility(showPlayPause) {
             session.timelineForOrNull(entryId)?.let { timelineState ->
                 Row(verticalAlignment = Alignment.CenterVertically) {

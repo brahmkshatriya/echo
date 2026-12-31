@@ -90,10 +90,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.extensions.ExtensionBackupImportResult
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
-import dev.brahmkshatriya.echo.app.extensions.rememberJsonFilePicker
-import dev.brahmkshatriya.echo.app.extensions.rememberJsonFileSaver
+import dev.brahmkshatriya.echo.app.extensions.UnifiedBackupImportResult
+import dev.brahmkshatriya.echo.app.extensions.rememberZipFilePicker
+import dev.brahmkshatriya.echo.app.extensions.rememberZipFileSaver
 import dev.brahmkshatriya.echo.app.ui.components.EchoModalBottomSheet
 import dev.brahmkshatriya.echo.app.ui.components.EchoSelectableOptionRow
 import dev.brahmkshatriya.echo.app.ui.components.EchoSheetHeader
@@ -821,45 +823,66 @@ internal fun rememberLinkOpenerInstaller(
 }
 
 @Stable
-internal class JsonSettingsBackupHandlers(
-    val exportJson: (fileName: String, content: String) -> Unit,
+internal class ZipBackupHandlers(
+    val exportZip: (fileName: String, bytes: ByteArray) -> Unit,
     val launchImport: () -> Unit,
 )
 
 @Composable
-internal fun rememberJsonSettingsBackupHandlers(
+internal fun rememberZipBackupHandlers(
     onMessage: (String) -> Unit,
-    onImportRawJson: (String) -> Unit,
-    saveErrorFallback: String = "Failed to save settings file",
-    readErrorFallback: String = "Could not read selected file",
-    openErrorFallback: String = "Failed to open settings file",
-): JsonSettingsBackupHandlers {
+    onImportZipBytes: (ByteArray) -> Unit,
+    saveErrorFallback: String = "Failed to save backup file",
+    openErrorFallback: String = "Failed to open backup file",
+): ZipBackupHandlers {
     val latestOnMessage by rememberUpdatedState(onMessage)
-    val latestOnImport by rememberUpdatedState(onImportRawJson)
-    val launchJsonSaver = rememberJsonFileSaver { result ->
+    val latestOnImport by rememberUpdatedState(onImportZipBytes)
+    val launchZipSaver = rememberZipFileSaver { result ->
         result?.onSuccess { fileName ->
-            latestOnMessage("Exported settings to $fileName")
+            latestOnMessage("Exported backup to $fileName")
         }?.onFailure { err ->
             latestOnMessage(err.message ?: saveErrorFallback)
         }
     }
-    val launchJsonPicker = rememberJsonFilePicker { result ->
+    val launchZipPicker = rememberZipFilePicker { result ->
         result?.onSuccess { picked ->
-            val rawJson = runCatching { picked.bytes.decodeToString() }.getOrElse { err ->
-                latestOnMessage(err.message ?: readErrorFallback)
-                return@onSuccess
-            }
-            latestOnImport(rawJson)
+            latestOnImport(picked.bytes)
         }?.onFailure { err ->
             latestOnMessage(err.message ?: openErrorFallback)
         }
     }
-    return remember(launchJsonSaver, launchJsonPicker) {
-        JsonSettingsBackupHandlers(
-            exportJson = launchJsonSaver,
-            launchImport = launchJsonPicker,
+    return remember(launchZipSaver, launchZipPicker) {
+        ZipBackupHandlers(
+            exportZip = launchZipSaver,
+            launchImport = launchZipPicker,
         )
     }
+}
+
+internal fun formatExtensionBackupImportSummary(result: ExtensionBackupImportResult): String {
+    val parts = buildList {
+        if (result.settingsCount > 0) {
+            add("${result.settingsCount} setting${if (result.settingsCount == 1) "" else "s"}")
+        }
+        if (result.storageFileCount > 0) {
+            add("${result.storageFileCount} file${if (result.storageFileCount == 1) "" else "s"}")
+        }
+        if (result.databaseFileCount > 0) {
+            add("${result.databaseFileCount} database file${if (result.databaseFileCount == 1) "" else "s"}")
+        }
+    }
+    return if (parts.isEmpty()) "Backup restored" else "Restored ${parts.joinToString(", ")}"
+}
+
+internal fun formatUnifiedBackupImportSummary(result: UnifiedBackupImportResult): String {
+    val parts = buildList {
+        if (result.appSettingsJson != null) add("app settings")
+        if (result.restoredExtensionCount > 0) {
+            val n = result.restoredExtensionCount
+            add("$n extension${if (n == 1) "" else "s"}")
+        }
+    }
+    return if (parts.isEmpty()) "Backup restored" else "Restored ${parts.joinToString(" and ")}"
 }
 
 @Immutable

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.brahmkshatriya.echo.app.extensions.ExtensionBackupImportResult
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ExtensionLinkPolicy
 import dev.brahmkshatriya.echo.app.extensions.ExtensionLoadState
@@ -216,18 +217,26 @@ class ExtensionDetailViewModel(
         }
     }
 
-    fun exportSettings(onExported: (String) -> Unit) {
+    fun exportBackup(
+        onExported: (ByteArray) -> Unit,
+        onError: (String) -> Unit,
+    ) {
         viewModelScope.launch {
-            val payload = extensionComponent.exportSettingsJson(extensionId)
-            onExported(payload)
+            runCatching { extensionComponent.exportExtensionBackup(extensionId) }
+                .onSuccess(onExported)
+                .onFailure { onError(it.message ?: "Failed to export backup") }
         }
     }
 
-    fun importSettings(rawJson: String, onSuccess: (Int) -> Unit, onError: (String) -> Unit) {
+    fun importBackup(
+        zipBytes: ByteArray,
+        onSuccess: (ExtensionBackupImportResult) -> Unit,
+        onError: (String) -> Unit,
+    ) {
         viewModelScope.launch {
-            extensionComponent.importSettingsJson(extensionId, rawJson)
-                .onSuccess { count -> onSuccess(count) }
-                .onFailure { onError(it.message ?: "Invalid JSON settings file") }
+            extensionComponent.importExtensionBackup(extensionId, zipBytes)
+                .onSuccess(onSuccess)
+                .onFailure { onError(it.message ?: "Invalid backup archive") }
         }
     }
 }

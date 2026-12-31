@@ -67,8 +67,8 @@ internal fun saveFileDialogFilters(
     return listOfNotNull(primary, DesktopDialogFilter("All files", "*"))
 }
 
-private val JsonFileDialogFilters = listOf(
-    DesktopDialogFilter("JSON files", "json"),
+private val ZipFileDialogFilters = listOf(
+    DesktopDialogFilter("Backup archives", "zip"),
     DesktopDialogFilter("All files", "*"),
 )
 
@@ -285,10 +285,10 @@ private suspend fun runDesktopBinarySave(
 }
 
 @Composable
-actual fun rememberJsonFilePicker(
+actual fun rememberZipFilePicker(
     onResult: (Result<PickedExtensionFile>?) -> Unit,
 ): () -> Unit = rememberSingleDesktopFilePicker(
-    filters = JsonFileDialogFilters,
+    filters = ZipFileDialogFilters,
     onResult = onResult,
 )
 

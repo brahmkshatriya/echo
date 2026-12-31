@@ -13,6 +13,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.ObserverHandle
 import androidx.compose.runtime.snapshots.Snapshot
 import dev.brahmkshatriya.echo.models.EchoException
+import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.kaudiooutput.AudioOutputs
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -144,6 +145,7 @@ class PlayerSession(
 
     var mediaResolver: (suspend (PlayableMedia, MediaQuality?, Boolean) -> PlayableMedia)? = null
     var onAutoQualitySelected: ((entryId: Int) -> Unit)? = null
+    var canFavouriteProvider by mutableStateOf<((PlayableMedia) -> Boolean)?>(null)
     var onFavouriteChanged: ((PlayableMedia, Boolean) -> Unit)? = null
     var onRadioRequest: ((PlayableMedia) -> Unit)? = null
     var onQueueLoadMoreRequest: ((queueId: String) -> Unit)? = null
@@ -157,6 +159,7 @@ class PlayerSession(
     }
     var keepPlayerQueue: Boolean = true
     var stopPlayerOnTaskRemoved: Boolean = false
+    var autoSkipUnplayableTracks: Boolean = true
     var hasActivatedPlayback by mutableStateOf(false)
         private set
 
@@ -354,6 +357,7 @@ class PlayerSession(
             entryId = currentEntryId.takeIf { currentMedia != null },
             queue = entries,
             favourite = isFavourite(currentEntryId),
+            canFavourite = canFavourite(currentEntryId),
             idle = !hasActivatedPlayback,
         )
     }
@@ -691,18 +695,25 @@ class PlayerSession(
         }
     }
 
-    fun isFavourite(id: Int): Boolean = mediaFor(id)?.id in favourites
+    fun canFavourite(id: Int): Boolean = mediaFor(id)?.let(::canFavouriteMedia) == true
+
+    fun canFavouriteMedia(media: PlayableMedia): Boolean {
+        val track = media.sourceTrack ?: return false
+        return media.extensionId != null &&
+            ItemAction.Like in track.actions &&
+            (canFavouriteProvider?.invoke(media) ?: true)
+    }
+
+    fun isFavourite(id: Int): Boolean = canFavourite(id) && mediaFor(id)?.id in favourites
 
     fun setFavourite(id: Int, favourite: Boolean) {
+        val media = mediaFor(id) ?: return
+        if (!canFavouriteMedia(media)) return
         remoteDelegate?.let { delegate ->
-            val media = mediaFor(id)
-            if (media != null) {
-                favourites = if (favourite) favourites + media.id else favourites - media.id
-            }
+            favourites = if (favourite) favourites + media.id else favourites - media.id
             delegate.setFavourite(id, favourite)
             return
         }
-        val media = mediaFor(id) ?: return
         favourites = if (favourite) favourites + media.id else favourites - media.id
         onFavouriteChanged?.invoke(media, favourite)
     }

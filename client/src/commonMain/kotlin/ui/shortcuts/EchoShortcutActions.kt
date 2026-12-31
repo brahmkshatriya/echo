@@ -268,6 +268,7 @@ private fun executePercentSeek(session: PlayerSession, percent: Int): Boolean {
 private fun executeToggleLike(session: PlayerSession): Boolean {
     if (!session.hasQueue || session.currentMedia == null) return false
     val entryId = session.currentEntryId
+    if (!session.canFavourite(entryId)) return false
     session.setFavourite(entryId, !session.isFavourite(entryId))
     return true
 }

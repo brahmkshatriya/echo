@@ -56,7 +56,7 @@ actual fun rememberBinaryFileSaver(
 }
 
 @Composable
-actual fun rememberJsonFilePicker(
+actual fun rememberZipFilePicker(
     onResult: (Result<PickedExtensionFile>?) -> Unit,
 ): () -> Unit {
     val currentOnResult = rememberUpdatedState(onResult)

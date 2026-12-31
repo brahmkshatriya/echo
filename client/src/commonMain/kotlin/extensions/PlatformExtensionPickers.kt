@@ -12,20 +12,16 @@ expect fun rememberBinaryFileSaver(
 ): (suggestedFileName: String, bytes: ByteArray) -> Unit
 
 @Composable
-fun rememberJsonFileSaver(
+fun rememberZipFileSaver(
     onResult: (Result<String>?) -> Unit,
-): (suggestedFileName: String, content: String) -> Unit {
-    val binarySaver = rememberBinaryFileSaver(
-        mimeType = "application/json",
+): (suggestedFileName: String, bytes: ByteArray) -> Unit =
+    rememberBinaryFileSaver(
+        mimeType = "application/zip",
         onResult = onResult,
     )
-    return { suggestedFileName, content ->
-        binarySaver(suggestedFileName, content.encodeToByteArray())
-    }
-}
 
 @Composable
-expect fun rememberJsonFilePicker(
+expect fun rememberZipFilePicker(
     onResult: (Result<PickedExtensionFile>?) -> Unit,
 ): () -> Unit
 

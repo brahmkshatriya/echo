@@ -30,6 +30,7 @@ import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedQuery
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
+import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
@@ -346,6 +347,7 @@ class ExtensionPlaybackBridge(
     fun attach() {
         if (attached) return
         attached = true
+        session.canFavouriteProvider = ::supportsTrackLike
         if (remoteBridge != null) return
 
         session.mediaResolver = ::resolvePlayableMedia
@@ -359,6 +361,14 @@ class ExtensionPlaybackBridge(
         startLiveMetadataObserver()
         startCustomArtworkObserver()
         startAutoRadioObserver()
+    }
+
+    private fun supportsTrackLike(media: PlayableMedia): Boolean {
+        val extId = media.extensionId ?: return false
+        val track = media.sourceTrack ?: return false
+        if (ItemAction.Like !in track.actions) return false
+        val ext = extensions.get(extId) ?: return false
+        return Capability.Like in ext.capabilities
     }
 
     private fun startCustomArtworkObserver() {
