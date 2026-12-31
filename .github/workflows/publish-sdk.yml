@@ -485,23 +485,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: echo-docs-${{ needs.prepare.outputs.artifact_tag }}
           path: release/dokka-html
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Deploy Dokka HTML to docs branch
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          path: release/dokka-html
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./release/dokka-html
+          publish_branch: docs
+          force_orphan: true
+          commit_message: "Deploy Echo SDK ${{ needs.prepare.outputs.sdk_version }} Dokka docs"
