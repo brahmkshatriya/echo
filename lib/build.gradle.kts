@@ -53,7 +53,9 @@ dokka {
         }
     }
     pluginsConfiguration.html {
+        customAssets.from("logo-icon.svg")
         customStyleSheets.from("styles.css")
+        templatesDir.set(file("dokka-templates"))
         footerMessage.set(
             """made by <a style="color: inherit; text-decoration: underline;" href="https://github.com/brahmkshatriya">@brahmkshatriya</a>""",
         )
