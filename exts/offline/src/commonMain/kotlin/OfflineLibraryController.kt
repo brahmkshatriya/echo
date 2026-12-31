@@ -4,12 +4,14 @@ import dev.brahmkshatriya.echo.dsl.EchoFiles
 import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
+import dev.brahmkshatriya.echo.models.DeepLinkTarget
 import dev.brahmkshatriya.echo.models.FeedQuery
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.PartialDate
 import dev.brahmkshatriya.echo.models.Playlist
+import dev.brahmkshatriya.echo.models.ReplayGain
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Track
@@ -17,10 +19,12 @@ import dev.brahmkshatriya.echo.offline.artwork.OfflineArtistImageService
 import dev.brahmkshatriya.echo.offline.artwork.OfflineOnlineCoverService
 import dev.brahmkshatriya.echo.offline.audio.AudioMetadataParser
 import dev.brahmkshatriya.echo.offline.audio.LrcParser
+import dev.brahmkshatriya.echo.offline.audio.fnv1a64Hex
 import dev.brahmkshatriya.echo.offline.scanner.OfflineLibraryScanner
 import dev.brahmkshatriya.echo.offline.scanner.OfflineMetadataNormalizer
 import dev.brahmkshatriya.echo.offline.source.LocalMusicSource
 import dev.brahmkshatriya.echo.offline.source.MAX_SCAN_DIRECTORY_DEPTH
+import dev.brahmkshatriya.echo.offline.source.SUPPORTED_AUDIO_EXTENSIONS
 import dev.brahmkshatriya.echo.offline.storage.OfflineCoverCache
 import dev.brahmkshatriya.echo.offline.storage.OfflineDatabase
 import dev.brahmkshatriya.echo.offline.storage.offlineNowMs
@@ -64,6 +68,8 @@ class OfflineLibraryController(
     private val settingsLock = Mutex()
     private val watchSyncLock = Mutex()
     private val coverRecoveryLock = Mutex()
+    private val adHocLock = Mutex()
+    private val adHocTracks = LinkedHashMap<String, IndexedTrack>()
     private var settingsLoaded = false
     private var rootsLoaded = false
     private var lastWatchSyncMs = 0L
@@ -95,7 +101,9 @@ class OfflineLibraryController(
         coverCache = coverCache,
         source = source,
         extraActiveCoverKeys = {
-            artistImageService.snapshotActiveCoverKeys() + onlineCoverService.snapshotActiveCoverKeys()
+            artistImageService.snapshotActiveCoverKeys() +
+                onlineCoverService.snapshotActiveCoverKeys() +
+                snapshotAdHocCoverKeys()
         },
     )
 
@@ -242,6 +250,7 @@ class OfflineLibraryController(
             for (track in remaining) track.coverKey?.let { activeCoverKeys += it }
             activeCoverKeys.addAll(artistImageService.snapshotActiveCoverKeys())
             activeCoverKeys.addAll(onlineCoverService.snapshotActiveCoverKeys())
+            activeCoverKeys.addAll(snapshotAdHocCoverKeys())
             coverCache.pruneOrphans(activeCoverKeys)
             refreshRootsState()
             syncWatchedRoots()
@@ -782,17 +791,28 @@ class OfflineLibraryController(
             if (track.artistNames.isNotBlank()) add(track.artistNames)
             track.origin?.extensionName?.takeIf { it.isNotBlank() }?.let { add("From $it") }
         }
+        val isAdHoc = track.id.startsWith(AD_HOC_TRACK_ID_PREFIX)
         val streamLabel = buildStreamLabel(track)
         val extras = buildMap {
             put(EXTRA_TRACK_ID, track.id)
             put(EXTRA_ROOT_ID, track.rootId)
             put(EXTRA_RELATIVE_PATH, track.relativePath)
             put(EXTRA_FOLDER_PATH, track.folderPath)
+            put(EXTRA_PLAY_URI, track.playUri)
+            track.mimeType?.takeIf(String::isNotBlank)?.let { put(EXTRA_MIME_TYPE, it) }
+            track.replayGain?.let { rg ->
+                put(EXTRA_REPLAY_GAIN_JSON, settingsJson.encodeToString(ReplayGain.serializer(), rg))
+            }
             track.origin?.let { origin ->
                 put(EXTRA_ORIGIN_JSON, origin.encode())
                 put(EXTRA_ORIGIN_EXT_ID, origin.extensionId)
                 origin.extensionName?.let { put(EXTRA_ORIGIN_EXT_NAME, it) }
             }
+        }
+        val actions = if (isAdHoc) {
+            setOf(ItemAction.Play, ItemAction.Radio)
+        } else {
+            setOf(ItemAction.Play, ItemAction.Like, ItemAction.Radio)
         }
         return Track(
             id = track.id,
@@ -818,7 +838,7 @@ class OfflineLibraryController(
                     extras = track.bitDepth?.let { mapOf("bitDepth" to it.toString()) }.orEmpty(),
                 ),
             ),
-            actions = setOf(ItemAction.Play, ItemAction.Like, ItemAction.Radio),
+            actions = actions,
             extras = extras,
         )
     }
@@ -1093,7 +1113,7 @@ class OfflineLibraryController(
     }
 
     private suspend fun resolveCustomTrackImage(trackId: String): ImageSource? {
-        val indexed = database.getTrack(trackId) ?: return null
+        val indexed = database.getTrack(trackId) ?: getAdHocTrack(trackId) ?: return null
         resolveCover(indexed.coverKey, indexed.folderCoverUri, indexed.rootId, sourceTrack = indexed)
             ?.let { return it }
         val indexedAlbum = indexed.albumId?.let { database.getAlbum(it) }
@@ -1135,24 +1155,123 @@ class OfflineLibraryController(
         )
     }
 
-    suspend fun resolveStream(trackId: String): StreamMedia {
-        val track = database.getTrack(trackId) ?: error("Local track not found: $trackId")
+    internal suspend fun getAdHocTrack(trackId: String): IndexedTrack? = adHocLock.withLock {
+        adHocTracks.remove(trackId)?.also { adHocTracks[trackId] = it }
+    }
+
+    private suspend fun putAdHocTrack(track: IndexedTrack) {
+        adHocLock.withLock {
+            adHocTracks.remove(track.id)
+            adHocTracks[track.id] = track
+            while (adHocTracks.size > MAX_AD_HOC_TRACKS) {
+                val oldest = adHocTracks.keys.firstOrNull() ?: break
+                adHocTracks.remove(oldest)
+            }
+        }
+    }
+
+    internal suspend fun snapshotAdHocCoverKeys(): Set<String> = adHocLock.withLock {
+        adHocTracks.values.mapNotNullTo(hashSetOf()) { it.coverKey?.takeIf(String::isNotBlank) }
+    }
+
+    internal suspend fun resolveTrackOrAdHoc(track: Track): IndexedTrack? {
+        database.getTrack(track.id)?.let { return it }
+        getAdHocTrack(track.id)?.let { return it }
+        if (!track.id.startsWith(AD_HOC_TRACK_ID_PREFIX)) return null
+        val playUri = track.extras[EXTRA_PLAY_URI]?.takeIf(String::isNotBlank) ?: return null
+        val decodedPath = decodeLocalFileUriPath(playUri) ?: return null
+        return parseAndCacheAdHocFile(playUri = playUri, decodedPath = decodedPath)
+    }
+
+    /**
+     * Resolves a local `file://` audio URI into a full Offline [Track], matching an already-indexed
+     * library track first or parsing tags and artwork ad-hoc without adding the folder to Music Folders.
+     */
+    suspend fun resolveLocalFileLink(url: String): DeepLinkTarget? {
+        val trimmed = url.trim()
+        val decodedPath = decodeLocalFileUriPath(trimmed) ?: return null
+        val fileName = decodedPath.substringAfterLast('/')
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        if (ext !in SUPPORTED_AUDIO_EXTENSIONS) return null
+
+        ensureReadStateLoaded()
+
+        if (database.trackCount() > 0L) {
+            val matched = database.loadAllTracks().firstOrNull { candidate ->
+                candidate.playUri == trimmed || decodeLocalFileUriPath(candidate.playUri) == decodedPath
+            }
+            if (matched != null) {
+                return DeepLinkTarget.Media(toEchoTrack(matched))
+            }
+        }
+
+        val parsed = parseAndCacheAdHocFile(playUri = trimmed, decodedPath = decodedPath) ?: return null
+        return DeepLinkTarget.Media(toEchoTrack(parsed))
+    }
+
+    private suspend fun parseAndCacheAdHocFile(
+        playUri: String,
+        decodedPath: String,
+    ): IndexedTrack? {
+        val [parentDir, fileName] = splitLocalParentAndName(decodedPath) ?: return null
+        val tempRoot = source.addRootPath(parentDir) ?: return null
+        val trackId = "$AD_HOC_TRACK_ID_PREFIX${fnv1a64Hex(decodedPath)}"
+        val parsed = OfflineLibraryScanner.parseAdHocAudioFile(
+            source = source,
+            coverCache = coverCache,
+            root = tempRoot,
+            fileName = fileName,
+            playUri = playUri,
+            trackId = trackId,
+            settings = _settings.value,
+        ) ?: return null
+        putAdHocTrack(parsed)
+        return parsed
+    }
+
+    suspend fun resolveStream(track: Track): StreamMedia {
+        val indexed = database.getTrack(track.id) ?: getAdHocTrack(track.id)
+        if (indexed != null) {
+            return StreamMedia.LocalFile(
+                uri = indexed.playUri,
+                mimeType = indexed.mimeType,
+                replayGain = indexed.replayGain,
+            )
+        }
+        val fallbackUri = track.extras[EXTRA_PLAY_URI]?.takeIf(String::isNotBlank)
+            ?: error("Local track not found: ${track.id}")
+        val fallbackMime = track.extras[EXTRA_MIME_TYPE]?.takeIf(String::isNotBlank)
+            ?: track.streamables.firstOrNull()?.mimeType
+        val fallbackReplayGain = track.extras[EXTRA_REPLAY_GAIN_JSON]?.let { raw ->
+            runCatchingNonCancellation {
+                settingsJson.decodeFromString(ReplayGain.serializer(), raw)
+            }.getOrNull()
+        }
         return StreamMedia.LocalFile(
-            uri = track.playUri,
-            mimeType = track.mimeType,
-            replayGain = track.replayGain,
+            uri = fallbackUri,
+            mimeType = fallbackMime,
+            replayGain = fallbackReplayGain,
         )
     }
 
+    suspend fun loadTrackLyrics(track: Track): List<Lyrics> {
+        val indexed = resolveTrackOrAdHoc(track) ?: return emptyList()
+        return loadTrackLyricsForIndexed(indexed)
+    }
+
     suspend fun loadTrackLyrics(trackId: String): List<Lyrics> {
-        val track = database.getTrack(trackId) ?: return emptyList()
+        val track = database.getTrack(trackId) ?: getAdHocTrack(trackId) ?: return emptyList()
+        return loadTrackLyricsForIndexed(track)
+    }
+
+    private suspend fun loadTrackLyricsForIndexed(track: IndexedTrack): List<Lyrics> {
         val results = mutableListOf<Lyrics>()
 
         if (_settings.value.readSidecarLyrics && track.sidecarLrcPath != null && track.sidecarLrcUri != null) {
             val lrcText = source.readTextFile(track.rootId, track.sidecarLrcPath, track.sidecarLrcUri)
             LrcParser.parse(lrcText)?.let { content ->
                 results += Lyrics(
-                    id = "lrc:$trackId",
+                    id = "lrc:${track.id}",
                     title = track.title,
                     subtitle = "Local .lrc file",
                     content = content,
@@ -1163,7 +1282,7 @@ class OfflineLibraryController(
         if (track.hasEmbeddedLyrics) {
             loadEmbeddedLyricsForTrack(track)?.let { content ->
                 results += Lyrics(
-                    id = "embedded:$trackId",
+                    id = "embedded:${track.id}",
                     title = track.title,
                     subtitle = "Embedded tag lyrics",
                     content = content,
@@ -1416,17 +1535,91 @@ class OfflineLibraryController(
         const val EXTRA_ROOT_ID: String = "offline_root_id"
         const val EXTRA_RELATIVE_PATH: String = "offline_relative_path"
         const val EXTRA_FOLDER_PATH: String = "offline_folder_path"
+        const val EXTRA_PLAY_URI: String = "offline_play_uri"
+        const val EXTRA_MIME_TYPE: String = "offline_mime_type"
+        const val EXTRA_REPLAY_GAIN_JSON: String = "offline_replay_gain_json"
         const val EXTRA_ORIGIN_JSON: String = "offline_origin_json"
         const val EXTRA_ORIGIN_EXT_ID: String = "offline_origin_ext_id"
         const val EXTRA_ORIGIN_EXT_NAME: String = "offline_origin_ext_name"
+        internal const val AD_HOC_TRACK_ID_PREFIX: String = "ext_file_"
         internal const val CUSTOM_ARTIST_IMAGE_PREFIX: String = "artist:"
         internal const val CUSTOM_ALBUM_IMAGE_PREFIX: String = "album:"
         internal const val CUSTOM_TRACK_IMAGE_PREFIX: String = "track:"
+        private const val MAX_AD_HOC_TRACKS: Int = 64
         private const val MAX_ALBUM_ARTISTS_FOR_TRACK_SHARE: Int = 3
         private const val WATCH_POLL_MIN_INTERVAL_MS: Long = 1_500L
         private const val COVER_RECOVERY_WINDOW_MS: Long = 2_000L
         private const val MAX_SYNC_COVER_RECOVERIES_PER_WINDOW: Int = 10
         private const val FAILED_COVER_RECOVERY_COOLDOWN_MS: Long = 30_000L
         private const val MAX_FAILED_COVER_RECOVERY_ENTRIES: Int = 256
+
+        internal fun decodeLocalFileUriPath(rawUri: String): String? {
+            if (!rawUri.startsWith("file://", ignoreCase = true)) return null
+            val raw = rawUri.substring("file://".length)
+            val decoded = percentDecodeUtf8Strict(raw).replace('\\', '/')
+            if (decoded.isEmpty() || '\u0000' in decoded) return null
+            val path = when {
+                decoded.length >= 3 && decoded[0] == '/' && isAsciiLetter(decoded[1]) && decoded[2] == ':' ->
+                    decoded.substring(1)
+                decoded[0] == '/' -> decoded
+                decoded.startsWith("localhost/", ignoreCase = true) -> {
+                    val afterHost = decoded.substring("localhost".length)
+                    if (afterHost.length >= 3 && isAsciiLetter(afterHost[1]) && afterHost[2] == ':') {
+                        afterHost.substring(1)
+                    } else {
+                        afterHost
+                    }
+                }
+                else -> return null
+            }
+            return path.trimEnd('/').takeIf { it.isNotEmpty() }
+        }
+
+        private fun splitLocalParentAndName(decodedPath: String): Pair<String, String>? {
+            val slash = decodedPath.lastIndexOf('/')
+            if (slash < 0) return null
+            val fileName = decodedPath.substring(slash + 1)
+            if (fileName.isEmpty() || fileName == "." || fileName == "..") return null
+            val parent = when {
+                slash == 0 -> "/"
+                slash == 2 && isAsciiLetter(decodedPath[0]) && decodedPath[1] == ':' ->
+                    decodedPath.substring(0, 3)
+                else -> decodedPath.substring(0, slash)
+            }
+            return parent to fileName
+        }
+
+        private fun isAsciiLetter(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
+
+        private fun percentDecodeUtf8Strict(input: String): String {
+            if ('%' !in input) return input
+            val out = ArrayList<Byte>(input.length)
+            var i = 0
+            while (i < input.length) {
+                if (input[i] == '%' && i + 2 < input.length) {
+                    val hi = hexDigit(input[i + 1])
+                    val lo = hexDigit(input[i + 2])
+                    if (hi >= 0 && lo >= 0) {
+                        out += ((hi shl 4) or lo).toByte()
+                        i += 3
+                        continue
+                    }
+                }
+                val start = i
+                i++
+                while (i < input.length && input[i] != '%') i++
+                for (b in input.encodeToByteArray(startIndex = start, endIndex = i)) {
+                    out += b
+                }
+            }
+            return ByteArray(out.size) { out[it] }.decodeToString()
+        }
+
+        private fun hexDigit(c: Char): Int = when (c) {
+            in '0'..'9' -> c - '0'
+            in 'a'..'f' -> c - 'a' + 10
+            in 'A'..'F' -> c - 'A' + 10
+            else -> -1
+        }
     }
 }

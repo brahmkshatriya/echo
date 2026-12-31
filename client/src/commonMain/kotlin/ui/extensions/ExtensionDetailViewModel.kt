@@ -32,6 +32,7 @@ class ExtensionDetailViewModel(
     var isAccountBusy by mutableStateOf(false)
         private set
     var confirmUninstallVisible by mutableStateOf(false)
+    var confirmResetVisible by mutableStateOf(false)
     var accountSwitcherVisible by mutableStateOf(false)
 
     var capabilitiesExpanded by mutableStateOf(false)
@@ -237,6 +238,26 @@ class ExtensionDetailViewModel(
             extensionComponent.importExtensionBackup(extensionId, zipBytes)
                 .onSuccess(onSuccess)
                 .onFailure { onError(it.message ?: "Invalid backup archive") }
+        }
+    }
+
+    fun resetData(
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        if (isBusy) return
+        isBusy = true
+        viewModelScope.launch {
+            try {
+                extensionComponent.resetExtensionData(extensionId)
+                    .onSuccess {
+                        confirmResetVisible = false
+                        onSuccess()
+                    }
+                    .onFailure { onError(it.message ?: "Failed to reset extension data") }
+            } finally {
+                isBusy = false
+            }
         }
     }
 }

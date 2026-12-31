@@ -53,6 +53,10 @@ internal interface WarmableWasmExtensionLoader {
     suspend fun warmUp()
 }
 
+internal interface UsableWasmExtensionLoader {
+    fun isUsable(): Boolean
+}
+
 private const val BUNDLED_RUNTIME_SLOT_KEY: String = "__bundled__"
 
 /**
@@ -310,7 +314,16 @@ internal class ExtensionWasmHost(
         } else {
             pack.runtimeId ?: BUNDLED_RUNTIME_SLOT_KEY
         }
-        slots[slotKey]?.let { return it }
+        val existing = slots[slotKey]
+        if (existing != null) {
+            val loaderUsable = (existing.platformLoader as? UsableWasmExtensionLoader)?.isUsable() ?: true
+            if (loaderUsable) return existing
+            slots.remove(slotKey)
+            try {
+                (existing.platformLoader as? AutoCloseable)?.close()
+            } catch (_: Throwable) {
+            }
+        }
 
         val createdPlatformLoader = when {
             wasmRuntimeLoader != null -> null

@@ -6,6 +6,8 @@ import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ExtensionLinkPolicy
 import dev.brahmkshatriya.echo.app.extensions.RemoteExtensionsSnapshot
 import dev.brahmkshatriya.echo.app.extensions.UnifiedBackupImportResult
+import dev.brahmkshatriya.echo.app.platform.ECHO_APP_VERSION
+import dev.brahmkshatriya.echo.app.platform.ECHO_SDK_VERSION
 import dev.brahmkshatriya.echo.app.playback.MediaKind
 import dev.brahmkshatriya.echo.app.playback.MediaQuality
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
@@ -52,10 +54,13 @@ val CoreProtocolJson: Json = Json {
     classDiscriminator = "#class"
 }
 
+fun currentCoreBuildId(): String = "$ECHO_APP_VERSION:$ECHO_SDK_VERSION"
+
 data class CoreLockInfo(
     val port: Int,
     val token: String,
     val pid: Int,
+    val buildId: String? = null,
 )
 
 fun readCoreLock(): CoreLockInfo? {
@@ -65,15 +70,21 @@ fun readCoreLock(): CoreLockInfo? {
     val port = parts[0].toIntOrNull() ?: return null
     val token = parts[1].takeIf(String::isNotEmpty) ?: return null
     val pid = parts[2].toIntOrNull() ?: return null
-    return CoreLockInfo(port, token, pid)
+    val buildId = parts.getOrNull(3)?.takeIf(String::isNotBlank)
+    return CoreLockInfo(port, token, pid, buildId)
 }
 
-fun writeCoreLock(info: CoreLockInfo): Boolean =
-    coreWriteTextFileAtomic(
+fun writeCoreLock(info: CoreLockInfo): Boolean {
+    val content = buildString {
+        append(info.port).append('|').append(info.token).append('|').append(info.pid)
+        info.buildId?.takeIf(String::isNotBlank)?.let { append('|').append(it) }
+    }
+    return coreWriteTextFileAtomic(
         path = coreCacheFilePath(ECHO_CORE_LOCK_FILE),
-        content = "${info.port}|${info.token}|${info.pid}",
+        content = content,
         privateOwnerOnly = true,
     )
+}
 
 fun deleteCoreLockIfMatches(expected: CoreLockInfo) {
     val current = readCoreLock()
@@ -442,6 +453,7 @@ sealed interface CoreRequest {
     @Serializable data class ExtImportSettingsJson(val extensionId: String, val rawJson: String) : CoreRequest
     @Serializable data class ExtExportBackup(val extensionId: String) : CoreRequest
     @Serializable data class ExtImportBackup(val extensionId: String, val zipBase64: String) : CoreRequest
+    @Serializable data class ExtResetData(val extensionId: String) : CoreRequest
     @Serializable data class ExportUnifiedBackup(
         val appSettingsJson: String? = null,
         val themeSeedImageBase64: String? = null,

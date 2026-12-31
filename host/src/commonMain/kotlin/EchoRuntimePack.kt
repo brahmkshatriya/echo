@@ -212,12 +212,27 @@ public class EchoRuntimeRepository(
                     loadRuntime = { bundledSource.loadRuntime() },
                 )
             }
-            return ResolvedEchoRuntimePack(
-                runtimeId = cleanId,
-                isBundled = true,
-                onDiskDirectory = null,
-                loadRuntime = { error("No bundled NanoWasm runtime source configured") },
-            )
+            val localFallbackId = cleanId ?: bundledId
+            if (
+                localFallbackId != null &&
+                isValidEchoRuntimeId(localFallbackId) &&
+                isLocalPackCommitted(localFallbackId)
+            ) {
+                return ResolvedEchoRuntimePack(
+                    runtimeId = localFallbackId,
+                    isBundled = false,
+                    onDiskDirectory = localPackDirectoryOrNull(localFallbackId),
+                    loadRuntime = { loadRuntimeFromStorage(localFallbackId) },
+                )
+            }
+            if (cleanId == null) {
+                return ResolvedEchoRuntimePack(
+                    runtimeId = null,
+                    isBundled = true,
+                    onDiskDirectory = null,
+                    loadRuntime = { error("No bundled NanoWasm runtime source configured") },
+                )
+            }
         }
 
         require(isValidEchoRuntimeId(cleanId)) {

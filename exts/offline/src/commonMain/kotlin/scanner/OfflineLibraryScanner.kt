@@ -677,86 +677,24 @@ class OfflineLibraryScanner(
         nowMs: Long,
     ): IndexedTrack? {
         val [metadata, coverKey] = parseMetadataAndCover(entry) ?: return null
-
-        val normalized = OfflineMetadataNormalizer.normalizeTrack(
-            rawTitle = metadata.title,
-            fileName = entry.fileName,
-            rawArtists = metadata.artists,
-            rawAlbumArtists = metadata.albumArtists,
-            originArtistNames = metadata.origin?.artists?.map { it.name }.orEmpty(),
-            settings = settings,
-            config = normalizerConfig,
-            titleFromFilename = metadata.titleFromFilename,
-        )
-        val trackArtists = normalized.artists
-        val albumArtists = normalized.albumArtists
-        val effectiveAlbumArtists = albumArtists.ifEmpty { trackArtists }
-        val albumTitle = metadata.album?.trim()?.takeIf { it.isNotEmpty() }
-        val albumId = albumTitle?.let { title ->
-            val groupArtist = if (settings.preferAlbumArtist && effectiveAlbumArtists.isNotEmpty()) {
-                effectiveAlbumArtists.joinToString(",") { it.id }
-            } else {
-                folderPath.lowercase()
-            }
-            "alb_${fnv1a64Hex("${title.lowercase()}|$groupArtist")}"
-        }
-        val title = normalized.title
-        val artistNames = trackArtists.joinToString(", ") { it.name }
-        val searchText = buildString {
-            append(title)
-            if (artistNames.isNotEmpty()) {
-                append(' ')
-                append(artistNames)
-            }
-            if (albumTitle != null) {
-                append(' ')
-                append(albumTitle)
-            }
-            if (metadata.genres.isNotEmpty()) {
-                append(' ')
-                append(metadata.genres.joinToString(" "))
-            }
-            append(' ')
-            append(entry.fileName)
-        }.lowercase()
-
-        return IndexedTrack(
-            id = trackId,
+        return buildIndexedTrack(
+            trackId = trackId,
             rootId = entry.rootId,
             relativePath = entry.relativePath,
+            fileName = entry.fileName,
             folderPath = folderPath,
             playUri = entry.playUri,
             fileSize = entry.sizeBytes,
             mtimeMs = entry.mtimeMs,
-            title = title,
-            sortTitle = normalizeSortKey(title),
-            albumId = albumId,
-            albumTitle = albumTitle,
-            artistNames = artistNames,
-            artists = trackArtists,
-            albumArtists = effectiveAlbumArtists,
-            genres = metadata.genres,
-            trackNumber = metadata.trackNumber,
-            discNumber = metadata.discNumber,
-            year = metadata.year,
-            releaseDate = metadata.releaseDate,
-            durationMs = metadata.durationMs,
-            bitrateKbps = metadata.bitrateKbps,
-            sampleRateHz = metadata.sampleRateHz,
-            bitDepth = metadata.bitDepth,
-            codec = metadata.codec,
-            mimeType = metadata.mimeType,
+            metadata = metadata,
             coverKey = coverKey,
             folderCoverUri = folderCoverUri,
-            hasEmbeddedLyrics = metadata.embeddedLyrics != null,
             sidecarLrcPath = lrcEntry?.relativePath,
             sidecarLrcUri = lrcEntry?.playUri,
-            replayGain = metadata.replayGain,
-            chapters = metadata.chapters,
-            origin = metadata.origin,
-            addedAtMs = existingAddedAt ?: entry.mtimeMs.takeIf { it > 0L } ?: nowMs,
-            searchText = searchText,
-            parserVersion = OfflineMetadataNormalizer.METADATA_PARSER_VERSION,
+            existingAddedAt = existingAddedAt,
+            settings = settings,
+            normalizerConfig = normalizerConfig,
+            nowMs = nowMs,
         )
     }
 
@@ -836,6 +774,230 @@ class OfflineLibraryScanner(
         private const val MAX_DISCOVERY_CHUNKS_PER_STEP = 6
         private const val FLUSH_TRACK_BATCH_SIZE = 40
         private const val SCAN_CHUNK_LIMIT = 64
+        private val AD_HOC_FOLDER_COVER_CANDIDATES = listOf(
+            "cover.jpg",
+            "cover.png",
+            "folder.jpg",
+            "folder.png",
+            "front.jpg",
+            "front.png",
+        )
+
+        internal suspend fun parseAdHocAudioFile(
+            source: LocalMusicSource,
+            coverCache: OfflineCoverCache,
+            root: MusicRoot,
+            fileName: String,
+            playUri: String,
+            trackId: String,
+            settings: OfflineSettings,
+            nowMs: Long = offlineNowMs(),
+        ): IndexedTrack? {
+            val randomAccess = source.openRandomAccessByPath(
+                rootId = root.id,
+                relativePath = fileName,
+                storedPlayUri = playUri,
+            ) ?: return null
+            val [metadata, coverKey, fileSize] = try {
+                val parsed = AudioMetadataParser.parse(
+                    source = randomAccess,
+                    fileName = fileName,
+                    mimeTypeHint = null,
+                )
+                val extractedCover = extractArtworkToCache(
+                    source = source,
+                    coverCache = coverCache,
+                    rootId = root.id,
+                    relativePath = fileName,
+                    playUri = playUri,
+                    randomAccess = randomAccess,
+                    metadata = parsed,
+                )
+                Triple(parsed, extractedCover, randomAccess.size.coerceAtLeast(0L))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                return null
+            } finally {
+                try {
+                    randomAccess.close()
+                } catch (_: Throwable) {
+                }
+            }
+
+            val folderCoverUri = if (coverKey == null || !settings.preferEmbeddedCover) {
+                findSiblingFolderCoverUri(source, root, playUri)
+            } else {
+                null
+            }
+            val sidecarLrcPath = fileName.substringBeforeLast('.', missingDelimiterValue = "")
+                .takeIf(String::isNotBlank)
+                ?.let { "$it.lrc" }
+            val sidecarLrcUri = sidecarLrcPath?.let { replaceFileUriLastSegment(playUri, it) }
+
+            return buildIndexedTrack(
+                trackId = trackId,
+                rootId = root.id,
+                relativePath = fileName,
+                fileName = fileName,
+                folderPath = root.label,
+                playUri = playUri,
+                fileSize = fileSize,
+                mtimeMs = nowMs,
+                metadata = metadata,
+                coverKey = coverKey,
+                folderCoverUri = folderCoverUri,
+                sidecarLrcPath = sidecarLrcPath,
+                sidecarLrcUri = sidecarLrcUri,
+                existingAddedAt = nowMs,
+                settings = settings,
+                normalizerConfig = OfflineMetadataNormalizer.compileConfig(settings),
+                nowMs = nowMs,
+            )
+        }
+
+        private suspend fun findSiblingFolderCoverUri(
+            source: LocalMusicSource,
+            root: MusicRoot,
+            playUri: String,
+        ): String? {
+            if (!source.isFilesAvailable) return null
+            for (candidate in AD_HOC_FOLDER_COVER_CANDIDATES) {
+                val candidateUri = replaceFileUriLastSegment(playUri, candidate) ?: continue
+                if (source.resolveFolderCoverSource(root.id, candidateUri) != null) {
+                    return candidateUri
+                }
+            }
+            return null
+        }
+
+        private fun replaceFileUriLastSegment(playUri: String, siblingFileName: String): String? {
+            val slash = playUri.lastIndexOf('/')
+            if (slash < 0) return null
+            return playUri.substring(0, slash + 1) + percentEncodeFileUriSegment(siblingFileName)
+        }
+
+        private fun percentEncodeFileUriSegment(segment: String): String {
+            val bytes = segment.encodeToByteArray()
+            val hex = "0123456789ABCDEF"
+            return buildString(bytes.size + 8) {
+                for (rawByte in bytes) {
+                    val b = rawByte.toInt() and 0xFF
+                    val safe = (b in 'A'.code..'Z'.code) ||
+                        (b in 'a'.code..'z'.code) ||
+                        (b in '0'.code..'9'.code) ||
+                        b == '-'.code || b == '.'.code || b == '_'.code || b == '~'.code
+                    if (safe) {
+                        append(b.toChar())
+                    } else {
+                        append('%')
+                        append(hex[(b ushr 4) and 0x0F])
+                        append(hex[b and 0x0F])
+                    }
+                }
+            }
+        }
+
+        private fun buildIndexedTrack(
+            trackId: String,
+            rootId: String,
+            relativePath: String,
+            fileName: String,
+            folderPath: String,
+            playUri: String,
+            fileSize: Long,
+            mtimeMs: Long,
+            metadata: AudioMetadata,
+            coverKey: String?,
+            folderCoverUri: String?,
+            sidecarLrcPath: String?,
+            sidecarLrcUri: String?,
+            existingAddedAt: Long?,
+            settings: OfflineSettings,
+            normalizerConfig: CompiledNormalizerConfig,
+            nowMs: Long,
+        ): IndexedTrack {
+            val normalized = OfflineMetadataNormalizer.normalizeTrack(
+                rawTitle = metadata.title,
+                fileName = fileName,
+                rawArtists = metadata.artists,
+                rawAlbumArtists = metadata.albumArtists,
+                originArtistNames = metadata.origin?.artists?.map { it.name }.orEmpty(),
+                settings = settings,
+                config = normalizerConfig,
+                titleFromFilename = metadata.titleFromFilename,
+            )
+            val trackArtists = normalized.artists
+            val albumArtists = normalized.albumArtists
+            val effectiveAlbumArtists = albumArtists.ifEmpty { trackArtists }
+            val albumTitle = metadata.album?.trim()?.takeIf { it.isNotEmpty() }
+            val albumId = albumTitle?.let { title ->
+                val groupArtist = if (settings.preferAlbumArtist && effectiveAlbumArtists.isNotEmpty()) {
+                    effectiveAlbumArtists.joinToString(",") { it.id }
+                } else {
+                    folderPath.lowercase()
+                }
+                "alb_${fnv1a64Hex("${title.lowercase()}|$groupArtist")}"
+            }
+            val title = normalized.title
+            val artistNames = trackArtists.joinToString(", ") { it.name }
+            val searchText = buildString {
+                append(title)
+                if (artistNames.isNotEmpty()) {
+                    append(' ')
+                    append(artistNames)
+                }
+                if (albumTitle != null) {
+                    append(' ')
+                    append(albumTitle)
+                }
+                if (metadata.genres.isNotEmpty()) {
+                    append(' ')
+                    append(metadata.genres.joinToString(" "))
+                }
+                append(' ')
+                append(fileName)
+            }.lowercase()
+
+            return IndexedTrack(
+                id = trackId,
+                rootId = rootId,
+                relativePath = relativePath,
+                folderPath = folderPath,
+                playUri = playUri,
+                fileSize = fileSize,
+                mtimeMs = mtimeMs,
+                title = title,
+                sortTitle = normalizeSortKey(title),
+                albumId = albumId,
+                albumTitle = albumTitle,
+                artistNames = artistNames,
+                artists = trackArtists,
+                albumArtists = effectiveAlbumArtists,
+                genres = metadata.genres,
+                trackNumber = metadata.trackNumber,
+                discNumber = metadata.discNumber,
+                year = metadata.year,
+                releaseDate = metadata.releaseDate,
+                durationMs = metadata.durationMs,
+                bitrateKbps = metadata.bitrateKbps,
+                sampleRateHz = metadata.sampleRateHz,
+                bitDepth = metadata.bitDepth,
+                codec = metadata.codec,
+                mimeType = metadata.mimeType,
+                coverKey = coverKey,
+                folderCoverUri = folderCoverUri,
+                hasEmbeddedLyrics = metadata.embeddedLyrics != null,
+                sidecarLrcPath = sidecarLrcPath,
+                sidecarLrcUri = sidecarLrcUri,
+                replayGain = metadata.replayGain,
+                chapters = metadata.chapters,
+                origin = metadata.origin,
+                addedAtMs = existingAddedAt ?: mtimeMs.takeIf { it > 0L } ?: nowMs,
+                searchText = searchText,
+                parserVersion = OfflineMetadataNormalizer.METADATA_PARSER_VERSION,
+            )
+        }
 
         internal suspend fun extractEmbeddedCoverForTrack(
             source: LocalMusicSource,

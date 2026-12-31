@@ -67,6 +67,7 @@ fun Project.configureEchoDesktopCorePackaging(
                     targetName = targetName,
                     linkCoreReleaseTask = linkCoreReleaseTask,
                     linkCoreDebugTask = linkCoreDebugTask,
+                    appBinaryName = appBinaryName,
                     coreBinaryName = coreBinaryName,
                 )
             }
@@ -138,13 +139,16 @@ private fun Project.wireCoreIntoDesktopPackage(
     targetName: String,
     linkCoreReleaseTask: Task,
     linkCoreDebugTask: Task?,
+    appBinaryName: String,
     coreBinaryName: String,
 ) {
     val isWindows = targetName == "mingwX64"
+    val isLinux = targetName == "linuxX64" || targetName == "linuxArm64"
     val coreSrcName = if (isWindows) "$coreBinaryName.exe" else "$coreBinaryName.kexe"
     val coreDestName = if (isWindows) "$coreBinaryName.exe" else coreBinaryName
     val coreReleaseBinProvider = coreProject.layout.buildDirectory.file("bin/$targetName/coreReleaseExecutable/$coreSrcName")
     val coreDebugBinProvider = coreProject.layout.buildDirectory.file("bin/$targetName/coreDebugExecutable/$coreSrcName")
+    val appRunRunnerBlock = if (isLinux) buildLinuxAppRunKeepAliveBlock(appBinaryName, coreBinaryName) else ""
 
     val taskPairs = when (targetName) {
         "linuxX64" -> listOf(
@@ -182,7 +186,115 @@ private fun Project.wireCoreIntoDesktopPackage(
                     isWindows = isWindows,
                 ),
             )
+            if (isLinux) {
+                prepTask.inputs.property("echoLinuxAppRunKeepAlive", appRunRunnerBlock)
+                prepTask.doLast(PatchLinuxAppRunAction(appRunRunnerBlock))
+            }
         }
+    }
+}
+
+internal fun buildLinuxAppRunKeepAliveBlock(
+    appBinaryName: String,
+    coreBinaryName: String,
+): String = """
+export APPDIR
+
+# Outside an AppImage mount (e.g. extracted AppDir), exec directly without a supervisor shell.
+if [ -z "${'$'}{APPIMAGE:-}" ]; then
+    exec "${'$'}APPDIR/usr/bin/$appBinaryName" "${'$'}@"
+fi
+
+"${'$'}APPDIR/usr/bin/$appBinaryName" "${'$'}@"
+status=${'$'}?
+
+read_lock_core_pid() {
+    cache_base="${'$'}{XDG_CACHE_HOME:-${'$'}{HOME:-/tmp}/.cache}"
+    lock_file="${'$'}cache_base/echo/echo-core.lock"
+    [ -r "${'$'}lock_file" ] || return 1
+    IFS='|' read -r _ _ pid _ < "${'$'}lock_file" 2>/dev/null || return 1
+    case "${'$'}pid" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    exe=${'$'}(readlink "/proc/${'$'}pid/exe" 2>/dev/null) || return 1
+    case "${'$'}exe" in
+        "${'$'}APPDIR"/*)
+            printf '%s\n' "${'$'}pid"
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+find_appdir_child_pid() {
+    for comm_file in /proc/[0-9]*/comm; do
+        read -r comm < "${'$'}comm_file" 2>/dev/null || continue
+        case "${'$'}comm" in
+            $appBinaryName*|$coreBinaryName*|echo*)
+                pid="${'$'}{comm_file#/proc/}"
+                pid="${'$'}{pid%/comm}"
+                [ "${'$'}pid" = "${'$'}${'$'}" ] && continue
+                exe=${'$'}(readlink "/proc/${'$'}pid/exe" 2>/dev/null) || continue
+                case "${'$'}exe" in
+                    "${'$'}APPDIR"/*)
+                        printf '%s\n' "${'$'}pid"
+                        return 0
+                        ;;
+                esac
+                ;;
+        esac
+    done
+    return 1
+}
+
+signaled=0
+sleep_pid=""
+watched_pid=""
+on_signal() {
+    signaled=1
+    if [ -n "${'$'}watched_pid" ]; then
+        kill -TERM "${'$'}watched_pid" 2>/dev/null || true
+    fi
+    if [ -n "${'$'}sleep_pid" ]; then
+        kill "${'$'}sleep_pid" 2>/dev/null || true
+    fi
+}
+trap on_signal INT TERM
+
+# Keep the AppImage FUSE mount alive while echo-core (or any reopened UI/worker from this
+# APPDIR) is still running so detaching to the tray never unmounts echo-core's binary.
+while :; do
+    watched_pid=${'$'}(read_lock_core_pid) || watched_pid=${'$'}(find_appdir_child_pid) || break
+    if [ "${'$'}signaled" -eq 1 ]; then
+        kill -TERM "${'$'}watched_pid" 2>/dev/null || true
+    fi
+    while kill -0 "${'$'}watched_pid" 2>/dev/null; do
+        sleep 1 &
+        sleep_pid=${'$'}!
+        wait "${'$'}sleep_pid" 2>/dev/null || true
+        sleep_pid=""
+    done
+    watched_pid=""
+done
+
+exit "${'$'}status"
+""".trimIndent()
+
+private class PatchLinuxAppRunAction(
+    private val keepAliveBlock: String,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        val outputRoot = task.outputs.files.singleFile
+        val appRun = File(outputRoot, "AppRun")
+        if (!appRun.isFile) return
+        val preamble = appRun.readLines()
+            .filterNot { it.trimStart().startsWith("exec ") }
+            .joinToString("\n") { line ->
+                line.replace("&& pwd)\"", "&& pwd -P)\"")
+            }
+            .trimEnd()
+        appRun.writeText("$preamble\n\n$keepAliveBlock\n")
+        appRun.setExecutable(true, false)
     }
 }
 

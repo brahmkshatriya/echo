@@ -493,6 +493,7 @@ class ExtensionComponent(
         registryStore = registryStore,
         settingsStore = settingsStore,
         packageLoader = packageLoader,
+        onCancelAccountSync = authAndSettings::cancelAccountSync,
     )
 
     private val deepLinkRouter = ExtensionDeepLinkRouter(this)
@@ -1396,6 +1397,12 @@ class ExtensionComponent(
     ): Result<ExtensionBackupImportResult> =
         (remoteHost?.importExtensionBackup(extensionId, zipBytes)
             ?: backupManager.importExtensionBackup(extensionId, zipBytes)).also { result ->
+            if (result.isSuccess) customImageCache.invalidateExtension(extensionId)
+        }
+
+    suspend fun resetExtensionData(extensionId: String): Result<Unit> =
+        (remoteHost?.resetExtensionData(extensionId)
+            ?: backupManager.resetExtensionData(extensionId)).also { result ->
             if (result.isSuccess) customImageCache.invalidateExtension(extensionId)
         }
 

@@ -153,12 +153,16 @@ internal class ExtensionDeepLinkRouter(
         allowFallbackAll: Boolean = false,
     ): List<ManagedExtension> {
         val loaded = loadedDeepLinkExtensions()
-        val ruleMatched = loaded.filter { ext ->
+        val isLocalFile = targetUrl.startsWith("file://", ignoreCase = true)
+        val eligible = loaded.filter { ext ->
+            ext.id != OFFLINE_EXTENSION_ID || isLocalFile
+        }
+        val ruleMatched = eligible.filter { ext ->
             ext.enabledLinks.any { rule -> rule.matches(targetUrl) }
         }
         return when {
             ruleMatched.isNotEmpty() -> ruleMatched
-            allowFallbackAll -> loaded
+            allowFallbackAll -> eligible
             else -> emptyList()
         }
     }

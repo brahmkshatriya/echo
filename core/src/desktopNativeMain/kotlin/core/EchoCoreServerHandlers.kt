@@ -171,7 +171,6 @@ internal fun isOrderedCoreRequest(req: CoreRequest): Boolean = when (req) {
     is CoreRequest.DismissError,
     is CoreRequest.RequestQueueLoadMore,
     is CoreRequest.SetAnalyzerActive,
-    is CoreRequest.PlayLocalFiles,
     is CoreRequest.AttachVideo,
     CoreRequest.DetachVideo,
     is CoreRequest.AttachUi,
@@ -201,6 +200,7 @@ internal fun isOrderedCoreRequest(req: CoreRequest): Boolean = when (req) {
 
 internal suspend fun dispatchCorePlaybackRequest(
     session: PlayerSession,
+    extensions: ExtensionComponent,
     coreMain: CoroutineDispatcher,
     onAnalyzerActiveChanged: (Boolean) -> Unit,
     onTimelineSampleRequested: (RemoteTimelineSample) -> Unit,
@@ -339,9 +339,7 @@ internal suspend fun dispatchCorePlaybackRequest(
         CoreResponse.UnitOk
     }
     is CoreRequest.PlayLocalFiles -> {
-        val played = withContext(coreMain) {
-            playDesktopLocalAudioFiles(session, req.paths)
-        }
+        val played = playDesktopLocalAudioFiles(session, extensions, req.paths)
         CoreResponse.BoolResult(played)
     }
     CoreRequest.ListAudioOutputs -> {
@@ -609,6 +607,10 @@ internal suspend fun dispatchCoreExtensionRequest(
     is CoreRequest.ExtImportBackup -> {
         val imported = extensions.importExtensionBackup(req.extensionId, Base64.decode(req.zipBase64)).getOrThrow()
         CoreResponse.ExtensionBackupImportResponse(imported)
+    }
+    is CoreRequest.ExtResetData -> {
+        extensions.resetExtensionData(req.extensionId).getOrThrow()
+        CoreResponse.UnitOk
     }
     is CoreRequest.ExportUnifiedBackup -> {
         val seedBytes = req.themeSeedImageBase64?.let { Base64.decode(it) }

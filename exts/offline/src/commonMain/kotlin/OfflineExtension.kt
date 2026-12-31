@@ -148,8 +148,8 @@ public val offlineExtension: ExtensionDefinition = extension {
 
     tracks {
         load { partial -> backend.loadTrack(partial) }
-        stream { track, _ -> controller.resolveStream(track.id) }
-        chapters { track -> controller.database.getTrack(track.id)?.chapters.orEmpty() }
+        stream { track, _ -> controller.resolveStream(track) }
+        chapters { track -> controller.resolveTrackOrAdHoc(track)?.chapters.orEmpty() }
         feed { track ->
             page { _, cursor -> backend.trackRelatedPage(track, cursor) }
         }
@@ -172,6 +172,10 @@ public val offlineExtension: ExtensionDefinition = extension {
 
     images {
         load { id -> controller.resolveCustomImage(id) }
+    }
+
+    links {
+        resolve { url -> controller.resolveLocalFileLink(url) }
     }
 
     playlists {
@@ -224,7 +228,9 @@ public val offlineExtension: ExtensionDefinition = extension {
                 if (duration > 0L) minOf(duration / 3L, 15_000L).coerceAtLeast(1_000L) else 5_000L
             }
             handle { details ->
-                controller.database.recordPlay(details.track.id)
+                if (!details.track.id.startsWith(OfflineLibraryController.AD_HOC_TRACK_ID_PREFIX)) {
+                    controller.database.recordPlay(details.track.id)
+                }
             }
         }
     }

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
+import dev.brahmkshatriya.echo.app.extensions.playLocalAudioFilesWithOfflineExtension
 import dev.brahmkshatriya.echo.app.playback.LocalAudioFile
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
@@ -40,7 +41,6 @@ import dev.brahmkshatriya.echo.app.playback.deriveTitleFromFileName
 import dev.brahmkshatriya.echo.app.playback.guessAudioMimeType
 import dev.brahmkshatriya.echo.app.playback.isDirectAudioStreamUrl
 import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
-import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
 import dev.brahmkshatriya.echo.app.playback.urlPathFileName
 import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
 import dev.brahmkshatriya.echo.app.ui.DesktopUnmountGuard
@@ -353,7 +353,7 @@ private suspend fun handleDroppedItems(
     }
 
     if (audioFiles.isNotEmpty()) {
-        playDroppedAudioFiles(audioFiles, session, errorReporter)
+        playDroppedAudioFiles(audioFiles, extensionComponent, session, errorReporter)
     }
     if (directAudioUrls.isNotEmpty() || otherUrls.isNotEmpty()) {
         handleDroppedNonExtensionLinks(
@@ -461,8 +461,9 @@ private suspend fun installDroppedExtensionUrls(
     }
 }
 
-private fun playDroppedAudioFiles(
+private suspend fun playDroppedAudioFiles(
     files: List<DroppedItem.File>,
+    extensionComponent: ExtensionComponent,
     session: PlayerSession,
     errorReporter: AppErrorReporter,
 ) {
@@ -481,8 +482,9 @@ private fun playDroppedAudioFiles(
         )
     }
     if (playable.isNotEmpty()) {
-        session.playLocalAudioFiles(
+        session.playLocalAudioFilesWithOfflineExtension(
             files = playable,
+            extensions = extensionComponent,
             queueId = "dropped-files",
             multiTitle = "Dropped Files",
         )

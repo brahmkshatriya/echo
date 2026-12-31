@@ -178,13 +178,17 @@ internal class ExtensionPackageLoader(
     suspend fun registerBuiltInLocked(onlyId: String? = null) {
         if (onlyId != null) {
             builtInArchiveMap[onlyId]?.let { archiveSpec ->
-                registerBuiltInBundledArchiveLocked(archiveSpec, onlyId)
+                registerBuiltInBundledArchiveLocked(archiveSpec, onlyId, rethrowOnError = true)
                 return
             }
         }
         val bundledArchives = resolveBundledArchives()
+        var firstBundledError: Throwable? = null
         for (archiveSpec in bundledArchives) {
-            registerBuiltInBundledArchiveLocked(archiveSpec, onlyId)
+            val error = registerBuiltInBundledArchiveLocked(archiveSpec, onlyId)
+            if (error != null && firstBundledError == null) {
+                firstBundledError = error
+            }
         }
         for (reg in builtInExtensions) {
             val entry = reg.entry
@@ -192,6 +196,10 @@ internal class ExtensionPackageLoader(
             builtInMap[entry.id] = reg
             builtInSnapshot = builtInMap.toMap()
             registerBuiltInArchiveLocked(reg)
+        }
+        if (onlyId != null && component.extensionMap[onlyId]?.state is ExtensionLoadState.Loading) {
+            throw firstBundledError
+                ?: IllegalStateException("Built-in extension '$onlyId' archive is unavailable")
         }
     }
 
@@ -209,32 +217,43 @@ internal class ExtensionPackageLoader(
     private suspend fun registerBuiltInBundledArchiveLocked(
         archiveSpec: BuiltInExtensionArchive,
         onlyId: String?,
-    ) {
-        val bytes = runCatchingNonCancellation { archiveSpec.loadBytes() }.getOrElse { err ->
+        rethrowOnError: Boolean = false,
+    ): Throwable? {
+        val bytesResult = runCatchingNonCancellation { archiveSpec.loadBytes() }
+        val bytes = bytesResult.getOrNull()
+        if (bytes == null) {
+            val err = bytesResult.exceptionOrNull()
+                ?: IllegalStateException("Failed to read bundled extension '${archiveSpec.name}'")
             echoPlatformLog(
                 EchoLogLevel.Warn,
                 "EchoExt",
                 "Failed to read bundled extension '${archiveSpec.name}': ${err.message}",
                 err,
             )
-            return
+            if (rethrowOnError) throw err
+            return err
         }
-        val archive = runCatchingNonCancellation {
+        val archiveResult = runCatchingNonCancellation {
             withContext(component.dispatcher) { EchoPackageReader.readWasmOnly(bytes, verifyChecksums = true) }
-        }.getOrElse { err ->
+        }
+        val archive = archiveResult.getOrNull()
+        if (archive == null) {
+            val err = archiveResult.exceptionOrNull()
+                ?: IllegalStateException("Failed to parse bundled extension '${archiveSpec.name}'")
             echoPlatformLog(
                 EchoLogLevel.Warn,
                 "EchoExt",
                 "Failed to parse bundled extension '${archiveSpec.name}': ${err.message}",
                 err,
             )
-            return
+            if (rethrowOnError) throw err
+            return err
         }
         for (entry in archive.manifest.extensions) {
             builtInArchiveMap[entry.id] = archiveSpec
         }
         builtInArchiveSnapshot = builtInArchiveMap.toMap()
-        if (onlyId != null && archive.manifest.extensions.none { it.id == onlyId }) return
+        if (onlyId != null && archive.manifest.extensions.none { it.id == onlyId }) return null
         loadArchiveEntriesLocked(
             archive = archive,
             source = ExtensionInstallSource.BuiltIn,
@@ -245,6 +264,7 @@ internal class ExtensionPackageLoader(
             onlyExtensionId = onlyId,
             rawArchiveBytes = bytes,
         )
+        return null
     }
 
     private suspend fun registerBuiltInArchiveLocked(reg: BuiltInExtensionRegistration) {
@@ -466,6 +486,9 @@ internal class ExtensionPackageLoader(
         component.publishStateLocked()
         try {
             reloadSingleExtensionLocked(current)
+            if (component.extensionMap[current.id]?.state is ExtensionLoadState.Loading) {
+                error("Extension '${current.name}' did not finish loading")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (err: Throwable) {

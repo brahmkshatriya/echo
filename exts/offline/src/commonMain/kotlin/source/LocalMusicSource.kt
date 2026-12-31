@@ -23,7 +23,7 @@ private const val DEFAULT_SCAN_CHUNK_ENTRIES: Int = 200
 private const val UNAVAILABLE_FILES_MESSAGE: String =
     "Local folder access is unavailable on this host or browser. Try Chrome, Edge, or the Echo desktop/mobile app."
 
-private val SUPPORTED_AUDIO_EXTENSIONS: Set<String> = setOf(
+internal val SUPPORTED_AUDIO_EXTENSIONS: Set<String> = setOf(
     "mp3", "flac", "ogg", "oga", "opus", "m4a", "m4b", "m4p", "mp4",
     "aac", "wav", "wave", "aif", "aiff", "aifc", "wma", "wv", "ape",
     "mka", "webm", "alac", "dsf", "dff", "spx", "mpc", "tta",

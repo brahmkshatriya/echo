@@ -13,7 +13,6 @@ import dev.brahmkshatriya.echo.app.playback.LocalAudioFile
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.guessAudioMimeType
 import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
-import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
 import dev.brahmkshatriya.echo.core.EchoCoreClient
 import kotlin.experimental.ExperimentalNativeApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -87,8 +86,9 @@ fun formatInstalledExtensionsSummary(loaded: List<ManagedExtension>): String =
         "Installed ${ext.name} (${ext.id})$versionSuffix [${ext.runtime.name}, ${formatExtensionState(ext.state)}]"
     }
 
-fun playDesktopLocalAudioFiles(
+suspend fun playDesktopLocalAudioFiles(
     session: PlayerSession,
+    extensions: ExtensionComponent,
     paths: List<String>,
 ): Boolean {
     val audioFiles = paths.mapNotNull { raw ->
@@ -103,7 +103,10 @@ fun playDesktopLocalAudioFiles(
             mimeType = guessAudioMimeType(fileName),
         )
     }
-    return session.playLocalAudioFiles(audioFiles)
+    return session.playLocalAudioFilesWithOfflineExtension(
+        files = audioFiles,
+        extensions = extensions,
+    )
 }
 
 object DesktopExtensionCli {

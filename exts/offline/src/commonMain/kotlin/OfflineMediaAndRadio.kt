@@ -19,7 +19,7 @@ import kotlin.random.Random
 // ---- Media Detail Loaders ----
 
 internal suspend fun OfflineExtensionBackend.loadTrack(partial: Track): Track {
-    val indexed = controller.database.getTrack(partial.id) ?: return partial
+    val indexed = controller.resolveTrackOrAdHoc(partial) ?: return partial
     return controller.toEchoTrack(indexed)
 }
 
@@ -430,7 +430,7 @@ internal suspend fun OfflineExtensionBackend.lyricsForTrack(
     cursor: String?,
 ): FeedPage<Lyrics> {
     if (cursor != null) return emptyList<Lyrics>().toFeedPage()
-    val direct = controller.loadTrackLyrics(track.id)
+    val direct = controller.loadTrackLyrics(track)
     if (direct.isNotEmpty()) return direct.toFeedPage()
 
     val normalizedTitle = track.title.trim().lowercase()

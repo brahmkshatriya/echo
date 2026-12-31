@@ -64,6 +64,7 @@ import echo.client.generated.resources.ic_check_circle
 import echo.client.generated.resources.ic_download
 import echo.client.generated.resources.ic_error
 import echo.client.generated.resources.ic_info
+import echo.client.generated.resources.ic_restart_alt
 import echo.client.generated.resources.ic_upload_file
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -171,8 +172,10 @@ internal fun ExtensionDetailBody(
             extensionDetailBackupSection(
                 listState = listState,
                 cardColors = cardColors,
+                isBusy = viewModel.isBusy,
                 onExport = exportExtensionBackup,
                 onImport = onImportBackup,
+                onReset = { viewModel.confirmResetVisible = true },
             )
 
             if (extension.links.isNotEmpty()) {
@@ -549,15 +552,17 @@ private fun LazyListScope.extensionDetailAccountSection(
 private fun LazyListScope.extensionDetailBackupSection(
     listState: LazyListState,
     cardColors: CardColors,
+    isBusy: Boolean,
     onExport: () -> Unit,
     onImport: () -> Unit,
+    onReset: () -> Unit,
 ) {
     item(key = "detail-backup-spacer", contentType = "spacer") {
         Spacer(Modifier.echoLazyItemAnimation(this).height(12.dp))
     }
     item(key = "detail-backup-header", contentType = "section-header") {
         EchoSectionHeader(
-            title = "Backup",
+            title = "Data & backup",
             modifier = Modifier
                 .echoLazyItemAnimation(this)
                 .stickyHeaderEdgeMask(
@@ -582,6 +587,7 @@ private fun LazyListScope.extensionDetailBackupSection(
             EchoSettingRow(
                 title = "Export backup",
                 summary = "Save settings and extension data to a ZIP archive",
+                enabled = !isBusy,
                 leadingContent = {
                     Icon(
                         painter = painterResource(Res.drawable.ic_download),
@@ -602,6 +608,7 @@ private fun LazyListScope.extensionDetailBackupSection(
             EchoSettingRow(
                 title = "Import backup",
                 summary = "Restore settings and extension data from a ZIP archive",
+                enabled = !isBusy,
                 leadingContent = {
                     Icon(
                         painter = painterResource(Res.drawable.ic_upload_file),
@@ -611,6 +618,27 @@ private fun LazyListScope.extensionDetailBackupSection(
                     )
                 },
                 onClick = onImport,
+            )
+        }
+        card(
+            key = "detail-reset-data",
+            contentType = "settings-backup",
+            colors = cardColors,
+            modifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding),
+        ) {
+            EchoSettingRow(
+                title = "Reset data",
+                summary = "Clear settings, saved data, and cache",
+                enabled = !isBusy,
+                leadingContent = {
+                    Icon(
+                        painter = painterResource(Res.drawable.ic_restart_alt),
+                        contentDescription = null,
+                        tint = colorScheme.error,
+                        modifier = Modifier.size(22.dp),
+                    )
+                },
+                onClick = onReset,
             )
         }
     }
@@ -737,6 +765,20 @@ internal fun ExtensionDetailOverlays(
                 viewModel.uninstall(
                     packageId = extension.packageId,
                     onUninstalled = onNavigateBack,
+                    onError = onMessage,
+                )
+            },
+        )
+    }
+
+    if (viewModel.confirmResetVisible) {
+        ResetExtensionDataDialog(
+            extension = extension,
+            isBusy = viewModel.isBusy,
+            onDismiss = { viewModel.confirmResetVisible = false },
+            onConfirm = {
+                viewModel.resetData(
+                    onSuccess = { onMessage("Reset ${extension.name}") },
                     onError = onMessage,
                 )
             },

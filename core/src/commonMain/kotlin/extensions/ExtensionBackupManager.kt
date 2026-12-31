@@ -6,6 +6,7 @@ import dev.brahmkshatriya.echo.host.isZipArchiveBytes
 import dev.brahmkshatriya.echo.host.readEchoZipArchive
 import dev.brahmkshatriya.echo.host.writeEchoZipArchive
 import dev.brahmkshatriya.echo.manifest.validateSafeExtensionIdentifier
+import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.SettingSchemaItem
 import dev.brahmkshatriya.echo.sandbox.normalizeEchoStoragePath
 import dev.brahmkshatriya.kmpstorage.KmpFileStorage
@@ -79,6 +80,7 @@ internal class ExtensionBackupManager(
     private val registryStore: ExtensionRegistryStore,
     private val settingsStore: EchoSettingsStore,
     private val packageLoader: ExtensionPackageLoader,
+    private val onCancelAccountSync: suspend (String) -> Unit = {},
 ) {
     private val backupJson = Json {
         prettyPrint = true
@@ -201,6 +203,77 @@ internal class ExtensionBackupManager(
                 databaseFileCount = extDbFiles.size + sharedDbFiles.size,
             )
         }
+
+    /**
+     * Clears all settings, persistent and cached storage files, SQLite databases, and saved
+     * accounts for [extensionId], then reloads the extension if it was enabled.
+     */
+    suspend fun resetExtensionData(extensionId: String): Result<Unit> {
+        val resetResult = component.runLockedCatching(errorFallback = "Failed to reset extension data") {
+            val target = component.extensionMap[extensionId] ?: error("Unknown extension '$extensionId'")
+            val safePkg = validateSafeExtensionIdentifier(target.packageId, "packageId")
+            val safeExt = validateSafeExtensionIdentifier(target.id, "extensionId")
+            val isSoloInPackage = component.extensionMap.values.count { it.packageId == target.packageId } <= 1
+            val enabledBefore = if (target.enabled) listOf(target.id) else emptyList()
+
+            onCancelAccountSync(target.id)
+            packageLoader.unloadSingleExtensionLocked(target.id)
+
+            for (key in settingsStore.getAll(target.id).keys) {
+                settingsStore.remove(target.id, key)
+            }
+
+            val persistedAccounts = registryStore.readAccounts(target.id)
+            for (account in persistedAccounts.accounts) {
+                registryStore.removeAccountSecrets(target.id, account.id)
+            }
+            if (persistedAccounts.accounts.isNotEmpty() || persistedAccounts.activeAccountId != null) {
+                registryStore.writeAccounts(target.id, PersistedExtensionAccounts())
+            }
+
+            val extFiles = component.storage.scopedFiles("ext/$safePkg/$safeExt")
+            extFiles.clear(KmpStorageArea.Persistent)
+            extFiles.clear(KmpStorageArea.Cache)
+            replaceBackupDatabaseFiles(
+                storage = component.storage,
+                prefixes = listOf("ext_${safePkg}_${safeExt}_"),
+                files = emptyMap(),
+            )
+            if (isSoloInPackage) {
+                val sharedFiles = component.storage.scopedFiles("shared/$safePkg")
+                sharedFiles.clear(KmpStorageArea.Persistent)
+                sharedFiles.clear(KmpStorageArea.Cache)
+                replaceBackupDatabaseFiles(
+                    storage = component.storage,
+                    prefixes = listOf("shared_${safePkg}_"),
+                    files = emptyMap(),
+                )
+            }
+
+            component.extensionMap[target.id]?.let { latest ->
+                component.extensionMap[target.id] = latest.copy(
+                    settingsValues = emptyMap(),
+                    accounts = emptyList(),
+                    activeAccountId = null,
+                )
+            }
+            component.clearLyricsCacheIfApplicable(target)
+
+            reloadRestoredExtensionsLocked(enabledBefore)
+        }
+        if (resetResult.isSuccess) {
+            component.clearExtensionProgress(extensionId)
+            component.emitEventToFlows(
+                extensionId = extensionId,
+                event = ExtensionEvent.FeedInvalidated(ExtensionEvent.FeedInvalidated.Scope.All),
+            )
+            component.emitEventToFlows(
+                extensionId = extensionId,
+                event = ExtensionEvent.UiInvalidated(surfaceId = null),
+            )
+        }
+        return resetResult
+    }
 
     suspend fun exportUnifiedBackup(
         appSettingsJson: String? = null,

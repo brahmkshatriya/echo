@@ -196,6 +196,7 @@ interface RemoteExtensionHostDelegate {
     suspend fun importSettingsJson(extensionId: String, rawJson: String): Result<Int>
     suspend fun exportExtensionBackup(extensionId: String): ByteArray
     suspend fun importExtensionBackup(extensionId: String, zipBytes: ByteArray): Result<ExtensionBackupImportResult>
+    suspend fun resetExtensionData(extensionId: String): Result<Unit>
     suspend fun exportUnifiedBackup(
         appSettingsJson: String? = null,
         themeSeedImageBytes: ByteArray? = null,

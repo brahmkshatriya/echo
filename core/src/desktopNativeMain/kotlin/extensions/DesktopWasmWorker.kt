@@ -29,8 +29,11 @@ private val MINIMAL_WARMUP_WASM = byteArrayOf(0x00, 0x61, 0x73, 0x6D, 0x01, 0x00
 
 internal class DesktopWasmWorkerLoader(
     private val runtimeDir: String? = resolveDesktopWasmRuntimeDir(),
-) : EchoWasmExtensionLoader, WarmableWasmExtensionLoader, AutoCloseable {
+) : EchoWasmExtensionLoader, WarmableWasmExtensionLoader, UsableWasmExtensionLoader, AutoCloseable {
     private val warmedUp = AtomicBoolean(false)
+
+    override fun isUsable(): Boolean =
+        runtimeDir != null && desktopIsExistingDirectory(runtimeDir)
 
     private val pool = NanoWasmProcessWorkerPool(
         NanoWasmWorkerConfig(
@@ -99,13 +102,19 @@ internal class DesktopWasmWorkerLoader(
  * Compose resource/UI runtime dependencies.
  */
 fun resolveDesktopResourceRoot(): String? {
-    desktopEnv("COMPOSE_RESOURCE_ROOT")?.trim()?.takeIf(String::isNotEmpty)?.let { return it.trimEnd('/', '\\') }
+    desktopEnv("COMPOSE_RESOURCE_ROOT")
+        ?.trim()
+        ?.takeIf(String::isNotEmpty)
+        ?.trimEnd('/', '\\')
+        ?.takeIf(::desktopIsExistingDirectory)
+        ?.let { return it }
     val exePath = coreCurrentExecutablePath() ?: return null
     val exeDir = exePath.substringBeforeLast('/').substringBeforeLast('\\').takeIf(String::isNotEmpty) ?: return null
     val sep = desktopPathSeparator()
     val candidates = listOf(
         "$exeDir${sep}resources",
         "$exeDir$sep..${sep}share${sep}echo${sep}resources",
+        "$exeDir$sep..${sep}share${sep}dev.brahmkshatriya.echo${sep}resources",
         "$exeDir$sep..${sep}Resources",
     )
     return candidates.firstOrNull(::desktopIsExistingDirectory)
@@ -114,7 +123,8 @@ fun resolveDesktopResourceRoot(): String? {
 internal fun resolveDesktopWasmRuntimeDir(): String? {
     val root = resolveDesktopResourceRoot() ?: return null
     val sep = desktopPathSeparator()
-    return "$root${sep}composeResources${sep}echo.client.generated.resources${sep}files${sep}wasm"
+    val dir = "$root${sep}composeResources${sep}echo.client.generated.resources${sep}files${sep}wasm"
+    return dir.takeIf(::desktopIsExistingDirectory)
 }
 
 internal fun createDesktopBundledRuntimeSource(): EchoBundledRuntimeSource? {

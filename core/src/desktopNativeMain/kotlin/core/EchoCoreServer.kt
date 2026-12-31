@@ -424,7 +424,12 @@ private class EchoCoreServerInstance(
         val serverSocket = aSocket(selector).tcp().bind(InetSocketAddress("127.0.0.1", 0))
         val port = (serverSocket.localAddress as InetSocketAddress).port
         val token = coreGenerateTokenHex(16)
-        val lockInfo = CoreLockInfo(port = port, token = token, pid = coreCurrentPid())
+        val lockInfo = CoreLockInfo(
+            port = port,
+            token = token,
+            pid = coreCurrentPid(),
+            buildId = currentCoreBuildId(),
+        )
         activeServerSocket = serverSocket
         activeLockInfo = lockInfo
         writeCoreLock(lockInfo)
@@ -906,6 +911,7 @@ private class EchoCoreServerInstance(
     private suspend fun dispatchRequest(client: CoreClientSession, req: CoreRequest): CoreResponse {
         dispatchCorePlaybackRequest(
             session = runtime.playback.session,
+            extensions = runtime.extensions,
             coreMain = coreMain,
             onAnalyzerActiveChanged = { active ->
                 analyzerRequestedFlow.value = active

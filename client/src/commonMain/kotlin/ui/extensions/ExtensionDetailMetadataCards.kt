@@ -55,6 +55,7 @@ import dev.brahmkshatriya.echo.models.Capability
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_delete
 import echo.client.generated.resources.ic_keyboard_arrow_down
+import echo.client.generated.resources.ic_restart_alt
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
@@ -416,6 +417,61 @@ private fun UninstallConfirmButtonLabel(isBusy: Boolean) {
     )
     Spacer(Modifier.width(6.dp))
     Text("Uninstall")
+}
+
+@Composable
+internal fun ResetExtensionDataDialog(
+    extension: ManagedExtension,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val details = if (extension.accounts.isNotEmpty()) {
+        "Clears all settings, saved data, accounts, and cache for ${extension.name}."
+    } else {
+        "Clears all settings, saved data, and cache for ${extension.name}."
+    }
+    EchoAlertDialog(
+        title = "Reset ${extension.name}?",
+        onDismiss = onDismiss,
+        dismissEnabled = !isBusy,
+    ) {
+        Text(
+            text = details,
+            style = typography.bodyMedium,
+            color = colorScheme.onSurfaceVariant,
+        )
+        EchoTwoActionButtonGroup(
+            height = 52.dp,
+            secondaryEnabled = !isBusy,
+            primaryEnabled = !isBusy,
+            primaryColors = ButtonDefaults.buttonColors(
+                containerColor = colorScheme.error,
+                contentColor = colorScheme.onError,
+                disabledContainerColor = colorScheme.errorContainer,
+                disabledContentColor = colorScheme.onErrorContainer,
+            ),
+            onSecondaryClick = onDismiss,
+            onPrimaryClick = onConfirm,
+            secondaryContent = { Text("Cancel") },
+            primaryContent = {
+                if (isBusy) {
+                    LoadingIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = LocalContentColor.current,
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(Res.drawable.ic_restart_alt),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reset")
+                }
+            },
+        )
+    }
 }
 
 private data class CapabilityDisplayInfo(

@@ -381,7 +381,7 @@ class EchoCoreClient private constructor(
 
     suspend fun playLocalFilesSync(paths: List<String>): Boolean {
         if (paths.isEmpty()) return false
-        val resp = call(CoreRequest.PlayLocalFiles(paths), timeout = 15.seconds)
+        val resp = call(CoreRequest.PlayLocalFiles(paths), timeout = 30.seconds)
         return (resp as? CoreResponse.BoolResult)?.value == true
     }
 
@@ -840,6 +840,11 @@ class EchoCoreClient private constructor(
             ?: error("Core did not return backup import result")
     }
 
+    override suspend fun resetExtensionData(extensionId: String): Result<Unit> =
+        runCatchingNonCancellation {
+            val _ = call(CoreRequest.ExtResetData(extensionId), timeout = 60.seconds)
+        }
+
     override suspend fun exportUnifiedBackup(
         appSettingsJson: String?,
         themeSeedImageBytes: ByteArray?,
@@ -941,6 +946,7 @@ class EchoCoreClient private constructor(
         suspend fun tryWakeAttachedUi(openUrl: String?, playFiles: List<String>): Boolean {
             val lock = readCoreLock() ?: return false
             if (!coreIsPidAlive(lock.pid)) return false
+            if (lock.buildId != currentCoreBuildId()) return false
             val client = connectAndAuth(lock) ?: return false
             return try {
                 val resp = client.call(CoreRequest.WakeUi(openUrl, playFiles), timeout = 3.seconds)
@@ -979,13 +985,36 @@ class EchoCoreClient private constructor(
 
         suspend fun ensureCoreAndConnect(enableTray: Boolean = true): Pair<EchoCoreClient, Boolean>? {
             if (!isCoreSplitSupported) return null
+            val expectedBuildId = currentCoreBuildId()
             val existingLock = readCoreLock()?.takeIf { coreIsPidAlive(it.pid) }
             if (existingLock != null) {
-                connectAndAuth(existingLock)?.let { return it to false }
+                if (existingLock.buildId == expectedBuildId) {
+                    connectAndAuth(existingLock)?.let { return it to false }
+                } else {
+                    shutdownStaleCoreAndWait(existingLock)
+                }
             }
             val newLock = spawnCoreAndWait(existingLock, enableTray) ?: return null
             val client = connectAndAuth(newLock) ?: return null
             return client to true
+        }
+
+        private suspend fun shutdownStaleCoreAndWait(staleLock: CoreLockInfo) {
+            val staleClient = connectAndAuth(staleLock)
+            if (staleClient != null) {
+                try {
+                    runCatchingNonCancellation {
+                        staleClient.call(CoreRequest.Shutdown, timeout = 3.seconds)
+                    }
+                } finally {
+                    staleClient.close()
+                }
+            }
+            var waitedMs = 0L
+            while (waitedMs < 4_000L && coreIsPidAlive(staleLock.pid)) {
+                delay(CORE_BOOT_POLL_MS.milliseconds)
+                waitedMs += CORE_BOOT_POLL_MS
+            }
         }
 
         suspend fun ensureCoreAndAttach(enableTray: Boolean = true): EchoCoreConnection? {
@@ -1042,6 +1071,7 @@ class EchoCoreClient private constructor(
                 waitedMs += CORE_BOOT_POLL_MS
                 val lock = readCoreLock() ?: continue
                 if (previousLock != null && lock == previousLock) continue
+                if (lock.buildId != currentCoreBuildId()) continue
                 if (!coreIsPidAlive(lock.pid)) continue
                 if (pingLock(lock)) return lock
             }

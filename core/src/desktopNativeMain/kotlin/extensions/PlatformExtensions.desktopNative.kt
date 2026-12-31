@@ -153,11 +153,15 @@ actual suspend fun readLocalExtensionFile(path: String): PickedExtensionFile =
         PickedExtensionFile(fileName = name, bytes = bytes, localPath = resolved)
     }
 
-actual fun createPlatformWasmExtensionLoader(): EchoWasmExtensionLoader? =
-    DesktopWasmWorkerLoader()
+actual fun createPlatformWasmExtensionLoader(): EchoWasmExtensionLoader? {
+    val dir = resolveDesktopWasmRuntimeDir() ?: return null
+    return DesktopWasmWorkerLoader(dir)
+}
 
-actual fun createPlatformWasmExtensionLoaderForDir(runtimeDir: String?): EchoWasmExtensionLoader? =
-    DesktopWasmWorkerLoader(runtimeDir)
+actual fun createPlatformWasmExtensionLoaderForDir(runtimeDir: String?): EchoWasmExtensionLoader? {
+    val dir = runtimeDir?.trim()?.takeIf { it.isNotEmpty() && desktopIsExistingDirectory(it) } ?: return null
+    return DesktopWasmWorkerLoader(dir)
+}
 
 actual fun defaultBundledRuntimeSource(): EchoBundledRuntimeSource? =
     createDesktopBundledRuntimeSource()
