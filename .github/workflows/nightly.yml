@@ -153,6 +153,24 @@ jobs:
           if [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME" ]]; then
             extra_args+=(-e "ANDROID_HOME=$ANDROID_HOME" -v "$ANDROID_HOME:$ANDROID_HOME:ro")
           fi
+          if [[ -s /etc/ssl/certs/java/cacerts ]]; then
+            extra_args+=(-v "/etc/ssl/certs/java/cacerts:/etc/ssl/certs/java/cacerts:ro")
+          fi
+          cacerts_link="$JAVA_HOME/lib/security/cacerts"
+          cacerts_real="$(readlink -f "$cacerts_link" 2>/dev/null || true)"
+          if [[ -n "$cacerts_real" && -s "$cacerts_real" ]]; then
+            cacerts_target=""
+            if [[ -L "$cacerts_link" ]]; then
+              cacerts_target="$(readlink "$cacerts_link")"
+              [[ "$cacerts_target" == /* ]] || cacerts_target="$(realpath -m "$(dirname "$cacerts_link")/$cacerts_target")"
+              if [[ "$cacerts_target" != "$JAVA_HOME/"* && "$cacerts_target" != "/etc/ssl/certs/java/cacerts" ]]; then
+                extra_args+=(-v "$cacerts_real:$cacerts_target:ro")
+              fi
+            fi
+            if [[ "$cacerts_real" != "$JAVA_HOME/"* && "$cacerts_real" != "/etc/ssl/certs/java/cacerts" && "$cacerts_real" != "$cacerts_target" ]]; then
+              extra_args+=(-v "$cacerts_real:$cacerts_real:ro")
+            fi
+          fi
           docker run --rm \
             "${extra_args[@]}" \
             -e "HOST_UID=$(id -u)" \
@@ -320,6 +338,8 @@ jobs:
 
               export PATH="$JAVA_HOME/bin:$PATH"
               java -version
+              test -s "$JAVA_HOME/lib/security/cacerts" || { echo "Missing Java cacerts at $JAVA_HOME/lib/security/cacerts" >&2; exit 1; }
+              keytool -list -cacerts -storepass changeit >/dev/null
 
               ./gradlew --no-daemon --stacktrace --no-configuration-cache "-PVERSION=$NIGHTLY_VERSION" ":apps:desktop:$GRADLE_TASK"
             '
