@@ -251,7 +251,7 @@ actual object PlatformLinkOpener {
                 pendingIntent.intentSender,
             )
         } catch (_: SecurityException) {
-            val deleteIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$ECHO_LINK_OPENER_PACKAGE"))
+            val deleteIntent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", ECHO_LINK_OPENER_PACKAGE, null))
             launchSystemInstallerIntent(context, deleteIntent)
         }
     }
@@ -268,22 +268,29 @@ actual object PlatformLinkOpener {
         val sessionId = installer.createSession(params)
         val session = installer.openSession(sessionId)
         try {
-            runCatching {
-                session.openWrite("base.apk", 0L, apkBytes.size.toLong()).use { out ->
-                    out.write(apkBytes)
-                    session.fsync(out)
-                }
-                val pendingIntent = createReceiverPendingIntent(
-                    context = context,
-                    action = ACTION_LINK_OPENER_INSTALL_RESULT,
-                    requestCode = INSTALL_REQUEST_CODE,
-                )
-                session.commit(pendingIntent.intentSender)
-            }.onFailure {
-                runCatching { session.abandon() }
-            }.getOrThrow()
+            session.openWrite("base.apk", 0L, apkBytes.size.toLong()).use { out ->
+                out.write(apkBytes)
+                session.fsync(out)
+            }
+            val pendingIntent = createReceiverPendingIntent(
+                context = context,
+                action = ACTION_LINK_OPENER_INSTALL_RESULT,
+                requestCode = INSTALL_REQUEST_CODE,
+            )
+            session.commit(pendingIntent.intentSender)
+        } catch (t: Throwable) {
+            try {
+                session.abandon()
+            } catch (abandonError: Throwable) {
+                t.addSuppressed(abandonError)
+            }
+            throw t
         } finally {
-            runCatching { session.close() }
+            try {
+                session.close()
+            } catch (_: Throwable) {
+                // Best-effort cleanup of the PackageInstaller session.
+            }
         }
     }
 

@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
@@ -664,12 +665,10 @@ private class MaterialGroupClipPointerNode(
         pass: PointerEventPass,
         bounds: IntSize,
     ) {
-        if (pass != PointerEventPass.Initial) return
-        val type = pointerEvent.type
-        val isInteractive = type == PointerEventType.Press ||
-            type == PointerEventType.Scroll ||
-            (type == PointerEventType.Move && pointerEvent.changes.any { it.pressed })
-        if (!isInteractive) return
+        // Only block initial presses that land on clipped-off portions of the card so child
+        // clickables ignore invisible regions without consuming Move/Release/Scroll events
+        // that belong to an active LazyColumn scroll or pull-to-refresh drag.
+        if (pass != PointerEventPass.Initial || pointerEvent.type != PointerEventType.Press) return
         fillMaterialGroupClipBounds(
             lazyListState = lazyListState,
             itemKey = itemKey,
@@ -686,14 +685,28 @@ private class MaterialGroupClipPointerNode(
             stickyHeaderOffset = stickyHeaderOffset,
         )
         if (!clipBounds.valid) return
-        val top = clipBounds.top
-        val bottom = clipBounds.bottom
-        if (pointerEvent.changes.any { it.position.y !in top..bottom }) {
-            pointerEvent.changes.forEach { it.consume() }
-        }
+        consumeClippedMaterialGroupPresses(
+            pointerEvent = pointerEvent,
+            top = clipBounds.top,
+            bottom = clipBounds.bottom,
+        )
     }
 
     override fun onCancelPointerInput() = Unit
+}
+
+internal fun consumeClippedMaterialGroupPresses(
+    pointerEvent: PointerEvent,
+    top: Float,
+    bottom: Float,
+) {
+    val changes = pointerEvent.changes
+    for (i in changes.indices) {
+        val change = changes[i]
+        if (change.changedToDown() && change.position.y !in top..bottom) {
+            change.consume()
+        }
+    }
 }
 
 object MaterialGroupDefaults {

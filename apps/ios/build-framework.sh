@@ -6,6 +6,11 @@ cd "$(dirname "$0")/../.."
 # An IDE-supplied framework still needs its transitive Compose resources in the app bundle.
 if [ "${OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED:-NO}" = "YES" ]; then
     ./gradlew :apps:ios:syncComposeResourcesForIos
+elif [ "${CI:-}" = "true" ]; then
+    ./gradlew --no-daemon --console=plain \
+        "-Dorg.gradle.jvmargs=-Xmx6144M -Dfile.encoding=UTF-8" \
+        "-Pkotlin.native.jvmArgs=-Xmx8g" \
+        :apps:ios:embedAndSignAppleFrameworkForXcode
 else
     ./gradlew :apps:ios:embedAndSignAppleFrameworkForXcode
 fi

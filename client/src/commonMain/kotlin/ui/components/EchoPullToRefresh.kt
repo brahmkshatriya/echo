@@ -88,14 +88,14 @@ object EchoPullToRefreshDefaults {
     const val INLINE_ITEM_KEY: String = "echo-pull-to-refresh-inline"
     const val INLINE_ITEM_CONTENT_TYPE: String = "echo-pull-to-refresh-inline"
 
-    val Threshold: Dp = 88.dp
-    val InlineHeight: Dp = 80.dp
-    val MaxPullDistance: Dp = 136.dp
+    val Threshold: Dp = 72.dp
+    val InlineHeight: Dp = 72.dp
+    val MaxPullDistance: Dp = 120.dp
     val HoverTopPadding: Dp = 12.dp
     val IndicatorSize: Dp = 56.dp
 }
 
-private const val DRAG_MULTIPLIER = 0.5f
+private const val DRAG_MULTIPLIER = 0.75f
 private const val INLINE_RETRIGGER_THRESHOLD_FACTOR = 0.75f
 private const val INDICATOR_FULL_ALPHA_SCALE = 0.35f
 private const val REFRESH_START_GRACE_MILLIS = 150L

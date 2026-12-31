@@ -106,6 +106,7 @@ jobs:
 
   linux:
     needs: prepare
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -341,7 +342,12 @@ jobs:
               test -s "$JAVA_HOME/lib/security/cacerts" || { echo "Missing Java cacerts at $JAVA_HOME/lib/security/cacerts" >&2; exit 1; }
               keytool -list -cacerts -storepass changeit >/dev/null
 
-              ./gradlew --no-daemon --stacktrace --no-configuration-cache "-PVERSION=$NIGHTLY_VERSION" ":apps:desktop:$GRADLE_TASK"
+              export GRADLE_OPTS="-Xmx6144M -Dfile.encoding=UTF-8"
+              ./gradlew --no-daemon --stacktrace --no-configuration-cache \
+                "-Dorg.gradle.jvmargs=-Xmx6144M -Dfile.encoding=UTF-8" \
+                "-Pkotlin.native.jvmArgs=-Xmx8g" \
+                "-PVERSION=$NIGHTLY_VERSION" \
+                ":apps:desktop:$GRADLE_TASK"
             '
       - name: Verify Linux AppImage ELF compatibility
         env:
@@ -448,6 +454,7 @@ jobs:
   windows:
     needs: prepare
     runs-on: windows-2025
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -455,9 +462,15 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
       - env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
-        run: .\gradlew.bat "-PVERSION=$env:NIGHTLY_VERSION" :apps:desktop:packageWindowsX64ReleaseZip
+          GRADLE_OPTS: "-Xmx6144M -Dfile.encoding=UTF-8"
+        run: .\gradlew.bat "-Dorg.gradle.jvmargs=-Xmx6144M -Dfile.encoding=UTF-8" "-Pkotlin.native.jvmArgs=-Xmx8g" "-PVERSION=$env:NIGHTLY_VERSION" :apps:desktop:packageWindowsX64ReleaseZip
       - uses: actions/upload-artifact@v4
         with:
           name: echo-windows-x64
@@ -468,6 +481,7 @@ jobs:
   macos:
     needs: prepare
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -475,10 +489,16 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
       - run: brew install sdl3
       - env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
-        run: ./gradlew "-PVERSION=$NIGHTLY_VERSION" :apps:desktop:packageMacosArm64ReleaseDmg
+          GRADLE_OPTS: "-Xmx6144M -Dfile.encoding=UTF-8"
+        run: ./gradlew "-Dorg.gradle.jvmargs=-Xmx6144M -Dfile.encoding=UTF-8" "-Pkotlin.native.jvmArgs=-Xmx8g" "-PVERSION=$NIGHTLY_VERSION" :apps:desktop:packageMacosArm64ReleaseDmg
       - uses: actions/upload-artifact@v4
         with:
           name: echo-macos-arm64
@@ -489,6 +509,7 @@ jobs:
   ios:
     needs: prepare
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -496,6 +517,11 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
       - name: Stamp nightly iOS version
         env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}

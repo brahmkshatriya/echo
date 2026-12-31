@@ -17,10 +17,8 @@ import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.LongVar
-import kotlinx.cinterop.UIntVar
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.cstr
@@ -34,7 +32,8 @@ import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import platform.darwin._NSGetExecutablePath
+import platform.Foundation.NSBundle
+import platform.Foundation.NSProcessInfo
 import platform.posix.ECHILD
 import platform.posix.EINTR
 import platform.posix.EPERM
@@ -101,14 +100,15 @@ actual val uiExecutableFileName: String = ECHO_APP_BINARY_NAME
 
 actual fun coreCurrentPid(): Int = getpid()
 
-actual fun coreCurrentExecutablePath(): String? = memScoped {
-    val bufSize = alloc<UIntVar>()
-    bufSize.value = 4096u
-    val raw = allocArray<ByteVar>(4096)
-    if (_NSGetExecutablePath(raw, bufSize.ptr) != 0) return null
-    val resolved = allocArray<ByteVar>(4096)
-    val canon = realpath(raw, resolved)
-    (canon ?: raw).toKString()
+actual fun coreCurrentExecutablePath(): String? {
+    val raw = NSBundle.mainBundle.executablePath
+        ?: (NSProcessInfo.processInfo.arguments.firstOrNull() as? String)
+        ?: return null
+    return memScoped {
+        val resolved = allocArray<ByteVar>(4096)
+        val canon = realpath(raw, resolved)
+        canon?.toKString() ?: raw
+    }
 }
 
 actual fun coreResolveSiblingExecutablePath(binaryName: String): String? {
@@ -129,8 +129,7 @@ actual fun coreTrimNativeHeap() = Unit
 actual fun coreHasGraphicalDisplay(): Boolean {
     val sshConnection = getenv("SSH_CONNECTION")?.toKString()?.trim().orEmpty()
     val display = getenv("DISPLAY")?.toKString()?.trim().orEmpty()
-    if (sshConnection.isNotEmpty() && display.isEmpty()) return false
-    return true
+    return sshConnection.isEmpty() || display.isNotEmpty()
 }
 
 actual fun coreSpawnDetached(executablePath: String, args: List<String>): Boolean {

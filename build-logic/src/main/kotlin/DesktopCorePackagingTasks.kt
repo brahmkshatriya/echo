@@ -60,6 +60,8 @@ fun Project.configureEchoDesktopCorePackaging(
             val linkCoreReleaseTask = coreProject.tasks.findByName("linkCoreReleaseExecutable$suffix")
             val linkCoreDebugTask = coreProject.tasks.findByName("linkCoreDebugExecutable$suffix")
             if (linkCoreReleaseTask != null) {
+                // Serialize the two heavy LTO release links so they never contend for heap simultaneously.
+                tasks.findByName("linkReleaseExecutable$suffix")?.mustRunAfter(linkCoreReleaseTask)
                 wireCoreIntoDesktopPackage(
                     coreProject = coreProject,
                     targetName = targetName,
