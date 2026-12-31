@@ -1,6 +1,12 @@
-# Echo
+Nightly Downloads: [Here](https://better.ntly.workers.dev/brahmkshatriya/echo/actions/workflows/nightly.yml)
 
-Kotlin Multiplatform music player with sandboxed `.ewasm` extensions.
+2027 is the year of Echo.
+
+https://github.com/user-attachments/assets/b5574881-727c-4eb0-bce1-120a10b1e51c
+
+## How to create Extensions
+- [Guide](https://brahmkshatriya.github.io/echo/)
+- [Template](https://github.com/brahmkshatriya/echo-extension-template)
 
 ## Project structure
 - `lib`: Echo extension SDK models, DSL, and bridge contracts.
