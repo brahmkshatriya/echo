@@ -639,82 +639,87 @@ bool driver_backend_load(
         snprintf(err_buf, err_cap, "Invalid load source");
         return false;
     }
-    notify_analyzer_clock(d, true);
 
-    bool ok = false;
+    bool is_merged = strcmp(source->kind, "merged") == 0;
+    bool is_local = strcmp(source->kind, "local") == 0;
+    bool is_http = strcmp(source->kind, "http") == 0;
+    if (!is_merged && !is_local && !is_http) {
+        snprintf(err_buf, err_cap, "Unsupported driver media source kind '%s'", source->kind);
+        return false;
+    }
+
     char *loaded_uri = NULL;
+    char *a_uri = NULL;
+    char *v_uri = NULL;
+    const char **an = NULL, **av = NULL, **vn = NULL, **vv = NULL;
+    int ac = 0, vc = 0;
     bool used_cache = false;
     const char *audio_uri_for_meta = NULL;
     const char *audio_mime_for_meta = NULL;
 
-    if (strcmp(source->kind, "merged") == 0) {
+    if (is_merged) {
         if (!source->audio || !source->video || !source->audio->uri || !source->video->uri) {
             snprintf(err_buf, err_cap, "Merged source missing audio or video");
             return false;
         }
-        char *a_uri = strcmp(source->audio->kind, "local") == 0
+        a_uri = strcmp(source->audio->kind, "local") == 0
             ? driver_local_path_to_file_uri(source->audio->uri)
             : driver_strdup(source->audio->uri);
-        char *v_uri = strcmp(source->video->kind, "local") == 0
+        v_uri = strcmp(source->video->kind, "local") == 0
             ? driver_local_path_to_file_uri(source->video->uri)
             : driver_strdup(source->video->uri);
-        const char **an = NULL, **av = NULL, **vn = NULL, **vv = NULL;
-        int ac = 0, vc = 0;
-        if (a_uri && v_uri &&
-            build_header_arrays(&source->audio->headers, &an, &av, &ac) &&
-            build_header_arrays(&source->video->headers, &vn, &vv, &vc)) {
-            ok = kmplayer_gst_player_load_merged(
-                d->handle, a_uri, an, av, ac, NULL, v_uri, vn, vv, vc, NULL,
-                play_when_ready ? 1 : 0
-            ) != 0;
+        if (!a_uri || !v_uri ||
+            !build_header_arrays(&source->audio->headers, &an, &av, &ac) ||
+            !build_header_arrays(&source->video->headers, &vn, &vv, &vc)) {
+            free(a_uri); free(v_uri);
+            free(an); free(av); free(vn); free(vv);
+            snprintf(err_buf, err_cap, "Out of memory");
+            return false;
         }
-        free(an); free(av); free(vn); free(vv);
         loaded_uri = driver_strdup(canonical_uri ? canonical_uri : "kmplayer-merged://stream");
         audio_uri_for_meta = source->audio->uri;
         audio_mime_for_meta = source->audio->mime_type ? source->audio->mime_type : source->mime_type;
-        free(a_uri);
-        free(v_uri);
-    } else if (strcmp(source->kind, "local") == 0) {
+    } else if (is_local) {
         if (!source->uri) {
             snprintf(err_buf, err_cap, "Local source missing path");
             return false;
         }
         loaded_uri = driver_local_path_to_file_uri(source->uri);
-        if (loaded_uri) {
-            ok = gst_load_single_uri(d->handle, loaded_uri, NULL, play_when_ready);
-        }
         used_cache = canonical_uri != NULL &&
                      (driver_strncasecmp(canonical_uri, "http://", 7) == 0 ||
                       driver_strncasecmp(canonical_uri, "https://", 8) == 0);
         audio_uri_for_meta = loaded_uri;
         audio_mime_for_meta = source->mime_type;
-    } else if (strcmp(source->kind, "http") == 0) {
+    } else {
         if (!source->uri) {
             snprintf(err_buf, err_cap, "HTTP source missing uri");
             return false;
         }
         loaded_uri = driver_strdup(source->uri);
-        if (loaded_uri) {
-            ok = gst_load_single_uri(d->handle, loaded_uri, &source->headers, play_when_ready);
-        }
         audio_uri_for_meta = loaded_uri;
         audio_mime_for_meta = source->mime_type;
-    } else {
-        snprintf(err_buf, err_cap, "Unsupported driver media source kind '%s'", source->kind);
+    }
+
+    if (!loaded_uri) {
+        free(a_uri); free(v_uri);
+        free(an); free(av); free(vn); free(vv);
+        snprintf(err_buf, err_cap, "Out of memory");
         return false;
     }
 
-    if (!ok) {
-        free(loaded_uri);
-        snprintf(err_buf, err_cap, "GStreamer rejected the media source");
-        return false;
-    }
-
+    notify_analyzer_clock(d, true);
     int64_t known_len = resolve_local_file_size(audio_uri_for_meta);
+
+    /* Stop any previous track before resetting state so stale bus events cannot
+     * race with the new URI, and transition to OPENING before starting the new
+     * pipeline so fast READY/ERROR events see the new URI and are not clobbered. */
+    kmplayer_gst_player_stop(d->handle);
+
     driver_mutex_lock(&d->lock);
     double prev_vol = d->state.volume;
     bool prev_muted = d->state.muted;
     driver_deck_state_free(&d->state);
+    d->event_count = 0;
     d->state.status = DECK_STATUS_OPENING;
     d->state.play_when_ready = play_when_ready;
     d->state.is_buffering = true;
@@ -735,7 +740,37 @@ bool driver_backend_load(
     record_anchor_locked(d);
     driver_mutex_unlock(&d->lock);
 
+    bool ok = false;
+    if (is_merged) {
+        ok = kmplayer_gst_player_load_merged(
+            d->handle, a_uri, an, av, ac, NULL, v_uri, vn, vv, vc, NULL,
+            play_when_ready ? 1 : 0
+        ) != 0;
+    } else if (is_local) {
+        ok = gst_load_single_uri(d->handle, loaded_uri, NULL, play_when_ready);
+    } else {
+        ok = gst_load_single_uri(d->handle, loaded_uri, &source->headers, play_when_ready);
+    }
+
+    free(a_uri); free(v_uri);
+    free(an); free(av); free(vn); free(vv);
     free(loaded_uri);
+
+    if (!ok) {
+        driver_mutex_lock(&d->lock);
+        if (d->state.status == DECK_STATUS_OPENING) {
+            d->state.status = DECK_STATUS_ERROR;
+            d->state.is_buffering = false;
+            d->state.play_when_ready = false;
+            set_str_field(&d->state.error_message, "GStreamer rejected the media source");
+            record_anchor_locked(d);
+        }
+        driver_mutex_unlock(&d->lock);
+        emit_update_unlocked(d);
+        snprintf(err_buf, err_cap, "GStreamer rejected the media source");
+        return false;
+    }
+
     notify_analyzer_clock(d, false);
     emit_update_unlocked(d);
     return true;
