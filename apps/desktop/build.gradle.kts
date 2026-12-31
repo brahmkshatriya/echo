@@ -1,8 +1,10 @@
 import dev.brahmkshatriya.echo.buildlogic.configureEchoDesktopCorePackaging
 import dev.brahmkshatriya.echo.buildlogic.configureEchoDesktopReleaseBinary
+import dev.brahmkshatriya.echo.buildlogic.findLinuxArm64Libgcc
 import org.jetbrains.kotlin.gradle.plugin.mpp.Executable
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.konan.target.Family
+import org.jetbrains.kotlin.konan.target.KonanTarget
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -30,6 +32,9 @@ kotlin {
             baseName = appBinaryName
             if (konanTarget.family == Family.LINUX) {
                 linkerOpts("-lEGL")
+                if (konanTarget == KonanTarget.LINUX_ARM64) {
+                    findLinuxArm64Libgcc()?.let { linkerOpts(it) }
+                }
             } else if (konanTarget.family == Family.OSX) {
                 linkerOpts("-lSDL3")
             }

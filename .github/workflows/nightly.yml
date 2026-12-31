@@ -132,8 +132,9 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             ~/.konan
-          key: echo-linux-${{ matrix.arch }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
+          key: echo-linux-${{ matrix.arch }}-relcache-v1-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', '**/*.gradle.kts') }}
           restore-keys: |
+            echo-linux-${{ matrix.arch }}-relcache-v1-
             echo-linux-${{ matrix.arch }}-
       - name: Cache Debian Bookworm SDL3
         uses: actions/cache@v4
@@ -330,6 +331,7 @@ jobs:
               if [[ "$TARGET_ARCH" == "arm64" ]]; then
                 export PKG_CONFIG_LIBDIR="$SDL3_PREFIX/lib/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
                 export LINUX_ARM64_NATIVE_LIBRARY_DIRS="$SDL3_PREFIX/lib:/usr/lib/aarch64-linux-gnu"
+                export LINUX_ARM64_LIBGCC="$(aarch64-linux-gnu-g++ -print-libgcc-file-name)"
               else
                 export PKG_CONFIG_PATH="$SDL3_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
                 export LINUX_X64_NATIVE_LIBRARY_DIRS="$SDL3_PREFIX/lib:/usr/lib/x86_64-linux-gnu"
@@ -359,6 +361,7 @@ jobs:
                 "-Pkotlin.daemon.jvmargs=-Xmx1536M" \
                 "-Pkotlin.native.disableCompilerDaemon=true" \
                 "-Pkotlin.native.jvmArgs=-Xmx5g" \
+                "-Pkotlin.internal.native.enableReleaseBinaryCache=true" \
                 "-Pecho.backendThreads=2" \
                 "-PVERSION=$NIGHTLY_VERSION" \
                 ":apps:desktop:$GRADLE_TASK"
@@ -498,11 +501,27 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
+          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0-windows-relcache-v1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0-windows-relcache-v1-
+            konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
+      - name: Exclude build directories from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true
+          } catch {
+            Write-Warning "Could not disable Defender real-time monitoring: $_"
+          }
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.gradle", "$env:USERPROFILE\.konan"
+          } catch {
+            Write-Warning "Could not add Defender path exclusions: $_"
+          }
       - env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
           GRADLE_OPTS: "-Xmx512M -Dfile.encoding=UTF-8"
-        run: .\gradlew.bat "-Dorg.gradle.jvmargs=-Xmx2048M -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx1536M" "-Pkotlin.native.disableCompilerDaemon=true" "-Pkotlin.native.jvmArgs=-Xmx5g" "-Pecho.backendThreads=2" "-PVERSION=$env:NIGHTLY_VERSION" :apps:desktop:packageWindowsX64ReleaseZip
+        run: .\gradlew.bat "-Dorg.gradle.jvmargs=-Xmx2048M -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx1536M" "-Pkotlin.native.disableCompilerDaemon=true" "-Pkotlin.native.jvmArgs=-Xmx5g" "-Pkotlin.internal.native.enableReleaseBinaryCache=true" "-Pecho.backendThreads=2" "-PVERSION=$env:NIGHTLY_VERSION" :apps:desktop:packageWindowsX64ReleaseZip
       - uses: actions/upload-artifact@v4
         with:
           name: echo-windows-x64
@@ -525,12 +544,15 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
+          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0-macos-relcache-v1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0-macos-relcache-v1-
+            konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
       - run: brew install sdl3
       - env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
           GRADLE_OPTS: "-Xmx512M -Dfile.encoding=UTF-8"
-        run: ./gradlew "-Dorg.gradle.jvmargs=-Xmx2048M -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx1536M" "-Pkotlin.native.disableCompilerDaemon=true" "-Pkotlin.native.jvmArgs=-Xmx5g" "-Pecho.backendThreads=2" "-PVERSION=$NIGHTLY_VERSION" :apps:desktop:packageMacosArm64ReleaseDmg
+        run: ./gradlew "-Dorg.gradle.jvmargs=-Xmx1536M -Dfile.encoding=UTF-8" "-Pkotlin.daemon.jvmargs=-Xmx1024M" "-Pkotlin.native.disableCompilerDaemon=true" "-Pkotlin.native.jvmArgs=-Xmx3500M" "-Pkotlin.internal.native.enableReleaseBinaryCache=true" "-Pecho.backendThreads=2" "-PVERSION=$NIGHTLY_VERSION" :apps:desktop:packageMacosArm64ReleaseDmg
       - uses: actions/upload-artifact@v4
         with:
           name: echo-macos-arm64
@@ -553,7 +575,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
+          key: konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0-ios-relcache-v1-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0-ios-relcache-v1-
+            konan-${{ runner.os }}-${{ runner.arch }}-kotlin-2.5.0
       - name: Stamp nightly iOS version
         env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}

@@ -1,3 +1,5 @@
+import dev.brahmkshatriya.echo.buildlogic.configureEchoIosReleaseFramework
+
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.composeMultiplatform)
@@ -11,6 +13,7 @@ kotlin {
     iosArm64().binaries.framework {
         baseName = "EchoApp"
         isStatic = true
+        configureEchoIosReleaseFramework(this)
     }
 
     sourceSets {

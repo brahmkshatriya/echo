@@ -7,9 +7,13 @@ cd "$(dirname "$0")/../.."
 if [ "${OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED:-NO}" = "YES" ]; then
     ./gradlew :apps:ios:syncComposeResourcesForIos
 elif [ "${CI:-}" = "true" ]; then
-    ./gradlew --no-daemon --console=plain \
-        "-Dorg.gradle.jvmargs=-Xmx6144M -Dfile.encoding=UTF-8" \
-        "-Pkotlin.native.jvmArgs=-Xmx8g" \
+    GRADLE_OPTS="-Xmx512M -Dfile.encoding=UTF-8" ./gradlew --no-daemon --console=plain \
+        "-Dorg.gradle.jvmargs=-Xmx1536M -Dfile.encoding=UTF-8" \
+        "-Pkotlin.daemon.jvmargs=-Xmx1024M" \
+        "-Pkotlin.native.disableCompilerDaemon=true" \
+        "-Pkotlin.native.jvmArgs=-Xmx3500M" \
+        "-Pkotlin.internal.native.enableReleaseBinaryCache=true" \
+        "-Pecho.backendThreads=2" \
         :apps:ios:embedAndSignAppleFrameworkForXcode
 else
     ./gradlew :apps:ios:embedAndSignAppleFrameworkForXcode
