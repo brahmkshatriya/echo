@@ -6,37 +6,24 @@ import dev.brahmkshatriya.nanowasm.NanoWasmRuntime
 import dev.brahmkshatriya.nanowasm.NanoWasmRuntimeModule
 import dev.brahmkshatriya.nanowasm.parseNanoWasmRuntimeManifest
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.request
-import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlin.concurrent.Volatile
 
-/** Default GitHub repository hosting versioned Echo Wasm runtime packs on orphan `rt-*` tags. */
+/** Default GitHub repository hosting versioned Echo Wasm runtime packs on the orphan `runtime` branch. */
 public const val DEFAULT_ECHO_RUNTIME_REPO_BASE: String = "https://github.com/brahmkshatriya/echo"
 
-/** Orphan branch holding the shared runtime `index.json` metadata. */
-public const val DEFAULT_ECHO_RUNTIME_INDEX_BRANCH: String = "runtime-index"
+/** Orphan branch holding content-addressed `<runtimeId>.zip` packs directly without tags or index files. */
+public const val DEFAULT_ECHO_RUNTIME_BRANCH: String = "runtime"
 
-/** Default jsDelivr CDN `index.json` URL mapping `runtimeId` -> download metadata. */
-public const val DEFAULT_ECHO_RUNTIME_INDEX_URL: String =
-    "https://cdn.jsdelivr.net/gh/brahmkshatriya/echo@$DEFAULT_ECHO_RUNTIME_INDEX_BRANCH/index.json"
-
-/** Default GitHub Raw fallback `index.json` URL when jsDelivr is unreachable. */
-public const val DEFAULT_ECHO_RUNTIME_INDEX_FALLBACK_URL: String =
-    "https://raw.githubusercontent.com/brahmkshatriya/echo/$DEFAULT_ECHO_RUNTIME_INDEX_BRANCH/index.json"
-
-/** Default jsDelivr CDN base URL (`<base>@<runtimeId>/echo-runtime-<runtimeId>.zip`). */
+/** Default jsDelivr CDN base URL (`<base>/<runtimeId>.zip`). */
 public const val DEFAULT_ECHO_RUNTIME_CDN_BASE: String =
-    "https://cdn.jsdelivr.net/gh/brahmkshatriya/echo"
+    "https://cdn.jsdelivr.net/gh/brahmkshatriya/echo@$DEFAULT_ECHO_RUNTIME_BRANCH"
 
-/** Default GitHub Raw fallback base URL (`<base>/<runtimeId>/echo-runtime-<runtimeId>.zip`). */
-public const val DEFAULT_ECHO_RUNTIME_RELEASES_BASE: String =
-    "https://raw.githubusercontent.com/brahmkshatriya/echo"
+/** Default GitHub Raw fallback base URL (`<base>/<runtimeId>.zip`) when jsDelivr is unreachable. */
+public const val DEFAULT_ECHO_RUNTIME_FALLBACK_BASE: String =
+    "https://raw.githubusercontent.com/brahmkshatriya/echo/$DEFAULT_ECHO_RUNTIME_BRANCH"
 
 /** Persistent `KmpStorage` scope holding snapshotted and downloaded Echo runtime packs. */
 public const val ECHO_RUNTIME_STORAGE_SCOPE: String = "echo-runtimes"
@@ -94,23 +81,6 @@ public fun computeEchoRuntimeIdSync(
     return "rt-${sha256Hex(canonical.encodeToByteArray()).take(16)}"
 }
 
-@Serializable
-public data class EchoRuntimeIndex(
-    public val schemaVersion: Int = 1,
-    public val runtimes: Map<String, EchoRuntimeIndexEntry> = emptyMap(),
-)
-
-@Serializable
-public data class EchoRuntimeIndexEntry(
-    public val runtimeId: String,
-    public val sdkVersion: String? = null,
-    public val downloadUrl: String,
-    public val mirrorUrls: List<String> = emptyList(),
-    public val sha256: String,
-    public val sizeBytes: Long? = null,
-    public val moduleCount: Int? = null,
-)
-
 /**
  * Abstraction over the app-bundled latest NanoWasm runtime files (`runtime.tsv` + `*.wasm`)
  * enabling deterministic `runtimeId` computation and persistent local snapshotting across app updates.
@@ -146,22 +116,20 @@ public data class ResolvedEchoRuntimePack(
  * 1. The app-bundled latest runtime ([EchoBundledRuntimeSource]),
  * 2. Persistent local storage (`KmpStorage` `echo-runtimes/<runtimeId>/`) preserving previously
  *    used bundled runtimes across Echo app updates, and
- * 3. On-demand cloud downloads from jsDelivr CDN and GitHub (`brahmkshatriya/echo` orphan `rt-*`
- *    tags) with strict SHA-256 and recomputed `runtimeId` cryptographic verification.
+ * 3. Direct O(1) on-demand cloud downloads (`<base>/<runtimeId>.zip`) from jsDelivr CDN and GitHub
+ *    (`brahmkshatriya/echo` orphan `runtime` branch) with strict recomputed `runtimeId` SHA-256
+ *    cryptographic verification.
  */
 public class EchoRuntimeRepository(
     private val storage: KmpStorage,
     private val bundledSourceProvider: (() -> EchoBundledRuntimeSource?)? = null,
-    private val indexUrl: String = DEFAULT_ECHO_RUNTIME_INDEX_URL,
-    private val releasesBaseUrl: String = DEFAULT_ECHO_RUNTIME_RELEASES_BASE,
+    private val downloadBaseUrls: List<String> = listOf(
+        DEFAULT_ECHO_RUNTIME_CDN_BASE,
+        DEFAULT_ECHO_RUNTIME_FALLBACK_BASE,
+    ),
     private val httpClient: HttpClient? = null,
-    private val indexMirrorUrls: List<String> =
-        if (indexUrl == DEFAULT_ECHO_RUNTIME_INDEX_URL) listOf(DEFAULT_ECHO_RUNTIME_INDEX_FALLBACK_URL) else emptyList(),
-    private val cdnBaseUrl: String? =
-        if (releasesBaseUrl == DEFAULT_ECHO_RUNTIME_RELEASES_BASE) DEFAULT_ECHO_RUNTIME_CDN_BASE else null,
 ) {
     private val files = storage.scopedFiles(ECHO_RUNTIME_STORAGE_SCOPE)
-    private val json = Json { ignoreUnknownKeys = true }
     private val repoLock = Mutex()
 
     @Volatile
@@ -319,15 +287,14 @@ public class EchoRuntimeRepository(
         repoLock.withLock {
             if (isLocalPackCommitted(runtimeId)) return@withLock
             onDownloading(runtimeId)
-            val indexEntry = fetchIndexEntryOrNull(runtimeId)
-            val candidateUrls = buildCandidateDownloadUrls(runtimeId, indexEntry)
-            val expectedZipSha = indexEntry?.sha256?.trim()?.takeIf(String::isNotEmpty)
+            val candidateUrls = buildCandidateDownloadUrls(runtimeId)
 
             var lastError: Throwable? = null
             var lastIntegrityError: EchoPackageIntegrityException? = null
             for (downloadUrl in candidateUrls) {
                 try {
-                    val extracted = downloadAndVerifyCandidate(runtimeId, downloadUrl, expectedZipSha)
+                    val zipBytes = downloadEchoPackageBytes(downloadUrl, httpClient)
+                    val extracted = extractAndVerifyRuntimeZip(runtimeId, zipBytes)
                     writePackToStorageLocked(runtimeId, extracted.first, extracted.second)
                     return@withLock
                 } catch (c: CancellationException) {
@@ -345,80 +312,14 @@ public class EchoRuntimeRepository(
         }
     }
 
-    private suspend fun downloadAndVerifyCandidate(
-        runtimeId: String,
-        downloadUrl: String,
-        expectedZipSha: String?,
-    ): Pair<String, Map<String, ByteArray>> {
-        val zipBytes = downloadEchoPackageBytes(downloadUrl, httpClient)
-        if (expectedZipSha != null) {
-            val actualZipSha = sha256Hex(zipBytes)
-            if (!actualZipSha.equals(expectedZipSha, ignoreCase = true)) {
-                throw EchoPackageIntegrityException(
-                    "SHA-256 mismatch for Echo runtime pack '$runtimeId': expected $expectedZipSha, got $actualZipSha",
-                )
-            }
-        }
-        return extractAndVerifyRuntimeZip(runtimeId, zipBytes)
-    }
-
-    private fun buildCandidateDownloadUrls(
-        runtimeId: String,
-        indexEntry: EchoRuntimeIndexEntry?,
-    ): List<String> {
-        val urls = linkedSetOf<String>()
-        indexEntry?.downloadUrl?.trim()?.takeIf(String::isNotEmpty)?.let(urls::add)
-        indexEntry?.mirrorUrls.orEmpty()
-            .map(String::trim)
+    private fun buildCandidateDownloadUrls(runtimeId: String): List<String> =
+        downloadBaseUrls
+            .asSequence()
+            .map { it.trim().trimEnd('/') }
             .filter(String::isNotEmpty)
-            .forEach(urls::add)
-        cdnBaseUrl?.trim()?.trimEnd('/')?.takeIf(String::isNotEmpty)?.let { base ->
-            urls.add("$base@$runtimeId/echo-runtime-$runtimeId.zip")
-        }
-        releasesBaseUrl.trim().trimEnd('/').takeIf(String::isNotEmpty)?.let { base ->
-            urls.add("$base/$runtimeId/echo-runtime-$runtimeId.zip")
-        }
-        return urls.toList()
-    }
-
-    private suspend fun fetchIndexEntryOrNull(runtimeId: String): EchoRuntimeIndexEntry? {
-        val candidateIndexUrls = buildList {
-            indexUrl.trim().takeIf(String::isNotEmpty)?.let(::add)
-            indexMirrorUrls.map(String::trim).filter(String::isNotEmpty).forEach(::add)
-        }.distinct()
-        if (candidateIndexUrls.isEmpty()) return null
-        val ownsClient = httpClient == null
-        val client = httpClient ?: HttpClient {
-            expectSuccess = false
-            followRedirects = true
-            install(HttpTimeout) {
-                connectTimeoutMillis = 15_000L
-                socketTimeoutMillis = 20_000L
-                requestTimeoutMillis = 30_000L
-            }
-        }
-        try {
-            for (url in candidateIndexUrls) {
-                val entry = try {
-                    val response = client.request(url)
-                    if (response.status.value !in 200..299) {
-                        null
-                    } else {
-                        val index = json.decodeFromString<EchoRuntimeIndex>(response.bodyAsText())
-                        index.runtimes[runtimeId]
-                    }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (_: Throwable) {
-                    null
-                }
-                if (entry != null) return entry
-            }
-            return null
-        } finally {
-            if (ownsClient) client.close()
-        }
-    }
+            .map { base -> "$base/$runtimeId.zip" }
+            .distinct()
+            .toList()
 
     private fun extractAndVerifyRuntimeZip(
         expectedRuntimeId: String,

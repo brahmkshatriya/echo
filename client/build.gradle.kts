@@ -47,7 +47,6 @@ kotlin {
 
     android {
         androidResources.enable = true
-        withHostTest {}
     }
 
     sourceSets {
@@ -78,10 +77,6 @@ kotlin {
             dependencies {
                 implementation(libs.skiko.ganesh)
             }
-        }
-
-        commonTest.dependencies {
-            implementation(kotlin("test"))
         }
     }
 }

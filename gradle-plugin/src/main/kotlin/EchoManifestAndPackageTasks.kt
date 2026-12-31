@@ -542,7 +542,7 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
               (64 host HTTP slots on native and Web; excess calls queue cleanly).
             - **Versioned runtimes (`runtimeId`):** Each `.ewasm` records `runtimeId` in `manifest.json`. Echo
               bundles the latest runtime, keeps previously used runtimes in local storage across app updates,
-              and downloads older runtimes on demand via jsDelivr / GitHub (`brahmkshatriya/echo` `runtime-index`).
+              and downloads older runtimes on demand via jsDelivr / GitHub (`brahmkshatriya/echo` `runtime` branch).
 
             ## Third-Party Native Drivers (Desktop, Android, Web)
             Extensions can bundle platform native drivers via `echoExtensionRepo { drivers { ... } }` together

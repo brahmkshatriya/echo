@@ -577,27 +577,3 @@ jobs:
           path: echo-ios-arm64-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
-
-  runtime:
-    needs: prepare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
-      - name: Package and publish Echo Wasm runtime
-        env:
-          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
-        run: ./gradlew --no-daemon --stacktrace --no-configuration-cache "-PVERSION=$NIGHTLY_VERSION" :host:publishEchoRuntime
-      - uses: actions/upload-artifact@v4
-        with:
-          name: echo-runtime
-          path: host/build/echo-runtime
-          if-no-files-found: error
-          retention-days: 14

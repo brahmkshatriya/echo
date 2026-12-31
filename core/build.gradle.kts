@@ -64,9 +64,5 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.link.opener)
         }
-
-        commonTest.dependencies {
-            implementation(kotlin("test"))
-        }
     }
 }

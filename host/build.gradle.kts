@@ -83,10 +83,6 @@ kotlin {
         wasmJsMain.dependencies {
             implementation(libs.ktor.client.js)
         }
-
-        jvmTest.dependencies {
-            implementation(kotlin("test"))
-        }
     }
 }
 

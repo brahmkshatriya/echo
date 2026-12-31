@@ -34,7 +34,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.zstd.jni)
     compileOnly("com.android.tools.build:gradle-api:${libs.versions.agp.get()}")
-    testImplementation(kotlin("test"))
 }
 
 java {

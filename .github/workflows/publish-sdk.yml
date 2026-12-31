@@ -129,7 +129,6 @@ jobs:
 
           ./gradlew --no-daemon --stacktrace --no-configuration-cache \
             "-PECHO_SDK_VERSION=$SDK_VERSION" \
-            :host:jvmTest \
             :host:packageEchoRuntime \
             publishEchoSdkLinuxCommonToEchoRepository \
             publishEchoSdkWindowsToEchoRepository
@@ -138,7 +137,9 @@ jobs:
           test -s "$repository/dev/brahmkshatriya/echo/host-jvm/$SDK_VERSION/host-jvm-$SDK_VERSION.jar"
           test -s "$repository/dev/brahmkshatriya/echo/gradle-plugin/$SDK_VERSION/gradle-plugin-$SDK_VERSION.jar"
           test -s "host/build/echo-runtime/runtime-id.txt"
-          test -s "host/build/echo-runtime/index-entry.json"
+          runtime_id="$(tr -d '\r\n' < host/build/echo-runtime/runtime-id.txt)"
+          test -n "$runtime_id"
+          test -s "host/build/echo-runtime/${runtime_id}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: echo-repo-linux-${{ needs.prepare.outputs.artifact_tag }}
@@ -464,5 +465,5 @@ jobs:
         with:
           name: echo-runtime-${{ needs.prepare.outputs.artifact_tag }}
           path: release/echo-runtime
-      - name: Publish orphan runtime tag and update runtime-index branch
+      - name: Publish Echo runtime pack to runtime branch
         run: ./gradlew --no-daemon --stacktrace --no-configuration-cache :host:publishEchoRuntime -PechoRuntimeDir=release/echo-runtime

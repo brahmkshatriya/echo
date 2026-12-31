@@ -330,7 +330,7 @@ private class MacShmVideoWriter(
         val pixelPtr: CPointer<ByteVar> = (base + SHM_HEADER_BYTES)!!
         val oddSeq = seq + 1L
         seqPtr.pointed.value = oddSeq
-        memoryFence.addAndFetch(1)
+        memoryFence.store(1)
         intsPtr[0] = width
         intsPtr[1] = height
         intsPtr[2] = stride
@@ -338,10 +338,10 @@ private class MacShmVideoWriter(
         bgra.usePinned { pinned ->
             memcpy(pixelPtr, pinned.addressOf(0), payloadBytes.convert())
         }
-        memoryFence.addAndFetch(1)
+        memoryFence.store(1)
         val evenSeq = oddSeq + 1L
         seqPtr.pointed.value = evenSeq
-        memoryFence.addAndFetch(1)
+        memoryFence.store(1)
         seq = evenSeq
         return evenSeq
     }
@@ -371,7 +371,7 @@ private class MacShmVideoReader(
         val pixelPtr: CPointer<ByteVar> = (base + SHM_HEADER_BYTES)!!
         repeat(3) {
             val seqBefore = seqPtr.pointed.value
-            memoryFence.addAndFetch(1)
+            memoryFence.store(1)
             if (seqBefore == 0L || (seqBefore and 1L) != 0L || seqBefore == lastSeq) return null
             val width = intsPtr[0]
             val height = intsPtr[1]
@@ -388,7 +388,7 @@ private class MacShmVideoReader(
             buf.usePinned { pinned ->
                 memcpy(pinned.addressOf(0), pixelPtr, size.convert())
             }
-            memoryFence.addAndFetch(1)
+            memoryFence.store(1)
             val seqAfter = seqPtr.pointed.value
             if (seqBefore == seqAfter) {
                 return CoreVideoFrame(seqAfter, width, height, stride, buf)

@@ -18,6 +18,8 @@ import platform.AppKit.NSMenuItem
 import platform.AppKit.NSStatusBar
 import platform.AppKit.NSStatusItem
 import platform.AppKit.NSVariableStatusItemLength
+import platform.AppKit.nextEventMatchingMask
+import platform.AppKit.sendEvent
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSMakeSize
@@ -33,8 +35,28 @@ private class MacosTrayMenuTarget(
     private val callbacks: CoreTrayCallbacks,
 ) : NSObject() {
     @ObjCAction
-    fun onMenuItemClicked(sender: NSMenuItem) {
-        dispatchTrayMenuItem(callbacks, sender.tag.toInt())
+    fun onToggleWindow(@Suppress("UNUSED_PARAMETER") sender: NSMenuItem) {
+        dispatchTrayMenuItem(callbacks, TRAY_ITEM_TOGGLE_WINDOW)
+    }
+
+    @ObjCAction
+    fun onPlayPause(@Suppress("UNUSED_PARAMETER") sender: NSMenuItem) {
+        dispatchTrayMenuItem(callbacks, TRAY_ITEM_PLAY_PAUSE)
+    }
+
+    @ObjCAction
+    fun onPrevious(@Suppress("UNUSED_PARAMETER") sender: NSMenuItem) {
+        dispatchTrayMenuItem(callbacks, TRAY_ITEM_PREVIOUS)
+    }
+
+    @ObjCAction
+    fun onNext(@Suppress("UNUSED_PARAMETER") sender: NSMenuItem) {
+        dispatchTrayMenuItem(callbacks, TRAY_ITEM_NEXT)
+    }
+
+    @ObjCAction
+    fun onQuit(@Suppress("UNUSED_PARAMETER") sender: NSMenuItem) {
+        dispatchTrayMenuItem(callbacks, TRAY_ITEM_QUIT)
     }
 }
 
@@ -120,7 +142,7 @@ private class MacosCoreTrayBackend(
         val app = NSApplication.sharedApplication()
         while (true) {
             val event = app.nextEventMatchingMask(
-                mask = NSEventMaskAny,
+                NSEventMaskAny,
                 untilDate = NSDate.distantPast,
                 inMode = NSDefaultRunLoopMode,
                 dequeue = true,
@@ -140,27 +162,26 @@ private class MacosCoreTrayBackend(
         val menu = NSMenu(title = TRAY_TITLE)
         menu.autoenablesItems = false
         val toggleLabel = if (state.windowOpen) "Hide Echo" else "Show Echo"
-        menu.addItem(makeMenuItem(TRAY_ITEM_TOGGLE_WINDOW, toggleLabel, enabled = true))
+        menu.addItem(makeMenuItem("onToggleWindow:", toggleLabel, enabled = true))
         if (state.hasQueue) {
             menu.addItem(NSMenuItem.separatorItem())
             val playLabel = if (state.isPlaying) "Pause" else "Play"
-            menu.addItem(makeMenuItem(TRAY_ITEM_PLAY_PAUSE, playLabel, enabled = true))
-            menu.addItem(makeMenuItem(TRAY_ITEM_PREVIOUS, "Previous", enabled = state.hasCurrentMedia))
-            menu.addItem(makeMenuItem(TRAY_ITEM_NEXT, "Next", enabled = state.hasNext))
+            menu.addItem(makeMenuItem("onPlayPause:", playLabel, enabled = true))
+            menu.addItem(makeMenuItem("onPrevious:", "Previous", enabled = state.hasCurrentMedia))
+            menu.addItem(makeMenuItem("onNext:", "Next", enabled = state.hasNext))
         }
         menu.addItem(NSMenuItem.separatorItem())
-        menu.addItem(makeMenuItem(TRAY_ITEM_QUIT, "Quit", enabled = true))
+        menu.addItem(makeMenuItem("onQuit:", "Quit", enabled = true))
         return menu
     }
 
-    private fun makeMenuItem(tagId: Int, title: String, enabled: Boolean): NSMenuItem {
+    private fun makeMenuItem(selectorName: String, title: String, enabled: Boolean): NSMenuItem {
         val item = NSMenuItem(
             title = title,
-            action = NSSelectorFromString("onMenuItemClicked:"),
+            action = NSSelectorFromString(selectorName),
             keyEquivalent = "",
         )
         item.target = target
-        item.tag = tagId.toLong()
         item.enabled = enabled
         return item
     }

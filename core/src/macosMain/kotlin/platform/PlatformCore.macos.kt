@@ -34,7 +34,7 @@ actual fun currentLocalMinute(): Int = memScoped {
 actual fun readLocalFileStat(path: String): LocalFileStat? = memScoped {
     val st = alloc<stat>()
     if (stat(path, st.ptr) != 0) return null
-    if ((st.st_mode.toInt() and S_IFMT.toInt()) != S_IFREG.toInt()) return null
-    val mtimeMs = st.st_mtimespec.tv_sec.toLong() * 1_000L + st.st_mtimespec.tv_nsec.toLong() / 1_000_000L
-    LocalFileStat(sizeBytes = st.st_size.toLong(), modifiedAtEpochMs = mtimeMs)
+    if ((st.st_mode.toInt() and S_IFMT) != S_IFREG) return null
+    val mtimeMs = st.st_mtimespec.tv_sec * 1_000L + st.st_mtimespec.tv_nsec / 1_000_000L
+    LocalFileStat(sizeBytes = st.st_size, modifiedAtEpochMs = mtimeMs)
 }
