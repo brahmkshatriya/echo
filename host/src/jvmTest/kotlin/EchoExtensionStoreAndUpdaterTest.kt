@@ -5,7 +5,6 @@ import dev.brahmkshatriya.echo.manifest.EchoArtifactEntry
 import dev.brahmkshatriya.echo.manifest.EchoArtifacts
 import dev.brahmkshatriya.echo.manifest.EchoExtensionEntry
 import dev.brahmkshatriya.echo.manifest.EchoManifest
-import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
@@ -99,7 +98,6 @@ class EchoExtensionStoreAndUpdaterTest {
         val parsed = parseExtensionStoreJson(
             rawJson = storeJson,
             storeUrl = "https://example.com/store.json",
-            preferredNativeFormats = listOf(EchoPackageFormat.Linux),
         )
         assertNotNull(parsed)
         assertEquals("Community Store", parsed.name)
@@ -111,7 +109,7 @@ class EchoExtensionStoreAndUpdaterTest {
         assertEquals("content", entry.category)
         assertEquals("https://example.com/soundcloud-2.1.0.ewasm", entry.downloadUrl)
 
-        val updater = EchoExtensionUpdater(preferredNativeFormats = listOf(EchoPackageFormat.Linux))
+        val updater = EchoExtensionUpdater()
         val olderManifest = EchoManifest(
             packageId = "dev.example.soundcloud",
             version = "2.0.0",

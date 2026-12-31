@@ -3,33 +3,33 @@ package dev.brahmkshatriya.echo.models
 import kotlinx.serialization.Serializable
 
 /**
- * Lyrics entry returned by `lyrics { forTrack { ... } }`, `lyrics { search { ... } }`, or
- * `lyrics { load { ... } }`.
+ * Lyrics entry returned by `lyrics { forTrack / search / load }`.
  *
- * ### Supported [content][dev.brahmkshatriya.echo.models.Lyrics.content] formats
- * - [Simple][dev.brahmkshatriya.echo.models.Lyrics.Simple]: unsynced plain text
- * - [Line][dev.brahmkshatriya.echo.models.Lyrics.Line]: line-by-line time-synced [LineLyric][dev.brahmkshatriya.echo.models.Lyrics.LineLyric] entries (e.g., standard LRC)
- * - [Word][dev.brahmkshatriya.echo.models.Lyrics.Word]: word/syllable karaoke [WordsLyric][dev.brahmkshatriya.echo.models.Lyrics.WordsLyric] + [TimedToken][dev.brahmkshatriya.echo.models.Lyrics.TimedToken] entries (e.g., enhanced LRC / TTML)
- * - `null`: unloaded candidate (resolved via `lyrics { load { ... } }`)
+ * - [Simple]: unsynced plain text
+ * - [Line]: line-by-line time-synced [LineLyric] entries (standard LRC)
+ * - [Word]: word/syllable karaoke [WordsLyric] + [TimedToken] entries (enhanced LRC / TTML)
+ * - `null`: unloaded candidate resolved via `lyrics { load { ... } }`
  *
  * ```kotlin
  * val lines = listOf(
  *     Lyrics.LineLyric(0L, 4_200L, "First line"),
  *     Lyrics.LineLyric(4_200L, 8_500L, "Second line"),
  * )
- * Lyrics(
+ * val entry = Lyrics(
  *     id = "lyr-1",
- *     title = track.title,
+ *     title = "Midnight",
  *     subtitle = "Synced",
  *     content = Lyrics.Line(lines),
+ *     source = "Musixmatch",
  * )
  * ```
  *
  * @property id Unique lyrics identifier passed back to `load`.
  * @property title Display title (typically track title or provider label).
- * @property subtitle Optional secondary label (for example artist name, source, or sync type).
- * @property content Parsed lyrics payload ([Simple][dev.brahmkshatriya.echo.models.Lyrics.Simple], [Line][dev.brahmkshatriya.echo.models.Lyrics.Line], or [Word][dev.brahmkshatriya.echo.models.Lyrics.Word]), or `null` if not yet loaded.
+ * @property subtitle Optional secondary label (e.g., artist name or sync type).
+ * @property content Parsed payload ([Simple], [Line], or [Word]), or `null` if unloaded.
  * @property extras Arbitrary key-value state preserved across `forTrack`/`search` -> `load`.
+ * @property source Optional attribution label (e.g., `"Musixmatch"` or `"Local .lrc"`).
  * @see dev.brahmkshatriya.echo.dsl.LyricsFeatureScope
  */
 @Serializable
@@ -39,6 +39,7 @@ public data class Lyrics(
     public val subtitle: String? = null,
     public val content: Content? = null,
     public val extras: Map<String, String> = emptyMap(),
+    public val source: String? = null,
 ) {
     /**
      * Representation of loaded lyrics text or time-synced segments.
@@ -46,28 +47,11 @@ public data class Lyrics(
     @Serializable
     public sealed interface Content
 
-    /**
-     * Unsynced plain-text lyrics.
-     *
-     * ```kotlin
-     * Lyrics.Simple("First line\nSecond line")
-     * ```
-     *
-     * @property text Full multi-line lyrics string.
-     */
+    /** Unsynced plain-text lyrics (`text` is the full multi-line string). */
     @Serializable
     public data class Simple(public val text: String) : Content
 
-    /**
-     * Line-by-line time-synced lyrics (e.g., standard LRC).
-     *
-     * ```kotlin
-     * val line = Lyrics.LineLyric(12_000L, 15_500L, "Hello world")
-     * Lyrics.Line(listOf(line))
-     * ```
-     *
-     * @property lines Ordered sequence of timed [LineLyric][dev.brahmkshatriya.echo.models.Lyrics.LineLyric] entries.
-     */
+    /** Line-by-line time-synced lyrics (e.g., standard LRC). See [Lyrics] for an example. */
     @Serializable
     public data class Line(public val lines: List<LineLyric>) : Content
 

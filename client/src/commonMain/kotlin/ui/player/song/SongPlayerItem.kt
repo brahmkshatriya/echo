@@ -26,7 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.rememberLazyListState
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
@@ -68,6 +68,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
+import dev.brahmkshatriya.echo.app.playback.PlayerQueue
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.platform.LocalWindowFullscreenControl
@@ -88,6 +89,7 @@ import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationMode
 import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationState
 import dev.brahmkshatriya.echo.app.ui.player.blockDescendantBringIntoView
 import dev.brahmkshatriya.echo.app.ui.player.canNavigateToQueueSource
+import dev.brahmkshatriya.echo.app.ui.player.formatQueueSongCount
 import dev.brahmkshatriya.echo.app.ui.player.navigateToQueueSource
 import dev.brahmkshatriya.echo.app.ui.player.components.CollapsedPlayer
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayerPillOverlay
@@ -191,20 +193,7 @@ private fun SongPlayerItemContent(
     val pagerMotion = motionScheme.defaultSpatialSpec<Float>()
     val showQueueHeader = showQueue || (desktop && presentation.desktopTab == DesktopPlayerTab.Queue)
     val queueSummary = remember(controls.queues, showQueueHeader) {
-        if (!showQueueHeader) ""
-        else {
-            val queues = controls.queues
-            val entries = queues.flatMap { it.entries }
-            val seconds = entries.sumOf { it.media.durationMs?.coerceAtLeast(0L) ?: 0L } / 1_000
-            val hours = seconds / 3_600
-            val minutes = seconds / 60 % 60
-            buildString {
-                append("${entries.size} ${if (entries.size == 1) "song" else "songs"}")
-                append(" · ")
-                if (hours > 0) append("${hours}h ")
-                append("${minutes}m ${seconds % 60}s")
-            }
-        }
+        if (showQueueHeader) formatQueueSummary(controls.queues) else ""
     }
     val lyricsTransition = rememberPlayerPillTransition("lyrics")
     val queueContent = LocalPlayerQueueContent.current
@@ -258,7 +247,8 @@ private fun SongPlayerItemContent(
         val heroHeight =
             (maxHeight - topPadding - bottomPadding - leftBottomBarHeight).coerceAtLeast(0.dp)
         var showCompactArtwork by remember { mutableStateOf(false) }
-        val listState = rememberLazyListState()
+        val media = controls.mediaFor(i)
+        val listState = rememberRestorableLazyListState(key = "player-info:${media?.id ?: "entry:$i"}")
         val scrollHeight = if (landscape) maxHeight - topPadding - bottomPadding else heroHeight
         val scrollHeightPx = desktopContentBounds?.height?.toFloat()
             ?: with(density) { scrollHeight.toPx() }
@@ -309,12 +299,16 @@ private fun SongPlayerItemContent(
         val setLyricsChromeCollapsed: (Boolean) -> Unit = chrome::setCollapsed
         val onLyricsChromeInteraction: () -> Unit = chrome::interact
         // Each song owns the lyrics selector morph and its pill anchor.
-        val media = controls.mediaFor(i)
         val lyricsMounted = lyricsTransition.open || lyricsTransition.mounted
         val trackLyricsState = rememberTrackLyricsState(
             media = media,
             shouldLoad = isCurrentItem || opensLyricsSelector || lyricsMounted,
         )
+        val trackChaptersState = rememberTrackChaptersState(
+            media = media,
+            shouldLoad = isCurrentItem,
+        )
+        val trackSubtitlesState = rememberTrackSubtitlesState(media = media)
         val selectedLyrics = trackLyricsState.selectedLyrics
         val hasSelectedLyrics = selectedLyrics != null
         val canOpenKinetic = LocalKineticShapesEnabled.current.value || shaderMode || hasSelectedLyrics
@@ -489,12 +483,30 @@ private fun SongPlayerItemContent(
                         )
                 }
             }
+            val onOpenLyricsFromInfo: () -> Unit = {
+                if (isCurrentItem) {
+                    lyricsTransition.close()
+                    setLyricsChromeCollapsed(false)
+                    chrome.restartTimeout()
+                    presentation.showLyrics()
+                    scope.launch {
+                        verticalPagerState.animateTo(0f, pagerMotion)
+                        listState.scrollToItem(0)
+                    }
+                }
+            }
             val infoList: @Composable () -> Unit = {
                 PlayerTrackInfoList(
                     session = controls,
                     entryId = i,
                     media = media,
                     listState = listState,
+                    timelineState = timelineState,
+                    selectedLyrics = selectedLyrics,
+                    lyricsOffsetMs = trackLyricsState.offsetMs,
+                    lyricsTickerActive =
+                        infoActive && pageVisible && !lyricsMounted && immersiveContentVisibleState.value,
+                    onOpenLyrics = onOpenLyricsFromInfo,
                     active = infoActive,
                     userScrollEnabled = isCurrentItem && !lyricsMounted && !back.active &&
                         !presentation.pageBackGestureActive,
@@ -566,6 +578,8 @@ private fun SongPlayerItemContent(
                         desktopChromeVisible = desktopChromeVisible,
                         desktopChromeProgress = desktopChromeProgress,
                         onAudioSettingsVisibilityChanged = onAudioSettingsVisibilityChanged,
+                        chaptersState = trackChaptersState,
+                        subtitlesState = trackSubtitlesState,
                     )
                 }
             val heroQueueContent: @Composable (Boolean) -> Unit = { preparePosition ->
@@ -593,6 +607,8 @@ private fun SongPlayerItemContent(
                     lyrics = selectedLyrics?.lyrics,
                     lyricsTimingIndex = selectedLyrics?.timingIndex,
                     lyricsOffsetMs = trackLyricsState.offsetMs,
+                    lyricsLoading = trackLyricsState.isLoadingInitial,
+                    lyricsError = trackLyricsState.loadError,
                     motionLyricsTiming = motionLyricsTiming,
                     showLyrics = showLyrics,
                     showQueue = showQueue,
@@ -753,6 +769,8 @@ private fun SongPlayerItemContent(
                             queueSummary = queueSummary,
                             selectedLyrics = selectedLyrics,
                             lyricsOffsetMs = trackLyricsState.offsetMs,
+                            lyricsLoading = trackLyricsState.isLoadingInitial,
+                            lyricsError = trackLyricsState.loadError,
                             timelineState = timelineState,
                             motionLyricsTiming = motionLyricsTiming,
                             kineticOpacity = kineticOpacity,
@@ -839,6 +857,26 @@ private fun SongPlayerItemContent(
                     transformModifier = transformModifier,
                 )
             }
+            val showTrackOverlays = isCurrentItem &&
+                !showLyrics &&
+                !showQueue &&
+                !lyricsMounted &&
+                immersiveContentVisibleState.value
+            TrackPlaybackOverlays(
+                chaptersState = trackChaptersState,
+                subtitlesState = trackSubtitlesState,
+                timelineState = timelineState,
+                visible = showTrackOverlays,
+                onSeek = { controls.seekTo(it, i) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = startPadding + 16.dp,
+                        end = endPadding + 16.dp,
+                        bottom = bottomPadding + (if (desktop) 96.dp else 136.dp),
+                    )
+                    .then(transformModifier),
+            )
         }
         if (lyricsMounted) {
             PlayerPillOverlay(
@@ -874,6 +912,8 @@ private fun SongPlayerItemContent(
                         onOffsetCommit = trackLyricsState.onOffsetCommit,
                         interactive = interactive,
                         searchItems = trackLyricsState.searchItems,
+                        isLoadingInitial = trackLyricsState.isLoadingInitial,
+                        loadError = trackLyricsState.loadError,
                         isSearching = trackLyricsState.isSearching,
                         onRemoteSearch = trackLyricsState.onSearch,
                         onClearRemoteSearch = trackLyricsState.onClearSearch,
@@ -927,6 +967,8 @@ private fun DesktopSongPlayerPanel(
     queueSummary: String,
     selectedLyrics: LyricsSelectionItem?,
     lyricsOffsetMs: Long,
+    lyricsLoading: Boolean,
+    lyricsError: String?,
     timelineState: PlayerTimelineState,
     motionLyricsTiming: MotionLyricsTiming,
     kineticOpacity: (() -> Float)?,
@@ -950,6 +992,8 @@ private fun DesktopSongPlayerPanel(
                 queueSummary = queueSummary,
                 selectedLyrics = selectedLyrics,
                 lyricsOffsetMs = lyricsOffsetMs,
+                lyricsLoading = lyricsLoading,
+                lyricsError = lyricsError,
                 timelineState = timelineState,
                 transformModifier = transformModifier,
                 onTimerClick = onTimerClick,
@@ -994,6 +1038,8 @@ private fun DesktopSongPlayerTabContent(
     queueSummary: String,
     selectedLyrics: LyricsSelectionItem?,
     lyricsOffsetMs: Long,
+    lyricsLoading: Boolean,
+    lyricsError: String?,
     timelineState: PlayerTimelineState,
     @Suppress("ModifierParameter") transformModifier: Modifier,
     onTimerClick: () -> Unit,
@@ -1019,6 +1065,8 @@ private fun DesktopSongPlayerTabContent(
             lyrics = selectedLyrics?.lyrics,
             timingIndex = selectedLyrics?.timingIndex,
             offsetMs = lyricsOffsetMs,
+            isLoading = lyricsLoading,
+            loadError = lyricsError,
             timelineState = timelineState,
             isPlaying = controls.isPlaying,
             onSeek = { controls.seekTo(it, entryId) },
@@ -1110,5 +1158,20 @@ private fun BoxScope.DesktopPlayerCornerChrome(
             enabled = cornerButtonsEnabled && desktopChromeVisible,
             modifier = Modifier.size(IconButtonDefaults.smallContainerSize().height),
         )
+    }
+}
+
+private fun formatQueueSummary(queues: List<PlayerQueue>): String {
+    val entries = queues.flatMap { it.entries }
+    val hasMore = queues.any { it.hasMorePages }
+    val seconds = entries.sumOf { it.media.durationMs?.coerceAtLeast(0L) ?: 0L } / 1_000
+    val hours = seconds / 3_600
+    val minutes = seconds / 60 % 60
+    return buildString {
+        append(formatQueueSongCount(entries.size, hasMore))
+        append(" · ")
+        if (hours > 0) append("${hours}h ")
+        append("${minutes}m ${seconds % 60}s")
+        if (hasMore) append("+")
     }
 }

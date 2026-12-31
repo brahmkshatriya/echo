@@ -85,7 +85,7 @@ class PlayerSkipNavigator(
 
     fun previous() {
         val target = controls.previousTarget(originEntryId(), allowRestart = !isNavigating)
-        if (target == controls.currentEntryId && !isNavigating) controls.previous()
+        if ((target == null || target == controls.currentEntryId) && !isNavigating) controls.previous()
         else navigate(target)
     }
 
@@ -115,8 +115,21 @@ class PlayerSkipNavigator(
     }
 
     private suspend fun finishSkipEntrance(entryId: Int) {
+        var observedTarget = controls.currentEntryId == entryId
         val reachedTarget = withTimeoutOrNull(1_500.milliseconds) {
-            snapshotFlow { skipSettlementState(entryId) }.first { it != null }
+            snapshotFlow {
+                val targetPage = controls.indexOfEntry(entryId)
+                if (targetPage < 0) return@snapshotFlow false
+                val currentId = controls.currentEntryId
+                if (currentId == entryId) {
+                    observedTarget = true
+                    if (pagerState.settledPage == targetPage) true else null
+                } else if (observedTarget) {
+                    false
+                } else {
+                    null
+                }
+            }.first { it != null }
         } == true
         if (reachedTarget) {
             entryAnimation.animateTo(
@@ -128,16 +141,7 @@ class PlayerSkipNavigator(
         }
     }
 
-    private fun skipSettlementState(entryId: Int): Boolean? {
-        val targetPage = controls.indexOfEntry(entryId)
-        return when {
-            controls.currentEntryId != entryId || targetPage < 0 -> false
-            pagerState.settledPage == targetPage -> true
-            else -> null
-        }
-    }
-
-    /** Selecting from the queue takes priority over any skip in progress. */
+    /** Selecting from the queue takes priority over any skip in progress and starts playback. */
     fun selectEntry(entryId: Int) {
         val page = controls.indexOfEntry(entryId)
         if (page < 0) return
@@ -147,6 +151,7 @@ class PlayerSkipNavigator(
         navigationJob?.cancel()
         navigationJob = null
         controls.selectEntry(entryId)
+        if (!controls.isPlaying) controls.play()
     }
 }
 
@@ -174,14 +179,15 @@ internal fun PlayerTrackMoreButton(
     media: PlayableMedia,
     alignToEnd: Boolean = false,
 ) {
-    var showMoreSheet by remember(entryId, media.id) { mutableStateOf(false) }
     val sourceTrack = media.sourceTrack
     val trackExtensionId = media.extensionId
+    if (trackExtensionId == null || sourceTrack == null) return
+    var showMoreSheet by remember(entryId, media.id) { mutableStateOf(false) }
     MoreButton(
-        onClick = { if (trackExtensionId != null && sourceTrack != null) showMoreSheet = true },
+        onClick = { showMoreSheet = true },
         alignToEnd = alignToEnd,
     )
-    if (showMoreSheet && trackExtensionId != null && sourceTrack != null) {
+    if (showMoreSheet) {
         ItemMoreBottomSheet(
             extensionId = trackExtensionId,
             target = MoreSheetTarget.Media(
@@ -192,4 +198,14 @@ internal fun PlayerTrackMoreButton(
             onDismiss = { showMoreSheet = false },
         )
     }
+}
+
+internal fun PlayableMedia?.displayArtistOrNull(): String? {
+    if (this == null) return null
+    val trimmed = artist.trim()
+    if (trimmed.isNotEmpty()) return trimmed
+    return sourceTrack?.artists
+        ?.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }
+        ?.takeIf { it.isNotEmpty() }
+        ?.joinToString(", ")
 }

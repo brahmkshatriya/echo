@@ -27,12 +27,13 @@ kotlin {
             api(libs.kotlinx.serialization.core)
             api(libs.kotlinx.serialization.cbor)
             api(libs.kotlinx.serialization.json)
+            api(libs.kotlinx.datetime)
             api(libs.bundles.ktor.client)
         }
 
         named("wasmWasiMain") {
             dependencies {
-                compileOnly(libs.wasmtime.guest.runtime)
+                compileOnly(libs.nanowasm.guest.runtime)
                 compileOnly(libs.ktorwasi.client.wasi)
             }
         }

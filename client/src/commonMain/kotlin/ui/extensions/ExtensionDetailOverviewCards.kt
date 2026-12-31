@@ -65,7 +65,6 @@ import dev.brahmkshatriya.echo.app.ui.errors.formatErrorEnvironmentHeader
 import dev.brahmkshatriya.echo.host.EchoAvailableUpdate
 import dev.brahmkshatriya.echo.manifest.EchoAdultContent
 import dev.brahmkshatriya.echo.manifest.EchoAuthor
-import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_check
 import echo.client.generated.resources.ic_chevron_right
@@ -150,11 +149,6 @@ private fun ExtensionOverviewPillsRow(
             text = extension.roleLabel(),
             containerColor = colorScheme.secondaryContainer,
             contentColor = colorScheme.onSecondaryContainer,
-        )
-        DetailMetaPill(
-            text = if (extension.runtime == EchoRuntimeKind.Wasm) "Wasm" else "Native",
-            containerColor = colorScheme.surfaceContainerHighest,
-            contentColor = colorScheme.onSurfaceVariant,
         )
         extension.format?.let { format ->
             DetailMetaPill(
@@ -456,15 +450,11 @@ internal fun formatExtensionErrorDetails(
     )
     appendLine("Package: ${extension.packageId} v${extension.version} (${extension.versionCode})")
     appendLine("Runtime: ${extension.runtime.name} · Source: ${extension.source.label}")
-    if (error.abiIncompatible) appendLine("ABI incompatible: true")
     appendLine()
     append(error.details.ifBlank { error.message.ifBlank { "Unknown extension initialization error" } })
 }
 
 private fun summarizeExtensionError(error: ExtensionLoadState.Error): String {
-    if (error.abiIncompatible) {
-        return "This extension needs an update to match the current Echo version."
-    }
     val firstLine = error.message
         .lineSequence()
         .map { it.trim() }
@@ -515,13 +505,6 @@ internal fun ExtensionErrorCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                if (error.abiIncompatible) {
-                    DetailMetaPill(
-                        text = "ABI mismatch",
-                        containerColor = colorScheme.error,
-                        contentColor = colorScheme.onError,
-                    )
-                }
                 Icon(
                     painter = painterResource(Res.drawable.ic_chevron_right),
                     contentDescription = "View full error",

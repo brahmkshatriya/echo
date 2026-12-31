@@ -138,7 +138,7 @@ object AudioMetadataParser {
         if (target.origin == null) target.origin = fallback.origin
     }
 
-    private fun applyFilenameFallback(fileName: String, out: MutableAudioMetadata) {
+    internal fun applyFilenameFallback(fileName: String, out: MutableAudioMetadata) {
         val base = fileName.substringBeforeLast('.').trim()
         if (base.isEmpty()) return
         val match = leadingTrackNumberRegex.matchEntire(base)

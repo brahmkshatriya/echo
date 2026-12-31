@@ -67,6 +67,7 @@ import dev.brahmkshatriya.echo.app.settings.AppSettingsSnapshot
 import dev.brahmkshatriya.echo.app.settings.AppThemeGenerator
 import dev.brahmkshatriya.echo.app.settings.AppThemeSeedSource
 import dev.brahmkshatriya.echo.app.settings.DynamicPageColorMode
+import dev.brahmkshatriya.echo.app.settings.customSeedColor
 import dev.brahmkshatriya.echo.app.ui.components.MorphingProgressIconButton
 import dev.brahmkshatriya.echo.app.ui.components.SquigglySlider
 import dev.brahmkshatriya.echo.app.ui.components.playbackTrackClover6Sided
@@ -290,7 +291,6 @@ internal fun DynamicPageColorsAndPaletteCard(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp),
                     color = colorScheme.outlineVariant.copy(alpha = 0.4f),
                 )
                 Box(modifier = Modifier.padding(vertical = 16.dp)) {
@@ -664,7 +664,6 @@ internal fun PlayerStylePreviewRow(
     artworkSeed: Int,
     fluidArtwork: ImageBitmap?,
     artworkPalette: Palette?,
-    pauseShader: () -> Boolean,
     onSelect: (SongItemTheme) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -734,7 +733,6 @@ internal fun PlayerStylePreviewRow(
                 scheme = previewScheme,
                 fluidArtwork = fluidArtwork,
                 useArtworkColors = useArtworkPalette,
-                pauseShader = pauseShader,
                 isSelected = style == selected,
                 onClick = { onSelect(style) },
                 modifier = Modifier.weight(1f),
@@ -749,7 +747,6 @@ private fun PlayerStylePreviewTile(
     scheme: ColorScheme,
     fluidArtwork: ImageBitmap?,
     useArtworkColors: Boolean,
-    pauseShader: () -> Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -771,7 +768,6 @@ private fun PlayerStylePreviewTile(
                 scheme = scheme,
                 fluidArtwork = fluidArtwork,
                 useArtworkColors = useArtworkColors,
-                pauseShader = pauseShader,
                 isSelected = isSelected,
             )
             MorphingProgressIconButton(
@@ -814,7 +810,6 @@ private fun PlayerStylePreviewBackground(
     scheme: ColorScheme,
     fluidArtwork: ImageBitmap?,
     useArtworkColors: Boolean,
-    pauseShader: () -> Boolean,
     isSelected: Boolean,
 ) {
     when (style) {
@@ -834,7 +829,6 @@ private fun PlayerStylePreviewBackground(
                     colorScheme = scheme,
                     artwork = fluidArtwork,
                     useArtworkColors = useArtworkColors,
-                    pauseWhile = pauseShader,
                 )
             } else {
                 ShaderPreviewStaticFallback(scheme = scheme)

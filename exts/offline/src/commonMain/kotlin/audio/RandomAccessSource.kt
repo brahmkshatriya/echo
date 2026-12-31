@@ -8,6 +8,10 @@ interface RandomAccessSource : AutoCloseable {
     /** Total file length in bytes, or `-1L` if unknown. */
     val size: Long
 
+    /** Optional pre-parsed last Ogg granule position supplied by host header/tail slicing. */
+    val precomputedOggTailGranule: Long?
+        get() = null
+
     /**
      * Reads up to [length] bytes starting at [offset].
      * Returns fewer bytes (or an empty array) when EOF is reached.

@@ -9,6 +9,7 @@ import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.guessAudioMimeType
 import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
 import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import kotlin.io.encoding.Base64
 import kotlin.js.ExperimentalWasmJsInterop
@@ -22,6 +23,7 @@ internal fun registerWebLaunchQueueConsumer(
     extensions: ExtensionComponent,
     playbackBridge: ExtensionPlaybackBridge,
     session: PlayerSession,
+    activityStatus: AppActivityStatusController,
 ) {
     val activeAudioBlobUrls = mutableListOf<String>()
     val pendingAudio = mutableListOf<LocalAudioFile>()
@@ -30,14 +32,20 @@ internal fun registerWebLaunchQueueConsumer(
         maxBytes = MAX_WEB_LAUNCH_FILE_BYTES,
         onExtensionFile = { fileName, base64 ->
             scope.launch {
-                val bytes = runCatching { Base64.decode(base64) }.getOrNull() ?: return@launch
-                extensions.installFromBytes(fileName, bytes)
-                    .onSuccess { loaded ->
-                        extensions.postMessage("echo", "Installed ${loaded.joinToString { it.name }}")
-                    }
-                    .onFailure { err ->
-                        extensions.postMessage("echo", "Install failed: ${err.message ?: fileName}")
-                    }
+                val token = activityStatus.beginExtensionInstall(
+                    label = fileName,
+                    stage = "Installing…",
+                    isActive = true,
+                )
+                val result = try {
+                    val bytes = runCatching { Base64.decode(base64) }.getOrNull() ?: return@launch
+                    extensions.installFromBytes(fileName, bytes)
+                } finally {
+                    token.finish()
+                }
+                result.onFailure { err ->
+                    extensions.postMessage("echo", "Install failed: ${err.message ?: fileName}")
+                }
             }
         },
         onAudioFile = { fileName, mimeType, blobUrl ->

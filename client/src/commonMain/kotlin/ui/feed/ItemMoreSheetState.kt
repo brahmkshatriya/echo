@@ -15,7 +15,6 @@ import dev.brahmkshatriya.echo.app.extensions.EchoExtensionHandle
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
-import dev.brahmkshatriya.echo.app.extensions.NativeItemAction
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.QueueSource
 import dev.brahmkshatriya.echo.models.ActionContext
@@ -24,17 +23,18 @@ import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.Capability
+import dev.brahmkshatriya.echo.models.CategoryColor
 import dev.brahmkshatriya.echo.models.CustomActionSpec
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.MediaList
 import dev.brahmkshatriya.echo.models.Playability
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Polymorphic target rendered by [ItemMoreBottomSheet]: a [MediaItem], a browseable
- * [StandardFeedItem.Category], or a dynamic [FeedRef].
+ * [FeedItem.Category], or a dynamic [FeedRef].
  */
 @Immutable
 internal sealed interface MoreSheetTarget {
@@ -56,7 +56,7 @@ internal sealed interface MoreSheetTarget {
     ) : MoreSheetTarget
 
     data class Category(
-        val category: StandardFeedItem.Category,
+        val category: FeedItem.Category,
     ) : MoreSheetTarget
 
     data class Feed(
@@ -161,16 +161,6 @@ internal class ItemMoreSheetController(
         }
     }
 
-    val matchingNativeItemActions: List<NativeItemAction> by derivedStateOf {
-        val providers = extension?.nativeArtifacts?.itemActionProviders.orEmpty()
-        if (providers.isEmpty()) {
-            emptyList()
-        } else {
-            val context = buildTargetActionContext(currentTarget)
-            providers.flatMap { provider -> provider(context) }
-        }
-    }
-
     fun updateCallbacks(
         onMessage: (String) -> Unit,
         onError: (Throwable, String, (() -> Unit)?) -> Unit,
@@ -204,14 +194,25 @@ internal class ItemMoreSheetController(
     val accentImage: ImageSource?
         get() = when (val t = currentTarget) {
             is MoreSheetTarget.Media -> t.item.cover
-            is MoreSheetTarget.Category -> t.category.image ?: t.category.feed?.cover
+            is MoreSheetTarget.Category -> t.category.image?.source ?: t.category.feed?.cover
             is MoreSheetTarget.Feed -> t.accentImage ?: t.ref.cover
         }
 
     val accentHexColor: String?
         get() = when (val t = currentTarget) {
-            is MoreSheetTarget.Category -> t.category.backgroundColor
+            is MoreSheetTarget.Category -> (t.category.backgroundColor as? CategoryColor.Custom)?.hex
             is MoreSheetTarget.Feed -> t.accentHexColor
+            is MoreSheetTarget.Media -> null
+        }
+
+    val feedAccentSeedKey: String?
+        get() = when (val t = currentTarget) {
+            is MoreSheetTarget.Category -> if (t.category.backgroundColor is CategoryColor.Auto) {
+                "${t.category.id}:${t.category.title}"
+            } else {
+                null
+            }
+            is MoreSheetTarget.Feed -> t.accentSeedKey
             is MoreSheetTarget.Media -> null
         }
 
@@ -486,7 +487,7 @@ internal class ItemMoreSheetController(
             subtitle = subtitle,
             accentImage = accentImage,
             accentHexColor = accentHexColor,
-            accentSeedKey = accentSeedKey,
+            accentSeedKey = feedAccentSeedKey,
         ),
     )
 
@@ -507,7 +508,7 @@ internal class ItemMoreSheetController(
             subtitle = subtitle,
             accentImage = accentImage,
             accentHexColor = accentHexColor,
-            accentSeedKey = accentSeedKey,
+            accentSeedKey = feedAccentSeedKey,
         ),
     )
 
@@ -619,7 +620,7 @@ private fun resolveMediaCapabilities(
 }
 
 private fun resolveCategoryCapabilities(
-    category: StandardFeedItem.Category,
+    category: FeedItem.Category,
     caps: Set<Capability>,
 ): ItemMoreCapabilities {
     val feed = category.feed
@@ -672,28 +673,6 @@ internal fun matchingActionTargets(target: MoreSheetTarget): Set<ActionTarget> =
             is Radio -> ActionTarget.Radio
         }
         if (target.fromPlayer) setOf(ActionTarget.Player, primary) else setOf(primary)
-    }
-}
-
-internal fun buildTargetActionContext(target: MoreSheetTarget): ActionContext = when (target) {
-    is MoreSheetTarget.Category -> ActionContext(
-        target = ActionTarget.Category,
-        category = target.category,
-        feedRef = target.category.feed,
-    )
-    is MoreSheetTarget.Feed -> ActionContext(
-        target = ActionTarget.Feed,
-        feedRef = target.ref,
-    )
-    is MoreSheetTarget.Media -> {
-        val resolvedTarget = when (target.item) {
-            is Track -> ActionTarget.Track
-            is Album -> ActionTarget.Album
-            is Artist -> ActionTarget.Artist
-            is Playlist -> ActionTarget.Playlist
-            is Radio -> ActionTarget.Radio
-        }
-        ActionContext(target = resolvedTarget, item = target.item)
     }
 }
 

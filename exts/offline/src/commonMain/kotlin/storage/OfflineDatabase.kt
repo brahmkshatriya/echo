@@ -1,414 +1,745 @@
 package dev.brahmkshatriya.echo.offline.storage
 
-import dev.brahmkshatriya.echo.models.Chapter
-import dev.brahmkshatriya.echo.models.PartialDate
-import dev.brahmkshatriya.echo.models.ReplayGain
+import dev.brahmkshatriya.echo.dsl.EchoDatabase
+import dev.brahmkshatriya.echo.dsl.EchoStorage
+import dev.brahmkshatriya.echo.dsl.write
+import dev.brahmkshatriya.echo.models.DbFilter
+import dev.brahmkshatriya.echo.models.DbOrderBy
+import dev.brahmkshatriya.echo.models.DbQuery
+import dev.brahmkshatriya.echo.models.DbSchema
+import dev.brahmkshatriya.echo.models.DbValue
+import dev.brahmkshatriya.echo.models.dbRow
+import dev.brahmkshatriya.echo.models.dbSchema
+import dev.brahmkshatriya.echo.models.getLong
+import dev.brahmkshatriya.echo.models.getString
+import dev.brahmkshatriya.echo.models.getStringOrNull
 import dev.brahmkshatriya.echo.offline.CachedArtistImage
+import dev.brahmkshatriya.echo.offline.CachedOnlineCover
 import dev.brahmkshatriya.echo.offline.IndexedAlbum
 import dev.brahmkshatriya.echo.offline.IndexedArtist
-import dev.brahmkshatriya.echo.offline.IndexedArtistRef
 import dev.brahmkshatriya.echo.offline.IndexedGenreSummary
 import dev.brahmkshatriya.echo.offline.IndexedOriginSummary
 import dev.brahmkshatriya.echo.offline.IndexedPlaylist
 import dev.brahmkshatriya.echo.offline.IndexedTrack
 import dev.brahmkshatriya.echo.offline.MusicRoot
-import dev.brahmkshatriya.echo.offline.audio.EchoOriginMetadata
-import dev.brahmkshatriya.echo.offline.audio.fnv1a64Hex
-import dev.brahmkshatriya.echo.offline.extractWebFsaaRootId
-import dev.brahmkshatriya.kmpstorage.KmpStorage
-import dev.brahmkshatriya.kmpstorage.KmpStorageArea
-import dev.brahmkshatriya.kmpstorage.db.KmpDatabase
-import dev.brahmkshatriya.kmpstorage.db.KmpDbConfigBuilder
-import dev.brahmkshatriya.kmpstorage.db.KmpDbDowngradePolicy
-import dev.brahmkshatriya.kmpstorage.db.KmpDbRow
-import dev.brahmkshatriya.kmpstorage.db.KmpDbSortOrder
-import dev.brahmkshatriya.kmpstorage.db.KmpDbWriteSession
-import dev.brahmkshatriya.kmpstorage.db.openDatabase
-import kotlin.concurrent.atomics.AtomicLong
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import kotlin.random.Random
+import kotlin.time.Clock
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
-import kotlin.time.Clock
 
-private val OfflineDbJson = Json {
+private val OfflineStoreJson = Json {
     ignoreUnknownKeys = true
     encodeDefaults = false
 }
 
 internal fun offlineNowMs(): Long = Clock.System.now().toEpochMilliseconds()
 
+private const val DB_NAME = "offline_library"
+private const val TABLE_KV = "kv"
+private const val TABLE_ROOTS = "roots"
+private const val TABLE_TRACKS = "tracks"
+private const val TABLE_ALBUMS = "albums"
+private const val TABLE_ARTISTS = "artists"
+private const val TABLE_PLAYLISTS = "playlists"
+private const val TABLE_LIKES = "likes"
+private const val TABLE_ARTIST_IMAGES = "artist_images"
+private const val TABLE_ONLINE_COVERS = "online_covers"
+private const val TABLE_PLAY_HISTORY = "play_history"
+
+private val OFFLINE_DB_SCHEMA: DbSchema = dbSchema(version = 2) {
+    table(TABLE_KV) {
+        text("k")
+        text("v")
+        primaryKey("k")
+    }
+    table(TABLE_ROOTS) {
+        text("id")
+        integer("added_at_ms")
+        text("payload_json")
+        primaryKey("id")
+        index("idx_roots_added", "added_at_ms")
+    }
+    table(TABLE_TRACKS) {
+        text("id")
+        text("root_id")
+        text("sort_title")
+        text("album_id", nullable = true)
+        text("payload_json")
+        text("title_lower")
+        text("artist_lower")
+        text("search_text")
+        integer("added_at_ms")
+        boolean("has_lyrics")
+        primaryKey("id")
+        index("idx_tracks_root", "root_id")
+        index("idx_tracks_album", "album_id")
+        index("idx_tracks_sort", "sort_title")
+        index("idx_tracks_title_lower", "title_lower")
+        index("idx_tracks_added", "added_at_ms")
+        index("idx_tracks_lyrics", "has_lyrics")
+    }
+    table(TABLE_ALBUMS) {
+        text("id")
+        text("sort_title")
+        text("payload_json")
+        text("search_text")
+        primaryKey("id")
+        index("idx_albums_sort", "sort_title")
+    }
+    table(TABLE_ARTISTS) {
+        text("id")
+        text("sort_name")
+        text("payload_json")
+        text("search_text")
+        primaryKey("id")
+        index("idx_artists_sort", "sort_name")
+    }
+    table(TABLE_PLAYLISTS) {
+        text("id")
+        integer("updated_at_ms")
+        text("payload_json")
+        primaryKey("id")
+        index("idx_playlists_updated", "updated_at_ms")
+    }
+    table(TABLE_LIKES) {
+        text("track_id")
+        integer("liked_at_ms")
+        primaryKey("track_id")
+        index("idx_likes_time", "liked_at_ms")
+    }
+    table(TABLE_ARTIST_IMAGES) {
+        text("artist_id")
+        text("payload_json")
+        primaryKey("artist_id")
+    }
+    table(TABLE_ONLINE_COVERS) {
+        text("target_key")
+        text("payload_json")
+        primaryKey("target_key")
+    }
+    table(TABLE_PLAY_HISTORY) {
+        text("track_id")
+        integer("last_played_ms")
+        integer("play_count")
+        primaryKey("track_id")
+        index("idx_history_last_played", "last_played_ms")
+    }
+}
+
 /**
- * Persistent local-library index backed by `kmpstorage-db` (OS SQLite on native/Android/JVM/iOS,
- * IndexedDB on Web). Stores folder roots, incrementally scanned tracks, materialized albums and
- * artists, user playlists, and liked track IDs.
+ * Persistent local-library index backed directly by Echo's host-provided SQLite database
+ * ([EchoStorage.openDatabase]), with lazy in-memory caching for fast repeated reads.
  */
-@OptIn(ExperimentalAtomicApi::class)
 class OfflineDatabase(
-    private val storage: KmpStorage,
+    private val storage: EchoStorage,
 ) {
-    private val openLock = Mutex()
-    private val cacheLock = Mutex()
-    private val playlistIdCounter = AtomicLong(0L)
-    private var db: KmpDatabase? = null
+    private val lock = Mutex()
+    private var db: EchoDatabase? = null
+    private var playlistCounter = 0L
 
-    private var cacheVersion: Long = 0L
-    private var cachedTracks: List<IndexedTrack>? = null
-    private var cachedTracksById: Map<String, IndexedTrack>? = null
-    private var cachedAlbums: List<IndexedAlbum>? = null
-    private var cachedAlbumsById: Map<String, IndexedAlbum>? = null
-    private var cachedArtists: List<IndexedArtist>? = null
-    private var cachedArtistsById: Map<String, IndexedArtist>? = null
+    private var rootsLoaded = false
+    private val roots = linkedMapOf<String, MusicRoot>()
 
-    private suspend fun invalidateCatalogCache() {
-        cacheLock.withLock {
-            cacheVersion++
-            cachedTracks = null
-            cachedTracksById = null
-            cachedAlbums = null
-            cachedAlbumsById = null
-            cachedArtists = null
-            cachedArtistsById = null
-        }
-    }
+    private var catalogLoaded = false
+    private val tracksMap = linkedMapOf<String, IndexedTrack>()
+    private var sortedTracksCache: List<IndexedTrack>? = null
+    private var tracksByIdCache: Map<String, IndexedTrack>? = null
+    private var tracksByCoverKeyCache: Map<String, IndexedTrack>? = null
+    private var albums: List<IndexedAlbum> = emptyList()
+    private var albumsById: Map<String, IndexedAlbum> = emptyMap()
+    private var artists: List<IndexedArtist> = emptyList()
+    private var artistsById: Map<String, IndexedArtist> = emptyMap()
 
-    private suspend fun invalidateAggregatesCache() {
-        cacheLock.withLock {
-            cacheVersion++
-            cachedAlbums = null
-            cachedAlbumsById = null
-            cachedArtists = null
-            cachedArtistsById = null
-        }
-    }
+    private var playlistsLoaded = false
+    private val playlists = linkedMapOf<String, IndexedPlaylist>()
 
-    private suspend fun ensureDb(): KmpDatabase = openLock.withLock {
-        val existing = db
-        if (existing != null && !existing.isClosed) return existing
-        val opened = storage.openDatabase(
-            name = DB_NAME,
-            area = KmpStorageArea.Persistent,
-            configure = ::configureSchema,
-        )
-        db = opened
-        opened
-    }
+    private var likedLoaded = false
+    private val likedOrder = mutableListOf<String>()
+    private val likedSet = hashSetOf<String>()
+
+    private var artistImagesLoaded = false
+    private val artistImages = linkedMapOf<String, CachedArtistImage>()
+
+    private var onlineCoversLoaded = false
+    private val onlineCovers = linkedMapOf<String, CachedOnlineCover>()
+
+    private var historyLoaded = false
+    private val recentPlayedIds = mutableListOf<String>()
+    private val playCounts = linkedMapOf<String, Long>()
+
+    private val kvMap = linkedMapOf<String, String>()
+    private val kvMissing = hashSetOf<String>()
 
     suspend fun close() {
-        invalidateCatalogCache()
-        val toClose = openLock.withLock {
-            val current = db
-            db = null
-            current
+        val locked = lock.tryLock()
+        val toClose = try {
+            db.also { db = null }
+        } finally {
+            if (locked) lock.unlock()
         }
-        toClose?.close()
+        runCatchingNonCancellation { toClose?.close() }
+    }
+
+    // ---- Key-value metadata ----
+
+    suspend fun getMeta(key: String): String? = lock.withLock {
+        kvMap[key]?.let { return@withLock it }
+        if (key in kvMissing) return@withLock null
+        val loaded = ensureDbLocked().get(TABLE_KV, DbValue.Text(key))?.getStringOrNull("v")
+        if (loaded != null) {
+            kvMap[key] = loaded
+        } else {
+            kvMissing += key
+        }
+        loaded
+    }
+
+    suspend fun putMeta(key: String, value: String) = lock.withLock {
+        ensureDbLocked().write {
+            put(TABLE_KV) {
+                text("k", key)
+                text("v", value)
+            }
+        }
+        kvMap[key] = value
+        kvMissing.remove(key)
     }
 
     // ---- Roots ----
 
-    suspend fun listRoots(): List<MusicRoot> = ensureDb().read {
-        query("roots") { orderBy("added_at_ms", KmpDbSortOrder.Asc) }.map(::rowToRoot)
+    suspend fun listRoots(): List<MusicRoot> = lock.withLock {
+        ensureRootsLocked()
+        roots.values.sortedBy { it.addedAtMs }
     }
 
-    suspend fun upsertRoot(root: MusicRoot) {
-        ensureDb().write {
-            put("roots") {
-                "root_id" to root.id
-                "label" to root.label
-                "uri" to root.uri
-                "enabled" to root.enabled
-                "added_at_ms" to root.addedAtMs
-                "last_scanned_at_ms" to root.lastScannedAtMs
+    suspend fun upsertRoot(root: MusicRoot) = lock.withLock {
+        ensureRootsLocked()
+        ensureDbLocked().write {
+            put(TABLE_ROOTS, toRootRow(root))
+        }
+        roots[root.id] = root
+    }
+
+    suspend fun updateRootScanTimestamp(rootId: String, scannedAtMs: Long) = lock.withLock {
+        ensureRootsLocked()
+        val existing = roots[rootId] ?: return@withLock
+        val updated = existing.copy(lastScannedAtMs = scannedAtMs)
+        ensureDbLocked().write {
+            put(TABLE_ROOTS, toRootRow(updated))
+        }
+        roots[rootId] = updated
+    }
+
+    suspend fun deleteRoot(rootId: String) = lock.withLock {
+        ensureRootsLocked()
+        ensureLikedLocked()
+        ensurePlaylistsLocked()
+        val database = ensureDbLocked()
+        val rootFilter = DbFilter.Eq("root_id", DbValue.Text(rootId))
+        val removedIds = database.query(
+            DbQuery(
+                table = TABLE_TRACKS,
+                columns = listOf("id"),
+                filter = rootFilter,
+            ),
+        ).mapTo(hashSetOf()) { it.getString("id") }
+        val modifiedPlaylists = computeModifiedPlaylistsLocked(removedIds)
+        database.write {
+            deleteByKey(TABLE_ROOTS, rootId)
+            deleteWhere(TABLE_TRACKS, rootFilter)
+            if (removedIds.isNotEmpty()) {
+                deleteByKeys(TABLE_LIKES, removedIds.map(DbValue::Text))
+            }
+            for (playlist in modifiedPlaylists) {
+                put(TABLE_PLAYLISTS, toPlaylistRow(playlist))
             }
         }
-    }
-
-    suspend fun updateRootScanTimestamp(rootId: String, scannedAtMs: Long) {
-        ensureDb().write {
-            updateByKey("roots", rootId) {
-                "last_scanned_at_ms" to scannedAtMs
-            }
+        roots.remove(rootId)
+        if (catalogLoaded) {
+            val toRemove = tracksMap.values.filter { it.rootId == rootId || it.id in removedIds }.map { it.id }
+            for (id in toRemove) tracksMap.remove(id)
+            invalidateTrackCachesLocked()
         }
-    }
-
-    suspend fun deleteRoot(rootId: String) {
-        ensureDb().write {
-            val removedIds = query("tracks") {
-                where { "root_id" eq rootId }
-            }.mapTo(hashSetOf()) { it.getString("track_id") }
-            deleteByKey("roots", rootId)
-            deleteWhere("tracks") { "root_id" eq rootId }
-            pruneOrphanedTrackReferencesLocked(removedIds)
-        }
-        invalidateCatalogCache()
+        pruneTrackRefsLocked(removedIds)
     }
 
     // ---- Tracks / Incremental Scan ----
 
-    suspend fun loadAllTracks(): List<IndexedTrack> {
-        val readVersion = cacheLock.withLock {
-            cachedTracks?.let { return it }
-            cacheVersion
-        }
-        val loaded = ensureDb().read {
-            query("tracks") { orderBy("sort_title", KmpDbSortOrder.Asc) }.map(::rowToTrack)
-        }
-        val byId = loaded.associateBy { it.id }
-        cacheLock.withLock {
-            if (cacheVersion == readVersion) {
-                cachedTracks = loaded
-                cachedTracksById = byId
-            }
-        }
-        return loaded
+    suspend fun loadAllTracks(): List<IndexedTrack> = lock.withLock {
+        ensureCatalogLocked()
+        sortedTracksLocked()
     }
 
-    suspend fun loadTracksById(): Map<String, IndexedTrack> {
-        cacheLock.withLock {
-            cachedTracksById?.let { return it }
-        }
-        val loaded = loadAllTracks()
-        return cacheLock.withLock { cachedTracksById } ?: loaded.associateBy { it.id }
+    suspend fun loadTracksById(): Map<String, IndexedTrack> = lock.withLock {
+        ensureCatalogLocked()
+        tracksByIdLocked()
     }
 
-    suspend fun getTrack(trackId: String): IndexedTrack? {
-        cacheLock.withLock {
-            cachedTracksById?.let { return it[trackId] }
+    suspend fun getTrack(trackId: String): IndexedTrack? = lock.withLock {
+        if (!catalogLoaded) {
+            return@withLock getSingleByIdLocked(TABLE_TRACKS, trackId, IndexedTrack.serializer())
         }
-        return ensureDb().read {
-            get("tracks", trackId)?.let(::rowToTrack)
-        }
+        tracksMap[trackId]
     }
 
-    suspend fun getTracksByIds(ids: Collection<String>): Map<String, IndexedTrack> {
-        if (ids.isEmpty()) return emptyMap()
-        cacheLock.withLock {
-            cachedTracksById?.let { map ->
-                val result = linkedMapOf<String, IndexedTrack>()
-                for (id in ids) {
-                    map[id]?.let { result[id] = it }
-                }
-                return result
-            }
+    suspend fun getTracksByIds(ids: Collection<String>): Map<String, IndexedTrack> = lock.withLock {
+        if (ids.isEmpty()) return@withLock emptyMap()
+        if (!catalogLoaded) {
+            return@withLock getByIdsLocked(TABLE_TRACKS, ids, IndexedTrack.serializer(), IndexedTrack::id)
         }
-        return ensureDb().read {
-            val result = linkedMapOf<String, IndexedTrack>()
+        buildMap(ids.size) {
             for (id in ids) {
-                get("tracks", id)?.let { result[id] = rowToTrack(it) }
+                tracksMap[id]?.let { put(id, it) }
             }
-            result
         }
     }
 
-    suspend fun trackCount(): Long {
-        cacheLock.withLock {
-            cachedTracks?.let { return it.size.toLong() }
+    suspend fun findTrackByCoverKey(coverKey: String): IndexedTrack? = lock.withLock {
+        if (coverKey.isBlank()) return@withLock null
+        if (catalogLoaded) {
+            return@withLock tracksByCoverKeyLocked()[coverKey]
         }
-        return ensureDb().count("tracks")
+        val rows = ensureDbLocked().query(
+            DbQuery(
+                table = TABLE_TRACKS,
+                columns = listOf("payload_json"),
+                filter = DbFilter.Contains("payload_json", coverKey, ignoreCase = false),
+                limit = 8,
+            ),
+        )
+        rows.firstNotNullOfOrNull { row ->
+            decodePayload(row, IndexedTrack.serializer())?.takeIf { it.coverKey == coverKey }
+        }
+    }
+
+    suspend fun hasMissingTrackCoverKeys(existingCoverKeys: Set<String>): Boolean = lock.withLock {
+        if (catalogLoaded) {
+            return@withLock tracksMap.values.any { it.coverKey != null && it.coverKey !in existingCoverKeys }
+        }
+        val nonNullCoverFilter = DbFilter.Contains("payload_json", "\"coverKey\":\"", ignoreCase = false)
+        val database = ensureDbLocked()
+        if (existingCoverKeys.isEmpty()) {
+            return@withLock database.query(
+                DbQuery(
+                    table = TABLE_TRACKS,
+                    columns = listOf("payload_json"),
+                    filter = nonNullCoverFilter,
+                    limit = 1,
+                ),
+            ).any { decodePayload(it, IndexedTrack.serializer())?.coverKey != null }
+        }
+        if (hasMissingCoverInTableLocked(database, TABLE_ALBUMS, nonNullCoverFilter, IndexedAlbum.serializer(), existingCoverKeys) { it.coverKey }) {
+            return@withLock true
+        }
+        hasMissingCoverInTableLocked(database, TABLE_TRACKS, nonNullCoverFilter, IndexedTrack.serializer(), existingCoverKeys) { it.coverKey }
+    }
+
+    suspend fun isCatalogLoaded(): Boolean = lock.withLock { catalogLoaded }
+
+    suspend fun trackCount(): Long = lock.withLock {
+        if (!catalogLoaded) return@withLock ensureDbLocked().count(TABLE_TRACKS)
+        tracksMap.size.toLong()
+    }
+
+    suspend fun albumCount(): Long = lock.withLock {
+        if (!catalogLoaded) return@withLock ensureDbLocked().count(TABLE_ALBUMS)
+        albums.size.toLong()
+    }
+
+    suspend fun artistCount(): Long = lock.withLock {
+        if (!catalogLoaded) return@withLock ensureDbLocked().count(TABLE_ARTISTS)
+        artists.size.toLong()
+    }
+
+    suspend fun countTracksByRoot(): Map<String, Int> = lock.withLock {
+        if (!catalogLoaded) {
+            ensureRootsLocked()
+            val database = ensureDbLocked()
+            val counts = linkedMapOf<String, Int>()
+            for (rootId in roots.keys) {
+                val n = database.count(TABLE_TRACKS, DbFilter.Eq("root_id", DbValue.Text(rootId))).toInt()
+                if (n > 0) counts[rootId] = n
+            }
+            return@withLock counts
+        }
+        tracksMap.values.groupingBy { it.rootId }.eachCount()
+    }
+
+    suspend fun loadTracksPage(
+        offset: Int,
+        limit: Int,
+        sortBy: String = "title",
+        ascending: Boolean = true,
+    ): Pair<List<IndexedTrack>, Long> = lock.withLock {
+        if (!catalogLoaded) {
+            val sortColumn = if (sortBy == "added") "added_at_ms" else "sort_title"
+            return@withLock queryTracksPageLocked(offset, limit, sortColumn, ascending, filter = null)
+        }
+        val base = if (sortBy == "added") {
+            sortedTracksLocked().sortedBy { it.addedAtMs }
+        } else {
+            sortedTracksLocked()
+        }
+        val ordered = if (ascending) base else base.asReversed()
+        ordered.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(1)) to ordered.size.toLong()
+    }
+
+    suspend fun loadTracksByRootPage(
+        rootId: String,
+        offset: Int,
+        limit: Int = CATALOG_PAGE_SIZE,
+    ): Pair<List<IndexedTrack>, Long> = lock.withLock {
+        if (!catalogLoaded) {
+            return@withLock queryTracksPageLocked(
+                offset = offset,
+                limit = limit,
+                sortColumn = "sort_title",
+                ascending = true,
+                filter = DbFilter.Eq("root_id", DbValue.Text(rootId)),
+            )
+        }
+        val matching = sortedTracksLocked().filter { it.rootId == rootId }
+        matching.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(1)) to matching.size.toLong()
+    }
+
+    suspend fun findTracksByTitleArtist(
+        title: String,
+        artist: String?,
+        requireLyrics: Boolean = true,
+        limit: Int = 10,
+    ): List<IndexedTrack> = lock.withLock {
+        val normalizedTitle = title.trim().lowercase()
+        if (normalizedTitle.isEmpty()) return@withLock emptyList()
+        val normalizedArtist = artist?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val boundedLimit = limit.coerceIn(1, 50)
+        if (!catalogLoaded) {
+            return@withLock queryTracksByTitleArtistLocked(
+                titleLower = normalizedTitle,
+                artistLower = normalizedArtist,
+                requireLyrics = requireLyrics,
+                limit = boundedLimit,
+            )
+        }
+        sortedTracksLocked()
+            .asSequence()
+            .filter { track ->
+                (!requireLyrics || track.hasEmbeddedLyrics || track.sidecarLrcPath != null) &&
+                    track.title.trim().lowercase() == normalizedTitle &&
+                    (normalizedArtist == null || track.artistNames.lowercase().contains(normalizedArtist))
+            }
+            .take(boundedLimit)
+            .toList()
+    }
+
+    suspend fun searchTracksPage(
+        query: String,
+        offset: Int,
+        limit: Int,
+        ascending: Boolean = true,
+    ): Pair<List<IndexedTrack>, Long> = lock.withLock {
+        val tokens = tokenizeSearchQuery(query)
+        if (!catalogLoaded) {
+            return@withLock queryTracksPageLocked(
+                offset = offset,
+                limit = limit,
+                sortColumn = "sort_title",
+                ascending = ascending,
+                filter = buildSearchFilter(tokens),
+            )
+        }
+        val filtered = if (tokens.isEmpty()) {
+            sortedTracksLocked()
+        } else {
+            sortedTracksLocked().filter { t -> tokens.all { t.searchText.contains(it) } }
+        }
+        val ordered = if (ascending) filtered else filtered.asReversed()
+        ordered.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(1)) to ordered.size.toLong()
+    }
+
+    suspend fun searchAlbumsPage(
+        query: String,
+        offset: Int,
+        limit: Int,
+        ascending: Boolean = true,
+    ): Pair<List<IndexedAlbum>, Long> = lock.withLock {
+        val tokens = tokenizeSearchQuery(query)
+        if (!catalogLoaded) {
+            return@withLock queryAlbumsPageLocked(
+                offset = offset,
+                limit = limit,
+                ascending = ascending,
+                filter = buildSearchFilter(tokens),
+            )
+        }
+        val filtered = if (tokens.isEmpty()) {
+            albums
+        } else {
+            albums.filter { a -> tokens.all { a.searchText.contains(it) } }
+        }
+        val ordered = if (ascending) filtered else filtered.asReversed()
+        ordered.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(1)) to ordered.size.toLong()
+    }
+
+    suspend fun searchArtistsPage(
+        query: String,
+        offset: Int,
+        limit: Int,
+        ascending: Boolean = true,
+    ): Pair<List<IndexedArtist>, Long> = lock.withLock {
+        val tokens = tokenizeSearchQuery(query)
+        if (!catalogLoaded) {
+            return@withLock queryArtistsPageLocked(
+                offset = offset,
+                limit = limit,
+                ascending = ascending,
+                filter = buildSearchFilter(tokens),
+            )
+        }
+        val filtered = if (tokens.isEmpty()) {
+            artists
+        } else {
+            artists.filter { a -> tokens.all { a.searchText.contains(it) } }
+        }
+        val ordered = if (ascending) filtered else filtered.asReversed()
+        ordered.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(1)) to ordered.size.toLong()
+    }
+
+    suspend fun loadAlbumsPage(
+        offset: Int,
+        limit: Int,
+        ascending: Boolean = true,
+    ): Pair<List<IndexedAlbum>, Long> = lock.withLock {
+        if (!catalogLoaded) {
+            return@withLock queryAlbumsPageLocked(offset, limit, ascending, filter = null)
+        }
+        val ordered = if (ascending) albums else albums.asReversed()
+        ordered.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(1)) to ordered.size.toLong()
+    }
+
+    suspend fun loadArtistsPage(
+        offset: Int,
+        limit: Int,
+        ascending: Boolean = true,
+    ): Pair<List<IndexedArtist>, Long> = lock.withLock {
+        if (!catalogLoaded) {
+            return@withLock queryArtistsPageLocked(offset, limit, ascending, filter = null)
+        }
+        val ordered = if (ascending) artists else artists.asReversed()
+        ordered.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(1)) to ordered.size.toLong()
+    }
+
+    /**
+     * Incrementally persists newly parsed tracks mid-scan without rebuilding album/artist
+     * aggregates yet, so interrupted scans retain already-indexed files on resume.
+     */
+    suspend fun upsertScannedTracks(upsertedTracks: List<IndexedTrack>) = lock.withLock {
+        if (upsertedTracks.isEmpty()) return@withLock
+        applyCatalogDeltaLocked(
+            upsertedTracks = upsertedTracks,
+            removedTrackIds = emptyList(),
+            albums = emptyList(),
+            artists = emptyList(),
+            replaceAggregates = false,
+            modifiedPlaylists = emptyList(),
+        )
+        if (catalogLoaded) {
+            for (track in upsertedTracks) tracksMap[track.id] = track
+            invalidateTrackCachesLocked()
+        }
     }
 
     suspend fun replaceIndexedCatalog(
         upsertedTracks: List<IndexedTrack>,
-        removedTrackIds: Collection<String>,
+        removedTrackIds: List<String>,
         albums: List<IndexedAlbum>,
         artists: List<IndexedArtist>,
-    ) {
-        val removedSet = if (removedTrackIds is Set<String>) removedTrackIds else removedTrackIds.toHashSet()
-        ensureDb().write {
-            for (removedId in removedSet) {
-                deleteByKey("tracks", removedId)
-            }
-            if (removedSet.isNotEmpty()) {
-                pruneOrphanedTrackReferencesLocked(removedSet)
-            }
-            for (track in upsertedTracks) {
-                putTrackLocked(track)
-            }
-            clear("albums")
-            for (album in albums) {
-                putAlbumLocked(album)
-            }
-            clear("artists")
-            for (artist in artists) {
-                putArtistLocked(artist)
-            }
+    ) = lock.withLock {
+        val removed = removedTrackIds.toHashSet()
+        val sortedAlbums = albums.sortedBy { it.sortTitle }
+        val sortedArtists = artists.sortedBy { it.sortName }
+        val modifiedPlaylists = if (removed.isNotEmpty()) {
+            ensureLikedLocked()
+            ensurePlaylistsLocked()
+            computeModifiedPlaylistsLocked(removed)
+        } else {
+            emptyList()
         }
-        invalidateCatalogCache()
+        applyCatalogDeltaLocked(
+            upsertedTracks = upsertedTracks,
+            removedTrackIds = removedTrackIds,
+            albums = sortedAlbums,
+            artists = sortedArtists,
+            replaceAggregates = true,
+            modifiedPlaylists = modifiedPlaylists,
+        )
+        if (removed.isNotEmpty()) {
+            pruneTrackRefsLocked(removed)
+        }
+        if (catalogLoaded) {
+            for (id in removed) tracksMap.remove(id)
+            for (track in upsertedTracks) tracksMap[track.id] = track
+            invalidateTrackCachesLocked()
+            updateAggregatesInMemoryLocked(sortedAlbums, sortedArtists)
+        }
     }
 
     suspend fun rebuildAggregatesOnly(
         albums: List<IndexedAlbum>,
         artists: List<IndexedArtist>,
-    ) {
-        ensureDb().write {
-            clear("albums")
-            for (album in albums) putAlbumLocked(album)
-            clear("artists")
-            for (artist in artists) putArtistLocked(artist)
-        }
-        invalidateAggregatesCache()
-    }
-
-    private suspend fun KmpDbWriteSession.pruneOrphanedTrackReferencesLocked(removedSet: Set<String>) {
-        if (removedSet.isEmpty()) return
-        for (id in removedSet) {
-            deleteByKey("liked_tracks", id)
-        }
-        val entries = query("playlist_tracks") {
-            orderBy("position", KmpDbSortOrder.Asc)
-        }
-        val keptByPlaylist = linkedMapOf<String, MutableList<Pair<String, Long>>>()
-        val dirtyPlaylists = hashSetOf<String>()
-        for (row in entries) {
-            val playlistId = row.getString("playlist_id")
-            val trackId = row.getString("track_id")
-            if (trackId in removedSet) {
-                dirtyPlaylists += playlistId
-            } else {
-                val addedAt = row.getLong("added_at_ms")
-                keptByPlaylist.getOrPut(playlistId) { mutableListOf() } += trackId to addedAt
-            }
-        }
-        for (playlistId in dirtyPlaylists) {
-            deleteWhere("playlist_tracks") { "playlist_id" eq playlistId }
-            val kept = keptByPlaylist[playlistId].orEmpty()
-            for (idx in kept.indices) {
-                val (trackId, addedAt) = kept[idx]
-                put("playlist_tracks") {
-                    "playlist_id" to playlistId
-                    "position" to idx.toLong()
-                    "track_id" to trackId
-                    "added_at_ms" to addedAt
-                }
-            }
+    ) = lock.withLock {
+        val sortedAlbums = albums.sortedBy { it.sortTitle }
+        val sortedArtists = artists.sortedBy { it.sortName }
+        applyCatalogDeltaLocked(
+            upsertedTracks = emptyList(),
+            removedTrackIds = emptyList(),
+            albums = sortedAlbums,
+            artists = sortedArtists,
+            replaceAggregates = true,
+            modifiedPlaylists = emptyList(),
+        )
+        if (catalogLoaded) {
+            updateAggregatesInMemoryLocked(sortedAlbums, sortedArtists)
         }
     }
 
     // ---- Albums & Artists ----
 
-    suspend fun loadAllAlbums(): List<IndexedAlbum> {
-        val readVersion = cacheLock.withLock {
-            cachedAlbums?.let { return it }
-            cacheVersion
-        }
-        val loaded = ensureDb().read {
-            query("albums") { orderBy("sort_title", KmpDbSortOrder.Asc) }.map(::rowToAlbum)
-        }
-        val byId = loaded.associateBy { it.id }
-        cacheLock.withLock {
-            if (cacheVersion == readVersion) {
-                cachedAlbums = loaded
-                cachedAlbumsById = byId
-            }
-        }
-        return loaded
+    suspend fun loadAllAlbums(): List<IndexedAlbum> = lock.withLock {
+        ensureCatalogLocked()
+        albums
     }
 
-    suspend fun loadAlbumsById(): Map<String, IndexedAlbum> {
-        cacheLock.withLock {
-            cachedAlbumsById?.let { return it }
-        }
-        val loaded = loadAllAlbums()
-        return cacheLock.withLock {
-            cachedAlbumsById ?: loaded.associateBy { it.id }
-        }
+    suspend fun loadAlbumsById(): Map<String, IndexedAlbum> = lock.withLock {
+        ensureCatalogLocked()
+        albumsById
     }
 
-    suspend fun getAlbum(albumId: String): IndexedAlbum? {
-        cacheLock.withLock {
-            cachedAlbumsById?.let { return it[albumId] }
+    suspend fun getAlbum(albumId: String): IndexedAlbum? = lock.withLock {
+        if (!catalogLoaded) {
+            return@withLock getSingleByIdLocked(TABLE_ALBUMS, albumId, IndexedAlbum.serializer())
         }
-        return ensureDb().read {
-            get("albums", albumId)?.let(::rowToAlbum)
-        }
+        albumsById[albumId]
     }
 
-    suspend fun loadAlbumTracks(albumId: String): List<IndexedTrack> {
-        cacheLock.withLock {
-            cachedTracks?.let { all ->
-                return all.filter { it.albumId == albumId }.sortedWith(
-                    compareBy<IndexedTrack> { it.discNumber ?: 0 }
-                        .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-                        .thenBy { it.sortTitle },
-                )
-            }
+    suspend fun getAlbumsByIds(ids: Collection<String>): Map<String, IndexedAlbum> = lock.withLock {
+        if (ids.isEmpty()) return@withLock emptyMap()
+        if (!catalogLoaded) {
+            return@withLock getByIdsLocked(TABLE_ALBUMS, ids, IndexedAlbum.serializer(), IndexedAlbum::id)
         }
-        return ensureDb().read {
-            query("tracks") {
-                where { "album_id" eq albumId }
-                orderBy("disc_number", KmpDbSortOrder.Asc)
-                orderBy("track_number", KmpDbSortOrder.Asc)
-                orderBy("sort_title", KmpDbSortOrder.Asc)
-            }.map(::rowToTrack)
-        }
-    }
-
-    suspend fun loadAllArtists(): List<IndexedArtist> {
-        val readVersion = cacheLock.withLock {
-            cachedArtists?.let { return it }
-            cacheVersion
-        }
-        val loaded = ensureDb().read {
-            query("artists") { orderBy("sort_name", KmpDbSortOrder.Asc) }.map(::rowToArtist)
-        }
-        val byId = loaded.associateBy { it.id }
-        cacheLock.withLock {
-            if (cacheVersion == readVersion) {
-                cachedArtists = loaded
-                cachedArtistsById = byId
-            }
-        }
-        return loaded
-    }
-
-    suspend fun loadArtistsById(): Map<String, IndexedArtist> {
-        cacheLock.withLock {
-            cachedArtistsById?.let { return it }
-        }
-        val loaded = loadAllArtists()
-        return cacheLock.withLock {
-            cachedArtistsById ?: loaded.associateBy { it.id }
-        }
-    }
-
-    suspend fun getArtist(artistId: String): IndexedArtist? {
-        cacheLock.withLock {
-            cachedArtistsById?.let { return it[artistId] }
-        }
-        return ensureDb().read {
-            get("artists", artistId)?.let(::rowToArtist)
-        }
-    }
-
-    // ---- Cached Artist Portraits ----
-
-    suspend fun loadAllArtistImages(): Map<String, CachedArtistImage> = ensureDb().read {
-        query("artist_images") {}.associate { row ->
-            val entry = rowToArtistImage(row)
-            entry.artistId to entry
-        }
-    }
-
-    suspend fun upsertArtistImage(entry: CachedArtistImage) {
-        ensureDb().write {
-            put("artist_images") {
-                "artist_id" to entry.artistId
-                "artist_name" to entry.artistName
-                "image_url" to entry.imageUrl
-                "cover_key" to entry.coverKey
-                "fetched_at_ms" to entry.fetchedAtMs
+        buildMap(ids.size) {
+            for (id in ids) {
+                albumsById[id]?.let { put(id, it) }
             }
         }
     }
 
-    suspend fun clearArtistImages() {
-        ensureDb().write {
-            clear("artist_images")
+    suspend fun loadAlbumTracks(albumId: String): List<IndexedTrack> = lock.withLock {
+        val rawTracks = if (!catalogLoaded) {
+            ensureDbLocked().query(
+                DbQuery(
+                    table = TABLE_TRACKS,
+                    columns = listOf("payload_json"),
+                    filter = DbFilter.Eq("album_id", DbValue.Text(albumId)),
+                    orderBy = listOf(DbOrderBy("sort_title", ascending = true)),
+                ),
+            ).mapNotNull { decodePayload(it, IndexedTrack.serializer()) }
+        } else {
+            tracksMap.values.filter { it.albumId == albumId }
+        }
+        rawTracks.sortedWith(
+            compareBy<IndexedTrack> { it.discNumber ?: 0 }
+                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
+                .thenBy { it.sortTitle },
+        )
+    }
+
+    suspend fun loadAllArtists(): List<IndexedArtist> = lock.withLock {
+        ensureCatalogLocked()
+        artists
+    }
+
+    suspend fun loadArtistsById(): Map<String, IndexedArtist> = lock.withLock {
+        ensureCatalogLocked()
+        artistsById
+    }
+
+    suspend fun getArtist(artistId: String): IndexedArtist? = lock.withLock {
+        if (!catalogLoaded) {
+            return@withLock getSingleByIdLocked(TABLE_ARTISTS, artistId, IndexedArtist.serializer())
+        }
+        artistsById[artistId]
+    }
+
+    suspend fun getArtistsByIds(ids: Collection<String>): Map<String, IndexedArtist> = lock.withLock {
+        if (ids.isEmpty()) return@withLock emptyMap()
+        if (!catalogLoaded) {
+            return@withLock getByIdsLocked(TABLE_ARTISTS, ids, IndexedArtist.serializer(), IndexedArtist::id)
+        }
+        buildMap(ids.size) {
+            for (id in ids) {
+                artistsById[id]?.let { put(id, it) }
+            }
         }
     }
+
+    // ---- Artist Images ----
+
+    suspend fun loadAllArtistImages(): Map<String, CachedArtistImage> = lock.withLock {
+        ensureArtistImagesLocked()
+        artistImages.toMap()
+    }
+
+    suspend fun upsertArtistImage(entry: CachedArtistImage) = lock.withLock {
+        ensureArtistImagesLocked()
+        val encoded = OfflineStoreJson.encodeToString(CachedArtistImage.serializer(), entry)
+        ensureDbLocked().write {
+            put(TABLE_ARTIST_IMAGES) {
+                text("artist_id", entry.artistId)
+                text("payload_json", encoded)
+            }
+        }
+        artistImages[entry.artistId] = entry
+    }
+
+    suspend fun clearArtistImages() = lock.withLock {
+        ensureDbLocked().write {
+            clear(TABLE_ARTIST_IMAGES)
+        }
+        artistImages.clear()
+        artistImagesLoaded = true
+    }
+
+    // ---- Online Album & Track Covers ----
+
+    suspend fun loadAllOnlineCovers(): Map<String, CachedOnlineCover> = lock.withLock {
+        ensureOnlineCoversLocked()
+        onlineCovers.toMap()
+    }
+
+    suspend fun upsertOnlineCover(entry: CachedOnlineCover) = lock.withLock {
+        ensureOnlineCoversLocked()
+        val encoded = OfflineStoreJson.encodeToString(CachedOnlineCover.serializer(), entry)
+        ensureDbLocked().write {
+            put(TABLE_ONLINE_COVERS) {
+                text("target_key", entry.targetKey)
+                text("payload_json", encoded)
+            }
+        }
+        onlineCovers[entry.targetKey] = entry
+    }
+
+    suspend fun clearOnlineCovers() = lock.withLock {
+        ensureDbLocked().write {
+            clear(TABLE_ONLINE_COVERS)
+        }
+        onlineCovers.clear()
+        onlineCoversLoaded = true
+    }
+
+    // ---- Taxonomies ----
 
     data class LibraryTaxonomies(
         val genres: List<IndexedGenreSummary>,
@@ -420,479 +751,649 @@ class OfflineDatabase(
 
     // ---- Likes ----
 
-    suspend fun isTrackLiked(trackId: String): Boolean = ensureDb().read {
-        get("liked_tracks", trackId) != null
+    suspend fun isTrackLiked(trackId: String): Boolean = lock.withLock {
+        ensureLikedLocked()
+        trackId in likedSet
     }
 
-    suspend fun setTrackLiked(trackId: String, liked: Boolean) {
+    suspend fun setTrackLiked(trackId: String, liked: Boolean) = lock.withLock {
+        ensureLikedLocked()
+        val changed = if (liked) {
+            likedSet.add(trackId).also { if (it) likedOrder.add(0, trackId) }
+        } else {
+            likedSet.remove(trackId).also { if (it) likedOrder.remove(trackId) }
+        }
+        if (!changed) return@withLock
         val now = offlineNowMs()
-        ensureDb().write {
+        ensureDbLocked().write {
             if (liked) {
-                put("liked_tracks") {
-                    "track_id" to trackId
-                    "liked_at_ms" to now
+                put(TABLE_LIKES) {
+                    text("track_id", trackId)
+                    int64("liked_at_ms", now)
                 }
             } else {
-                deleteByKey("liked_tracks", trackId)
+                deleteByKey(TABLE_LIKES, trackId)
             }
         }
     }
 
-    suspend fun listLikedTrackIds(): List<String> = ensureDb().read {
-        query("liked_tracks") {
-            orderBy("liked_at_ms", KmpDbSortOrder.Desc)
-        }.map { it.getString("track_id") }
+    suspend fun listLikedTrackIds(): List<String> = lock.withLock {
+        ensureLikedLocked()
+        likedOrder.toList()
     }
 
     // ---- Playlists ----
 
-    suspend fun listPlaylists(): List<IndexedPlaylist> = ensureDb().read {
-        val headers = query("playlists") { orderBy("updated_at_ms", KmpDbSortOrder.Desc) }
-        if (headers.isEmpty()) return@read emptyList()
-        val membersByPlaylist = linkedMapOf<String, MutableList<String>>()
-        val allMembers = query("playlist_tracks") { orderBy("position", KmpDbSortOrder.Asc) }
-        for (row in allMembers) {
-            val playlistId = row.getString("playlist_id")
-            val trackId = row.getString("track_id")
-            membersByPlaylist.getOrPut(playlistId) { mutableListOf() } += trackId
-        }
-        headers.map { row ->
-            val id = row.getString("playlist_id")
-            IndexedPlaylist(
-                id = id,
-                title = row.getString("title"),
-                description = row.getStringOrNull("description"),
-                createdAtMs = row.getLong("created_at_ms"),
-                updatedAtMs = row.getLong("updated_at_ms"),
-                trackIds = membersByPlaylist[id].orEmpty(),
-            )
-        }
+    suspend fun listPlaylists(): List<IndexedPlaylist> = lock.withLock {
+        ensurePlaylistsLocked()
+        playlists.values.sortedByDescending { it.updatedAtMs }
     }
 
-    suspend fun getPlaylist(playlistId: String): IndexedPlaylist? = ensureDb().read {
-        val row = get("playlists", playlistId) ?: return@read null
-        val members = query("playlist_tracks") {
-            where { "playlist_id" eq playlistId }
-            orderBy("position", KmpDbSortOrder.Asc)
-        }.map { it.getString("track_id") }
-        IndexedPlaylist(
-            id = playlistId,
-            title = row.getString("title"),
-            description = row.getStringOrNull("description"),
-            createdAtMs = row.getLong("created_at_ms"),
-            updatedAtMs = row.getLong("updated_at_ms"),
-            trackIds = members,
+    suspend fun getPlaylist(playlistId: String): IndexedPlaylist? = lock.withLock {
+        ensurePlaylistsLocked()
+        playlists[playlistId]
+    }
+
+    suspend fun createPlaylist(title: String, description: String?): IndexedPlaylist = lock.withLock {
+        ensurePlaylistsLocked()
+        val now = offlineNowMs()
+        val id = "pl_${now.toString(36)}_${(++playlistCounter).toString(36)}_${Random.nextInt(1000, 9999)}"
+        val created = IndexedPlaylist(
+            id = id,
+            title = title.trim().ifEmpty { "Untitled Playlist" },
+            description = description?.trim()?.takeIf(String::isNotEmpty),
+            createdAtMs = now,
+            updatedAtMs = now,
+            trackIds = emptyList(),
         )
+        ensureDbLocked().write {
+            put(TABLE_PLAYLISTS, toPlaylistRow(created))
+        }
+        playlists[id] = created
+        created
     }
 
-    suspend fun createPlaylist(title: String, description: String?): IndexedPlaylist {
+    suspend fun updatePlaylistMetadata(playlistId: String, title: String, description: String?) = lock.withLock {
+        ensurePlaylistsLocked()
+        val existing = playlists[playlistId] ?: return@withLock
+        val updated = existing.copy(
+            title = title.trim().ifEmpty { existing.title },
+            description = description?.trim()?.takeIf(String::isNotEmpty),
+            updatedAtMs = offlineNowMs(),
+        )
+        ensureDbLocked().write {
+            put(TABLE_PLAYLISTS, toPlaylistRow(updated))
+        }
+        playlists[playlistId] = updated
+    }
+
+    suspend fun deletePlaylist(playlistId: String) = lock.withLock {
+        ensurePlaylistsLocked()
+        if (playlists.remove(playlistId) == null) return@withLock
+        ensureDbLocked().write {
+            deleteByKey(TABLE_PLAYLISTS, playlistId)
+        }
+    }
+
+    suspend fun replacePlaylistTracks(playlistId: String, trackIds: List<String>) = lock.withLock {
+        ensurePlaylistsLocked()
+        val existing = playlists[playlistId] ?: return@withLock
+        val updated = existing.copy(
+            trackIds = trackIds,
+            updatedAtMs = offlineNowMs(),
+        )
+        ensureDbLocked().write {
+            put(TABLE_PLAYLISTS, toPlaylistRow(updated))
+        }
+        playlists[playlistId] = updated
+    }
+
+    // ---- Play History ----
+
+    suspend fun recordPlay(trackId: String) = lock.withLock {
+        ensureHistoryLocked()
         val now = offlineNowMs()
-        val cleanTitle = title.trim()
-        val cleanDescription = description?.trim()?.takeIf { it.isNotEmpty() }
-        val seq = playlistIdCounter.addAndFetch(1L)
-        val salt = Random.nextLong()
-        val id = "pl_${fnv1a64Hex("$cleanTitle:$now:$seq:$salt")}"
-        ensureDb().write {
-            put("playlists") {
-                "playlist_id" to id
-                "title" to cleanTitle
-                "description" to cleanDescription
-                "created_at_ms" to now
-                "updated_at_ms" to now
+        recentPlayedIds.remove(trackId)
+        recentPlayedIds.add(0, trackId)
+        while (recentPlayedIds.size > MAX_RECENT_HISTORY) {
+            recentPlayedIds.removeAt(recentPlayedIds.lastIndex)
+        }
+        val nextCount = (playCounts[trackId] ?: 0L) + 1L
+        playCounts[trackId] = nextCount
+        ensureDbLocked().write {
+            put(TABLE_PLAY_HISTORY) {
+                text("track_id", trackId)
+                int64("last_played_ms", now)
+                int64("play_count", nextCount)
             }
         }
-        return IndexedPlaylist(id, cleanTitle, cleanDescription, now, now, emptyList())
     }
 
-    suspend fun updatePlaylistMetadata(playlistId: String, title: String, description: String?) {
-        val now = offlineNowMs()
-        ensureDb().write {
-            updateByKey("playlists", playlistId) {
-                "title" to title.trim()
-                "description" to description?.trim()?.takeIf { it.isNotEmpty() }
-                "updated_at_ms" to now
+    suspend fun recentTrackIds(limit: Int): List<String> = lock.withLock {
+        ensureHistoryLocked()
+        recentPlayedIds.take(limit)
+    }
+
+    suspend fun topTrackCounts(limit: Int): List<Pair<String, Long>> = lock.withLock {
+        ensureHistoryLocked()
+        playCounts.entries
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { it.key to it.value }
+    }
+
+    // ---- Internal Database & Cache Helpers ----
+
+    private suspend fun ensureDbLocked(): EchoDatabase {
+        db?.let { return it }
+        val opened = storage.openDatabase(
+            name = DB_NAME,
+            schema = OFFLINE_DB_SCHEMA,
+        )
+        db = opened
+        return opened
+    }
+
+    private suspend fun ensureRootsLocked() {
+        if (rootsLoaded) return
+        val rows = ensureDbLocked().query(
+            DbQuery(
+                table = TABLE_ROOTS,
+                columns = listOf("payload_json"),
+                orderBy = listOf(DbOrderBy("added_at_ms", ascending = true)),
+            ),
+        )
+        roots.clear()
+        for (row in rows) {
+            decodePayload(row, MusicRoot.serializer())?.let { roots[it.id] = it }
+        }
+        rootsLoaded = true
+    }
+
+    private suspend fun ensureCatalogLocked() {
+        if (catalogLoaded) return
+        val database = ensureDbLocked()
+        val loadedTracks = loadAllPagesLocked(database, TABLE_TRACKS, "sort_title", IndexedTrack.serializer())
+        val loadedAlbums = loadAllPagesLocked(database, TABLE_ALBUMS, "sort_title", IndexedAlbum.serializer())
+        val loadedArtists = loadAllPagesLocked(database, TABLE_ARTISTS, "sort_name", IndexedArtist.serializer())
+        updateCatalogInMemoryLocked(
+            nextTracks = loadedTracks,
+            nextAlbums = loadedAlbums,
+            nextArtists = loadedArtists,
+        )
+        catalogLoaded = true
+    }
+
+    private suspend fun ensurePlaylistsLocked() {
+        if (playlistsLoaded) return
+        val rows = ensureDbLocked().query(
+            DbQuery(
+                table = TABLE_PLAYLISTS,
+                columns = listOf("payload_json"),
+                orderBy = listOf(DbOrderBy("updated_at_ms", ascending = false)),
+            ),
+        )
+        playlists.clear()
+        for (row in rows) {
+            decodePayload(row, IndexedPlaylist.serializer())?.let { playlists[it.id] = it }
+        }
+        playlistsLoaded = true
+    }
+
+    private suspend fun ensureLikedLocked() {
+        if (likedLoaded) return
+        val rows = ensureDbLocked().query(
+            DbQuery(
+                table = TABLE_LIKES,
+                columns = listOf("track_id"),
+                orderBy = listOf(DbOrderBy("liked_at_ms", ascending = false)),
+            ),
+        )
+        likedOrder.clear()
+        likedSet.clear()
+        for (row in rows) {
+            val id = row.getString("track_id")
+            if (likedSet.add(id)) likedOrder += id
+        }
+        likedLoaded = true
+    }
+
+    private suspend fun ensureArtistImagesLocked() {
+        if (artistImagesLoaded) return
+        val rows = ensureDbLocked().query(
+            DbQuery(
+                table = TABLE_ARTIST_IMAGES,
+                columns = listOf("payload_json"),
+            ),
+        )
+        artistImages.clear()
+        for (row in rows) {
+            decodePayload(row, CachedArtistImage.serializer())?.let { artistImages[it.artistId] = it }
+        }
+        artistImagesLoaded = true
+    }
+
+    private suspend fun ensureOnlineCoversLocked() {
+        if (onlineCoversLoaded) return
+        val rows = ensureDbLocked().query(
+            DbQuery(
+                table = TABLE_ONLINE_COVERS,
+                columns = listOf("payload_json"),
+            ),
+        )
+        onlineCovers.clear()
+        for (row in rows) {
+            decodePayload(row, CachedOnlineCover.serializer())?.let { onlineCovers[it.targetKey] = it }
+        }
+        onlineCoversLoaded = true
+    }
+
+    private suspend fun ensureHistoryLocked() {
+        if (historyLoaded) return
+        val database = ensureDbLocked()
+        val recentRows = database.query(
+            DbQuery(
+                table = TABLE_PLAY_HISTORY,
+                columns = listOf("track_id"),
+                orderBy = listOf(DbOrderBy("last_played_ms", ascending = false)),
+                limit = MAX_RECENT_HISTORY,
+            ),
+        )
+        val countRows = database.query(
+            DbQuery(
+                table = TABLE_PLAY_HISTORY,
+                columns = listOf("track_id", "play_count"),
+            ),
+        )
+        recentPlayedIds.clear()
+        for (row in recentRows) {
+            recentPlayedIds += row.getString("track_id")
+        }
+        playCounts.clear()
+        for (row in countRows) {
+            playCounts[row.getString("track_id")] = row.getLong("play_count")
+        }
+        historyLoaded = true
+    }
+
+    private suspend fun <T> getSingleByIdLocked(
+        table: String,
+        id: String,
+        serializer: KSerializer<T>,
+    ): T? {
+        val row = ensureDbLocked().get(table, DbValue.Text(id)) ?: return null
+        return decodePayload(row, serializer)
+    }
+
+    private suspend fun <T> getByIdsLocked(
+        table: String,
+        ids: Collection<String>,
+        serializer: KSerializer<T>,
+        idOf: (T) -> String,
+    ): Map<String, T> {
+        val database = ensureDbLocked()
+        val result = linkedMapOf<String, T>()
+        for (chunk in ids.distinct().chunked(LOOKUP_CHUNK_SIZE)) {
+            val rows = database.getByKeys(table, chunk.map(DbValue::Text))
+            for (row in rows) {
+                decodePayload(row, serializer)?.let { item -> result[idOf(item)] = item }
             }
         }
+        return result
     }
 
-    suspend fun deletePlaylist(playlistId: String) {
-        ensureDb().write {
-            deleteByKey("playlists", playlistId)
-            deleteWhere("playlist_tracks") { "playlist_id" eq playlistId }
+    private suspend fun <T> loadAllPagesLocked(
+        database: EchoDatabase,
+        table: String,
+        sortColumn: String,
+        serializer: KSerializer<T>,
+    ): List<T> {
+        val result = mutableListOf<T>()
+        var offset = 0
+        while (true) {
+            val rows = database.query(
+                DbQuery(
+                    table = table,
+                    columns = listOf("payload_json"),
+                    orderBy = listOf(DbOrderBy(sortColumn, ascending = true)),
+                    limit = CATALOG_BULK_PAGE_SIZE,
+                    offset = offset,
+                ),
+            )
+            if (rows.isEmpty()) break
+            for (row in rows) {
+                decodePayload(row, serializer)?.let { result += it }
+            }
+            if (rows.size < CATALOG_BULK_PAGE_SIZE) break
+            offset += rows.size
         }
+        return result
     }
 
-    suspend fun replacePlaylistTracks(playlistId: String, trackIds: List<String>) {
-        val now = offlineNowMs()
-        ensureDb().write {
-            deleteWhere("playlist_tracks") { "playlist_id" eq playlistId }
-            for (index in trackIds.indices) {
-                put("playlist_tracks") {
-                    "playlist_id" to playlistId
-                    "position" to index.toLong()
-                    "track_id" to trackIds[index]
-                    "added_at_ms" to now
+    private suspend fun queryTracksPageLocked(
+        offset: Int,
+        limit: Int,
+        sortColumn: String,
+        ascending: Boolean,
+        filter: DbFilter?,
+    ): Pair<List<IndexedTrack>, Long> = queryTablePageLocked(
+        table = TABLE_TRACKS,
+        sortColumn = sortColumn,
+        offset = offset,
+        limit = limit,
+        ascending = ascending,
+        filter = filter,
+        serializer = IndexedTrack.serializer(),
+    )
+
+    private suspend fun queryAlbumsPageLocked(
+        offset: Int,
+        limit: Int,
+        ascending: Boolean,
+        filter: DbFilter?,
+    ): Pair<List<IndexedAlbum>, Long> = queryTablePageLocked(
+        table = TABLE_ALBUMS,
+        sortColumn = "sort_title",
+        offset = offset,
+        limit = limit,
+        ascending = ascending,
+        filter = filter,
+        serializer = IndexedAlbum.serializer(),
+    )
+
+    private suspend fun queryArtistsPageLocked(
+        offset: Int,
+        limit: Int,
+        ascending: Boolean,
+        filter: DbFilter?,
+    ): Pair<List<IndexedArtist>, Long> = queryTablePageLocked(
+        table = TABLE_ARTISTS,
+        sortColumn = "sort_name",
+        offset = offset,
+        limit = limit,
+        ascending = ascending,
+        filter = filter,
+        serializer = IndexedArtist.serializer(),
+    )
+
+    private suspend fun <T> queryTablePageLocked(
+        table: String,
+        sortColumn: String,
+        offset: Int,
+        limit: Int,
+        ascending: Boolean,
+        filter: DbFilter?,
+        serializer: KSerializer<T>,
+    ): Pair<List<T>, Long> {
+        val page = ensureDbLocked().queryPage(
+            DbQuery(
+                table = table,
+                columns = listOf("payload_json"),
+                filter = filter,
+                orderBy = listOf(DbOrderBy(sortColumn, ascending = ascending)),
+                limit = limit.coerceAtLeast(1),
+                offset = offset.coerceAtLeast(0),
+            ),
+        )
+        val items = page.rows.mapNotNull { decodePayload(it, serializer) }
+        return items to page.totalCount
+    }
+
+    private suspend fun queryTracksByTitleArtistLocked(
+        titleLower: String,
+        artistLower: String?,
+        requireLyrics: Boolean,
+        limit: Int,
+    ): List<IndexedTrack> {
+        val predicates = buildList {
+            add(DbFilter.Eq("title_lower", DbValue.Text(titleLower)))
+            if (requireLyrics) {
+                add(DbFilter.Eq("has_lyrics", DbValue.Bool(true)))
+            }
+            if (artistLower != null) {
+                add(DbFilter.Contains("artist_lower", artistLower, ignoreCase = true))
+            }
+        }
+        val filter = if (predicates.size == 1) predicates[0] else DbFilter.And(predicates)
+        return ensureDbLocked().query(
+            DbQuery(
+                table = TABLE_TRACKS,
+                columns = listOf("payload_json"),
+                filter = filter,
+                limit = limit,
+            ),
+        ).mapNotNull { decodePayload(it, IndexedTrack.serializer()) }
+    }
+
+    private suspend fun applyCatalogDeltaLocked(
+        upsertedTracks: List<IndexedTrack>,
+        removedTrackIds: List<String>,
+        albums: List<IndexedAlbum>,
+        artists: List<IndexedArtist>,
+        replaceAggregates: Boolean,
+        modifiedPlaylists: List<IndexedPlaylist>,
+    ) {
+        ensureDbLocked().write {
+            if (removedTrackIds.isNotEmpty()) {
+                val removedKeys = removedTrackIds.map(DbValue::Text)
+                deleteByKeys(TABLE_TRACKS, removedKeys)
+                deleteByKeys(TABLE_LIKES, removedKeys)
+            }
+            if (upsertedTracks.isNotEmpty()) {
+                putAll(TABLE_TRACKS, upsertedTracks.map(::toTrackRow))
+            }
+            if (replaceAggregates) {
+                clear(TABLE_ALBUMS)
+                clear(TABLE_ARTISTS)
+                if (albums.isNotEmpty()) {
+                    putAll(TABLE_ALBUMS, albums.map(::toAlbumRow))
+                }
+                if (artists.isNotEmpty()) {
+                    putAll(TABLE_ARTISTS, artists.map(::toArtistRow))
                 }
             }
-            updateByKey("playlists", playlistId) {
-                "updated_at_ms" to now
+            for (playlist in modifiedPlaylists) {
+                put(TABLE_PLAYLISTS, toPlaylistRow(playlist))
             }
         }
     }
 
-    // ---- Serialization helpers ----
-
-    private suspend fun KmpDbWriteSession.putTrackLocked(track: IndexedTrack) {
-        put("tracks") {
-            "track_id" to track.id
-            "root_id" to track.rootId
-            "relative_path" to track.relativePath
-            "folder_path" to track.folderPath
-            "play_uri" to track.playUri
-            "file_size" to track.fileSize
-            "mtime_ms" to track.mtimeMs
-            "title" to track.title
-            "sort_title" to track.sortTitle
-            "album_id" to track.albumId
-            "album_title" to track.albumTitle
-            "artist_names" to track.artistNames
-            "artists_json" to OfflineDbJson.encodeToString(ListSerializer(IndexedArtistRef.serializer()), track.artists)
-            "album_artists_json" to OfflineDbJson.encodeToString(ListSerializer(IndexedArtistRef.serializer()), track.albumArtists)
-            "genres_json" to OfflineDbJson.encodeToString(ListSerializer(String.serializer()), track.genres)
-            "track_number" to track.trackNumber?.toLong()
-            "disc_number" to track.discNumber?.toLong()
-            "year" to track.year?.toLong()
-            "release_date_json" to track.releaseDate?.let { OfflineDbJson.encodeToString(PartialDate.serializer(), it) }
-            "duration_ms" to track.durationMs
-            "bitrate_kbps" to track.bitrateKbps?.toLong()
-            "sample_rate_hz" to track.sampleRateHz?.toLong()
-            "bit_depth" to track.bitDepth?.toLong()
-            "codec" to track.codec
-            "mime_type" to track.mimeType
-            "cover_key" to track.coverKey
-            "folder_cover_uri" to track.folderCoverUri
-            "has_embedded_lyrics" to track.hasEmbeddedLyrics
-            "sidecar_lrc_path" to track.sidecarLrcPath
-            "sidecar_lrc_uri" to track.sidecarLrcUri
-            "replay_gain_json" to track.replayGain?.let { OfflineDbJson.encodeToString(ReplayGain.serializer(), it) }
-            "chapters_json" to track.chapters.takeIf { it.isNotEmpty() }?.let {
-                OfflineDbJson.encodeToString(ListSerializer(Chapter.serializer()), it)
+    private suspend fun <T> hasMissingCoverInTableLocked(
+        database: EchoDatabase,
+        table: String,
+        filter: DbFilter,
+        serializer: KSerializer<T>,
+        existingCoverKeys: Set<String>,
+        extractCoverKey: (T) -> String?,
+    ): Boolean {
+        var offset = 0
+        while (true) {
+            val rows = database.query(
+                DbQuery(
+                    table = table,
+                    columns = listOf("payload_json"),
+                    filter = filter,
+                    orderBy = listOf(DbOrderBy("sort_title", ascending = true)),
+                    limit = CATALOG_BULK_PAGE_SIZE,
+                    offset = offset,
+                ),
+            )
+            if (rows.isEmpty()) return false
+            for (row in rows) {
+                val key = decodePayload(row, serializer)?.let(extractCoverKey) ?: continue
+                if (key !in existingCoverKeys) return true
             }
-            "origin_ext_id" to track.origin?.extensionId
-            "origin_ext_name" to track.origin?.extensionName
-            "origin_json" to track.origin?.encode()
-            "added_at_ms" to track.addedAtMs
-            "search_text" to track.searchText
+            if (rows.size < CATALOG_BULK_PAGE_SIZE) return false
+            offset += rows.size
         }
     }
 
-    private suspend fun KmpDbWriteSession.putAlbumLocked(album: IndexedAlbum) {
-        put("albums") {
-            "album_id" to album.id
-            "title" to album.title
-            "sort_title" to album.sortTitle
-            "artist_names" to album.artistNames
-            "artists_json" to OfflineDbJson.encodeToString(ListSerializer(IndexedArtistRef.serializer()), album.artists)
-            "year" to album.year?.toLong()
-            "track_count" to album.trackCount.toLong()
-            "duration_ms" to album.durationMs
-            "cover_key" to album.coverKey
-            "folder_cover_uri" to album.folderCoverUri
-            "added_at_ms" to album.addedAtMs
-            "search_text" to album.searchText
+    private fun invalidateTrackCachesLocked() {
+        sortedTracksCache = null
+        tracksByIdCache = null
+        tracksByCoverKeyCache = null
+    }
+
+    private fun sortedTracksLocked(): List<IndexedTrack> {
+        sortedTracksCache?.let { return it }
+        val sorted = tracksMap.values.sortedBy { it.sortTitle }
+        sortedTracksCache = sorted
+        return sorted
+    }
+
+    private fun tracksByIdLocked(): Map<String, IndexedTrack> {
+        tracksByIdCache?.let { return it }
+        val snapshot = LinkedHashMap(tracksMap)
+        tracksByIdCache = snapshot
+        return snapshot
+    }
+
+    private fun tracksByCoverKeyLocked(): Map<String, IndexedTrack> {
+        tracksByCoverKeyCache?.let { return it }
+        val index = HashMap<String, IndexedTrack>()
+        for (track in tracksMap.values) {
+            val key = track.coverKey ?: continue
+            if (key !in index) index[key] = track
+        }
+        tracksByCoverKeyCache = index
+        return index
+    }
+
+    private fun updateCatalogInMemoryLocked(
+        nextTracks: List<IndexedTrack>,
+        nextAlbums: List<IndexedAlbum>,
+        nextArtists: List<IndexedArtist>,
+    ) {
+        tracksMap.clear()
+        for (track in nextTracks) tracksMap[track.id] = track
+        sortedTracksCache = nextTracks
+        tracksByIdCache = null
+        tracksByCoverKeyCache = null
+        updateAggregatesInMemoryLocked(nextAlbums, nextArtists)
+    }
+
+    private fun updateAggregatesInMemoryLocked(
+        nextAlbums: List<IndexedAlbum>,
+        nextArtists: List<IndexedArtist>,
+    ) {
+        albums = nextAlbums
+        albumsById = nextAlbums.associateBy { it.id }
+        artists = nextArtists
+        artistsById = nextArtists.associateBy { it.id }
+    }
+
+    private fun computeModifiedPlaylistsLocked(removedIds: Set<String>): List<IndexedPlaylist> {
+        if (removedIds.isEmpty()) return emptyList()
+        val modified = mutableListOf<IndexedPlaylist>()
+        for (pl in playlists.values) {
+            val filtered = pl.trackIds.filter { it !in removedIds }
+            if (filtered.size != pl.trackIds.size) {
+                modified += pl.copy(trackIds = filtered)
+            }
+        }
+        return modified
+    }
+
+    private fun pruneTrackRefsLocked(removedIds: Set<String>) {
+        if (removedIds.isEmpty()) return
+        likedSet.removeAll(removedIds)
+        likedOrder.removeAll(removedIds)
+        for (id in playlists.keys.toList()) {
+            val pl = playlists[id] ?: continue
+            val filtered = pl.trackIds.filter { it !in removedIds }
+            if (filtered.size != pl.trackIds.size) {
+                playlists[id] = pl.copy(trackIds = filtered)
+            }
         }
     }
 
-    private suspend fun KmpDbWriteSession.putArtistLocked(artist: IndexedArtist) {
-        put("artists") {
-            "artist_id" to artist.id
-            "name" to artist.name
-            "sort_name" to artist.sortName
-            "track_count" to artist.trackCount.toLong()
-            "album_count" to artist.albumCount.toLong()
-            "cover_key" to artist.coverKey
-            "folder_cover_uri" to artist.folderCoverUri
-            "search_text" to artist.searchText
-        }
+    // ---- Row Serialization Helpers ----
+
+    private fun toRootRow(root: MusicRoot): Map<String, DbValue> = dbRow {
+        text("id", root.id)
+        int64("added_at_ms", root.addedAtMs)
+        text("payload_json", OfflineStoreJson.encodeToString(MusicRoot.serializer(), root))
     }
 
-    private fun rowToRoot(row: KmpDbRow): MusicRoot = MusicRoot(
-        id = row.getString("root_id"),
-        label = row.getString("label"),
-        uri = row.getString("uri"),
-        enabled = row.getBoolean("enabled"),
-        addedAtMs = row.getLong("added_at_ms"),
-        lastScannedAtMs = row.getLong("last_scanned_at_ms"),
-    )
-
-    private fun rowToTrack(row: KmpDbRow): IndexedTrack = IndexedTrack(
-        id = row.getString("track_id"),
-        rootId = row.getString("root_id"),
-        relativePath = row.getString("relative_path"),
-        folderPath = row.getString("folder_path"),
-        playUri = row.getString("play_uri"),
-        fileSize = row.getLong("file_size"),
-        mtimeMs = row.getLong("mtime_ms"),
-        title = row.getString("title"),
-        sortTitle = row.getString("sort_title"),
-        albumId = row.getStringOrNull("album_id"),
-        albumTitle = row.getStringOrNull("album_title"),
-        artistNames = row.getString("artist_names"),
-        artists = decodeArtistRefs(row.getStringOrNull("artists_json")),
-        albumArtists = decodeArtistRefs(row.getStringOrNull("album_artists_json")),
-        genres = decodeStrings(row.getStringOrNull("genres_json")),
-        trackNumber = row.getLongOrNull("track_number")?.toInt(),
-        discNumber = row.getLongOrNull("disc_number")?.toInt(),
-        year = row.getLongOrNull("year")?.toInt(),
-        releaseDate = row.getStringOrNull("release_date_json")?.let {
-            runCatching { OfflineDbJson.decodeFromString(PartialDate.serializer(), it) }.getOrNull()
-        },
-        durationMs = row.getLongOrNull("duration_ms"),
-        bitrateKbps = row.getLongOrNull("bitrate_kbps")?.toInt(),
-        sampleRateHz = row.getLongOrNull("sample_rate_hz")?.toInt(),
-        bitDepth = row.getLongOrNull("bit_depth")?.toInt(),
-        codec = row.getStringOrNull("codec"),
-        mimeType = row.getStringOrNull("mime_type"),
-        coverKey = row.getStringOrNull("cover_key"),
-        folderCoverUri = row.getStringOrNull("folder_cover_uri"),
-        hasEmbeddedLyrics = row.getBoolean("has_embedded_lyrics"),
-        sidecarLrcPath = row.getStringOrNull("sidecar_lrc_path"),
-        sidecarLrcUri = row.getStringOrNull("sidecar_lrc_uri"),
-        replayGain = row.getStringOrNull("replay_gain_json")?.let {
-            runCatching { OfflineDbJson.decodeFromString(ReplayGain.serializer(), it) }.getOrNull()
-        },
-        chapters = row.getStringOrNull("chapters_json")?.let {
-            runCatching { OfflineDbJson.decodeFromString(ListSerializer(Chapter.serializer()), it) }.getOrNull()
-        }.orEmpty(),
-        origin = EchoOriginMetadata.decodeOrNull(row.getStringOrNull("origin_json")),
-        addedAtMs = row.getLong("added_at_ms"),
-        searchText = row.getString("search_text"),
-    )
-
-    private fun rowToAlbum(row: KmpDbRow): IndexedAlbum {
-        val folderCoverUri = row.getStringOrNull("folder_cover_uri")
-        return IndexedAlbum(
-            id = row.getString("album_id"),
-            title = row.getString("title"),
-            sortTitle = row.getString("sort_title"),
-            artistNames = row.getString("artist_names"),
-            artists = decodeArtistRefs(row.getStringOrNull("artists_json")),
-            year = row.getLongOrNull("year")?.toInt(),
-            trackCount = row.getLong("track_count").toInt(),
-            durationMs = row.getLong("duration_ms"),
-            coverKey = row.getStringOrNull("cover_key"),
-            folderCoverUri = folderCoverUri,
-            addedAtMs = row.getLong("added_at_ms"),
-            searchText = row.getString("search_text"),
-            coverRootId = extractWebFsaaRootId(folderCoverUri),
-        )
+    private fun toTrackRow(track: IndexedTrack): Map<String, DbValue> = dbRow {
+        text("id", track.id)
+        text("root_id", track.rootId)
+        text("sort_title", track.sortTitle)
+        text("album_id", track.albumId)
+        text("payload_json", OfflineStoreJson.encodeToString(IndexedTrack.serializer(), track))
+        text("title_lower", track.title.trim().lowercase())
+        text("artist_lower", track.artistNames.trim().lowercase())
+        text("search_text", track.searchText)
+        int64("added_at_ms", track.addedAtMs)
+        bool("has_lyrics", track.hasEmbeddedLyrics || track.sidecarLrcPath != null)
     }
 
-    private fun rowToArtist(row: KmpDbRow): IndexedArtist {
-        val folderCoverUri = row.getStringOrNull("folder_cover_uri")
-        return IndexedArtist(
-            id = row.getString("artist_id"),
-            name = row.getString("name"),
-            sortName = row.getString("sort_name"),
-            trackCount = row.getLong("track_count").toInt(),
-            albumCount = row.getLong("album_count").toInt(),
-            coverKey = row.getStringOrNull("cover_key"),
-            folderCoverUri = folderCoverUri,
-            searchText = row.getString("search_text"),
-            coverRootId = extractWebFsaaRootId(folderCoverUri),
-        )
+    private fun toAlbumRow(album: IndexedAlbum): Map<String, DbValue> = dbRow {
+        text("id", album.id)
+        text("sort_title", album.sortTitle)
+        text("payload_json", OfflineStoreJson.encodeToString(IndexedAlbum.serializer(), album))
+        text("search_text", album.searchText)
     }
 
-    private fun rowToArtistImage(row: KmpDbRow): CachedArtistImage = CachedArtistImage(
-        artistId = row.getString("artist_id"),
-        artistName = row.getString("artist_name"),
-        imageUrl = row.getStringOrNull("image_url"),
-        coverKey = row.getStringOrNull("cover_key"),
-        fetchedAtMs = row.getLong("fetched_at_ms"),
-    )
+    private fun toArtistRow(artist: IndexedArtist): Map<String, DbValue> = dbRow {
+        text("id", artist.id)
+        text("sort_name", artist.sortName)
+        text("payload_json", OfflineStoreJson.encodeToString(IndexedArtist.serializer(), artist))
+        text("search_text", artist.searchText)
+    }
 
-    private fun decodeArtistRefs(raw: String?): List<IndexedArtistRef> = raw?.let {
-        runCatching { OfflineDbJson.decodeFromString(ListSerializer(IndexedArtistRef.serializer()), it) }.getOrNull()
-    }.orEmpty()
+    private fun toPlaylistRow(playlist: IndexedPlaylist): Map<String, DbValue> = dbRow {
+        text("id", playlist.id)
+        int64("updated_at_ms", playlist.updatedAtMs)
+        text("payload_json", OfflineStoreJson.encodeToString(IndexedPlaylist.serializer(), playlist))
+    }
 
-    private fun decodeStrings(raw: String?): List<String> = raw?.let {
-        runCatching { OfflineDbJson.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull()
-    }.orEmpty()
+    private fun buildSearchFilter(tokens: List<String>): DbFilter? = when (tokens.size) {
+        0 -> null
+        1 -> DbFilter.Contains("search_text", tokens[0], ignoreCase = true)
+        else -> DbFilter.And(tokens.map { DbFilter.Contains("search_text", it, ignoreCase = true) })
+    }
+
+    private fun tokenizeSearchQuery(query: String): List<String> =
+        query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(12)
+
+    private fun <T> decodePayload(row: Map<String, DbValue>, serializer: KSerializer<T>): T? {
+        val raw = row.getStringOrNull("payload_json") ?: return null
+        return runCatchingNonCancellation { OfflineStoreJson.decodeFromString(serializer, raw) }.getOrNull()
+    }
 
     companion object {
-        private const val DB_NAME: String = "echo_offline_library"
-        private const val SCHEMA_VERSION: Int = 2
+        private const val MAX_RECENT_HISTORY = 120
+        private const val LOOKUP_CHUNK_SIZE = 250
+        private const val CATALOG_PAGE_SIZE = 250
+        private const val CATALOG_BULK_PAGE_SIZE = 1000
 
-        /**
-         * Summarizes genres (case-insensitively merged to avoid duplicate category keys) and
-         * extension origins across [tracks].
-         */
-        fun summarizeGenresAndOrigins(tracks: List<IndexedTrack>): LibraryTaxonomies {
-            val genreNames = linkedMapOf<String, String>()
-            val genreCounts = linkedMapOf<String, Int>()
+        fun summarizeGenresAndOrigins(allTracks: List<IndexedTrack>): LibraryTaxonomies {
+            val genreCounts = linkedMapOf<String, Pair<String, Int>>()
             val originCounts = linkedMapOf<String, Pair<String, Int>>()
-            val seenTrackGenres = hashSetOf<String>()
-
-            for (track in tracks) {
-                seenTrackGenres.clear()
+            for (track in allTracks) {
                 for (rawGenre in track.genres) {
-                    val trimmed = rawGenre.trim()
-                    if (trimmed.isEmpty()) continue
-                    val key = trimmed.lowercase()
-                    if (!seenTrackGenres.add(key)) continue
-                    val existingName = genreNames[key]
-                    if (existingName == null || preferGenreDisplayName(existingName, trimmed)) {
-                        genreNames[key] = trimmed
-                    }
-                    genreCounts[key] = (genreCounts[key] ?: 0) + 1
+                    val clean = rawGenre.trim()
+                    if (clean.isEmpty()) continue
+                    val key = clean.lowercase()
+                    val existing = genreCounts[key]
+                    genreCounts[key] = (existing?.first ?: clean) to ((existing?.second ?: 0) + 1)
                 }
-                val origin = track.origin ?: continue
-                val label = origin.extensionName?.takeIf { it.isNotBlank() } ?: origin.extensionId
-                val prev = originCounts[origin.extensionId]?.second ?: 0
-                originCounts[origin.extensionId] = label to (prev + 1)
+                val origin = track.origin
+                if (origin != null && origin.extensionId.isNotBlank()) {
+                    val label = origin.extensionName?.takeIf(String::isNotBlank) ?: origin.extensionId
+                    val existing = originCounts[origin.extensionId]
+                    originCounts[origin.extensionId] = (existing?.first ?: label) to ((existing?.second ?: 0) + 1)
+                }
             }
-
-            val genres = genreCounts.entries
-                .map { [key, count] -> IndexedGenreSummary(genreNames[key] ?: key, count) }
-                .sortedBy { it.name.lowercase() }
-            val origins = originCounts.entries
-                .map { IndexedOriginSummary(it.key, it.value.first, it.value.second) }
-                .sortedBy { it.extensionName.lowercase() }
-            return LibraryTaxonomies(genres = genres, origins = origins)
-        }
-
-        private fun preferGenreDisplayName(existing: String, candidate: String): Boolean {
-            val existingHasUpper = existing.any { it.isUpperCase() }
-            val candidateHasUpper = candidate.any { it.isUpperCase() }
-            val existingAllUpper = existingHasUpper && existing.none { it.isLowerCase() }
-            val candidateMixed = candidateHasUpper && candidate.any { it.isLowerCase() }
-            return (!existingHasUpper && candidateHasUpper) || (existingAllUpper && candidateMixed)
-        }
-
-        private fun configureSchema(builder: KmpDbConfigBuilder) {
-            builder.version = SCHEMA_VERSION
-            builder.downgradePolicy = KmpDbDowngradePolicy.DestructiveRecreate
-
-            builder.table("roots") {
-                text("root_id")
-                text("label")
-                text("uri")
-                boolean("enabled")
-                integer("added_at_ms")
-                integer("last_scanned_at_ms")
-                primaryKey("root_id")
-            }
-
-            builder.table("tracks") {
-                text("track_id")
-                text("root_id")
-                text("relative_path")
-                text("folder_path")
-                text("play_uri")
-                integer("file_size")
-                integer("mtime_ms")
-                text("title")
-                text("sort_title")
-                text("album_id", nullable = true)
-                text("album_title", nullable = true)
-                text("artist_names")
-                text("artists_json")
-                text("album_artists_json")
-                text("genres_json")
-                integer("track_number", nullable = true)
-                integer("disc_number", nullable = true)
-                integer("year", nullable = true)
-                text("release_date_json", nullable = true)
-                integer("duration_ms", nullable = true)
-                integer("bitrate_kbps", nullable = true)
-                integer("sample_rate_hz", nullable = true)
-                integer("bit_depth", nullable = true)
-                text("codec", nullable = true)
-                text("mime_type", nullable = true)
-                text("cover_key", nullable = true)
-                text("folder_cover_uri", nullable = true)
-                boolean("has_embedded_lyrics")
-                text("sidecar_lrc_path", nullable = true)
-                text("sidecar_lrc_uri", nullable = true)
-                text("replay_gain_json", nullable = true)
-                text("chapters_json", nullable = true)
-                text("origin_ext_id", nullable = true)
-                text("origin_ext_name", nullable = true)
-                text("origin_json", nullable = true)
-                integer("added_at_ms")
-                text("search_text")
-                primaryKey("track_id")
-                index("idx_tracks_root", "root_id")
-                index("idx_tracks_album", "album_id")
-                index("idx_tracks_added", "added_at_ms")
-                index("idx_tracks_sort", "sort_title")
-            }
-
-            builder.table("albums") {
-                text("album_id")
-                text("title")
-                text("sort_title")
-                text("artist_names")
-                text("artists_json")
-                integer("year", nullable = true)
-                integer("track_count")
-                integer("duration_ms")
-                text("cover_key", nullable = true)
-                text("folder_cover_uri", nullable = true)
-                integer("added_at_ms")
-                text("search_text")
-                primaryKey("album_id")
-                index("idx_albums_sort", "sort_title")
-                index("idx_albums_added", "added_at_ms")
-            }
-
-            builder.table("artists") {
-                text("artist_id")
-                text("name")
-                text("sort_name")
-                integer("track_count")
-                integer("album_count")
-                text("cover_key", nullable = true)
-                text("folder_cover_uri", nullable = true)
-                text("search_text")
-                primaryKey("artist_id")
-                index("idx_artists_sort", "sort_name")
-            }
-
-            builder.table("playlists") {
-                text("playlist_id")
-                text("title")
-                text("description", nullable = true)
-                integer("created_at_ms")
-                integer("updated_at_ms")
-                primaryKey("playlist_id")
-                index("idx_playlists_updated", "updated_at_ms")
-            }
-
-            builder.table("playlist_tracks") {
-                text("playlist_id")
-                integer("position")
-                text("track_id")
-                integer("added_at_ms")
-                primaryKey("playlist_id", "position")
-                index("idx_playlist_tracks_track", "track_id")
-            }
-
-            builder.table("liked_tracks") {
-                text("track_id")
-                integer("liked_at_ms")
-                primaryKey("track_id")
-                index("idx_liked_tracks_time", "liked_at_ms")
-            }
-
-            builder.table("artist_images") {
-                text("artist_id")
-                text("artist_name")
-                text("image_url", nullable = true)
-                text("cover_key", nullable = true)
-                integer("fetched_at_ms")
-                primaryKey("artist_id")
-            }
+            return LibraryTaxonomies(
+                genres = genreCounts.values
+                    .map { [name, count] -> IndexedGenreSummary(name, count) }
+                    .sortedWith(compareByDescending<IndexedGenreSummary> { it.trackCount }.thenBy { it.name.lowercase() }),
+                origins = originCounts.entries
+                    .map { [id, pair] -> IndexedOriginSummary(id, pair.first, pair.second) }
+                    .sortedByDescending { it.trackCount },
+            )
         }
     }
 }

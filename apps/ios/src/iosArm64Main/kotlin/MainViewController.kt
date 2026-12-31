@@ -21,12 +21,13 @@ import dev.brahmkshatriya.echo.app.playback.LocalAudioFile
 import dev.brahmkshatriya.echo.app.playback.guessAudioMimeType
 import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
 import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
+import dev.brahmkshatriya.echo.app.ui.LocalAppActivityStatus
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoKeyStroke
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.shortcuts.LocalEchoShortcutController
-import dev.brahmkshatriya.echo.extensions.kmplayer.kmplayerBuiltInExtension
-import dev.brahmkshatriya.echo.offline.offlineBuiltInExtension
+import dev.brahmkshatriya.echo.extensions.kmplayer.driver.createKmPlayerIosDriverHost
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
@@ -75,15 +76,15 @@ class EchoApplication : AutoCloseable {
 
     private val runtime = EchoAppRuntime.create(
         playback = createPlaybackComponent(),
-        builtInExtensions = listOf(
-            kmplayerBuiltInExtension(),
-            offlineBuiltInExtension(),
+        inProcessDrivers = mapOf(
+            "kmplayer" to ::createKmPlayerIosDriverHost,
         ),
     )
 
     val playback: PlaybackComponent get() = runtime.playback
     val extensions: ExtensionComponent get() = runtime.extensions
     val playbackBridge: ExtensionPlaybackBridge get() = runtime.playbackBridge
+    val activityStatus = AppActivityStatusController()
 
     private val backgroundObserver = NSNotificationCenter.defaultCenter.addObserverForName(
         name = UIApplicationDidEnterBackgroundNotification,
@@ -110,7 +111,16 @@ class EchoApplication : AutoCloseable {
             if (url.startsWith("file://", ignoreCase = true)) {
                 handleIncomingFileUrl(url)
             } else {
-                extensions.handleIncomingUrl(url)
+                val result = activityStatus.runActivity("Opening link…") {
+                    extensions.handleIncomingUrl(url)
+                }
+                result.onSuccess { resolved ->
+                    if (resolved == null) {
+                        extensions.postMessage("echo", "No extension could open this link")
+                    }
+                }.onFailure { err ->
+                    extensions.postMessage("echo", err.message ?: "Could not open link")
+                }
             }
         }
     }
@@ -126,31 +136,40 @@ class EchoApplication : AutoCloseable {
         } ?: return
 
         if (EchoPackageFormat.fromFileName(copied.fileName) != null) {
-            val bytes = runCatching {
-                withContext(Dispatchers.IO) {
-                    FileSystem.SYSTEM.read(copied.destPath.toPath()) { readByteArray() }
-                }
-            }.getOrNull() ?: return
-            extensions.installFromBytes(copied.fileName, bytes)
-                .onSuccess { loaded ->
-                    extensions.postMessage("echo", "Installed ${loaded.joinToString { it.name }}")
-                }
-                .onFailure { err ->
-                    extensions.postMessage("echo", "Install failed: ${err.message}")
-                }
+            val token = activityStatus.beginExtensionInstall(
+                label = copied.fileName,
+                stage = "Reading file…",
+                isActive = true,
+            )
+            val result = try {
+                val bytes = runCatching {
+                    withContext(Dispatchers.IO) {
+                        FileSystem.SYSTEM.read(copied.destPath.toPath()) { readByteArray() }
+                    }
+                }.getOrNull() ?: return
+                token.update(stage = "Installing…", isActive = true)
+                extensions.installFromBytes(copied.fileName, bytes)
+            } finally {
+                token.finish()
+            }
+            result.onFailure { err ->
+                extensions.postMessage("echo", "Install failed: ${err.message}")
+            }
             return
         }
         if (isPlayableAudioFile(copied.fileName)) {
-            playbackBridge.ensureReadyForPlayback()
-            playback.session.playLocalAudioFiles(
-                listOf(
-                    LocalAudioFile(
-                        uri = copied.destUri,
-                        fileName = copied.fileName,
-                        mimeType = guessAudioMimeType(copied.fileName),
+            activityStatus.runActivity("Opening audio…") {
+                playbackBridge.ensureReadyForPlayback()
+                playback.session.playLocalAudioFiles(
+                    listOf(
+                        LocalAudioFile(
+                            uri = copied.destUri,
+                            fileName = copied.fileName,
+                            mimeType = guessAudioMimeType(copied.fileName),
+                        ),
                     ),
-                ),
-            )
+                )
+            }
         }
     }
 
@@ -218,6 +237,7 @@ fun MainViewController(
             LocalExtensionPlaybackBridge provides application.playbackBridge,
             LocalWindowFullscreenControl provides fullscreenControl,
             LocalEchoShortcutController provides shortcutController,
+            LocalAppActivityStatus provides application.activityStatus,
         ) {
             IosApp()
         }

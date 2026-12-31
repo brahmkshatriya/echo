@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.AvailableExtension
 import dev.brahmkshatriya.echo.app.extensions.LinkOpenerStatus
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
+import dev.brahmkshatriya.echo.app.extensions.WasmRuntimeCompileStatus
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
 import dev.brahmkshatriya.echo.app.ui.components.CompactListHeaders
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshBox
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshState
@@ -70,6 +72,9 @@ internal fun ExtensionsPageList(
     linkOpenerStatus: LinkOpenerStatus,
     isBuildingLinkOpener: Boolean,
     onInstallOrUpdateLinkOpener: () -> Unit,
+    activeExtensionInstalls: List<AppActivityStatusController.ExtensionInstallProgress>,
+    wasmCompileStatus: WasmRuntimeCompileStatus,
+    wasmCompilingExtensionName: String?,
     updatableExtensions: List<Pair<ManagedExtension, EchoAvailableUpdate>>,
     updatingPackageIds: Set<String>,
     installedTotalCount: Int,
@@ -131,6 +136,19 @@ internal fun ExtensionsPageList(
                     item(key = "link-opener-banner", contentType = "link-opener") {
                         EchoLinkOpenerBanner(linkOpenerStatus, isBuildingLinkOpener, onInstallOrUpdateLinkOpener)
                     }
+                }
+
+                if (activeExtensionInstalls.isNotEmpty()) {
+                    extensionsInstallingSection(
+                        listState = listState,
+                        pinHeaders = pinHeaders,
+                        headerPinning = headerPinning,
+                        headerOffset = headerOffset,
+                        activeInstalls = activeExtensionInstalls,
+                        wasmCompileStatus = wasmCompileStatus,
+                        wasmCompilingExtensionName = wasmCompilingExtensionName,
+                        cardColors = cardColors,
+                    )
                 }
 
                 if (hasUpdatesGroup) {
@@ -212,6 +230,7 @@ internal fun ExtensionsPageList(
                 resetKey = listOf(
                     selectedCategory,
                     selectedNotInstalledCategory,
+                    activeExtensionInstalls.isNotEmpty(),
                     hasUpdatesGroup,
                     showAdultExtensions,
                 ),
@@ -222,6 +241,58 @@ internal fun ExtensionsPageList(
                     .padding(vertical = 4.dp),
             )
         }
+    }
+}
+
+private fun LazyListScope.extensionsInstallingSection(
+    listState: LazyListState,
+    pinHeaders: Boolean,
+    headerPinning: CompactListHeaders?,
+    headerOffset: ((LazyListItemInfo) -> Int)?,
+    activeInstalls: List<AppActivityStatusController.ExtensionInstallProgress>,
+    wasmCompileStatus: WasmRuntimeCompileStatus,
+    wasmCompilingExtensionName: String?,
+    cardColors: CardColors,
+) {
+    listHeader(
+        key = "installing-header",
+        contentType = "section-header",
+        pinned = pinHeaders,
+    ) {
+        EchoSectionHeader(
+            title = "Installing",
+            modifier = (headerPinning?.measureModifier ?: Modifier).stickyHeaderEdgeMask(
+                state = listState,
+                key = "installing-header",
+                headerOffset = headerOffset,
+                clipAfterContentPadding = true,
+            ),
+            contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 0.dp, bottom = 8.dp),
+        )
+    }
+    materialGroup(
+        lazyListState = listState,
+        roundedCornerRadius = MaterialGroupDefaults.OuterRadius,
+        gap = MaterialGroupDefaults.CardGap,
+        stickyHeaderOffset = headerOffset,
+    ) {
+        activeInstalls.forEach { install ->
+            card(
+                key = "ext-installing-${install.id}",
+                contentType = "ext-installing",
+                colors = cardColors,
+                modifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding),
+            ) {
+                ExtensionInstallingRow(
+                    item = install,
+                    wasmCompileStatus = wasmCompileStatus,
+                    wasmCompilingExtensionName = wasmCompilingExtensionName,
+                )
+            }
+        }
+    }
+    item(key = "installing-spacer", contentType = "spacer") {
+        Spacer(Modifier.height(12.dp))
     }
 }
 

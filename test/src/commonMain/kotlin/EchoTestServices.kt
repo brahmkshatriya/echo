@@ -1,33 +1,35 @@
 package dev.brahmkshatriya.echo.testing
 
-import dev.brahmkshatriya.echo.dsl.EchoCredentials
 import dev.brahmkshatriya.echo.dsl.EchoExtensions
+import dev.brahmkshatriya.echo.dsl.EchoFiles
+import dev.brahmkshatriya.echo.dsl.EchoNativeDriver
 import dev.brahmkshatriya.echo.dsl.EchoRuntimeInstance
 import dev.brahmkshatriya.echo.dsl.EchoStorage
+import dev.brahmkshatriya.echo.dsl.InMemoryEchoAccounts
 import dev.brahmkshatriya.echo.dsl.RemoteExtension
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
+import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.Capability
-import dev.brahmkshatriya.echo.models.EchoError
+import dev.brahmkshatriya.echo.models.EchoFileRoot
+import dev.brahmkshatriya.echo.models.EchoFileScanChunk
+import dev.brahmkshatriya.echo.models.EchoFileSliceResult
+import dev.brahmkshatriya.echo.models.EchoFilesCapabilities
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
+import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.RemoteExtensionInfo
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
-import dev.brahmkshatriya.echo.models.asException
 import dev.brahmkshatriya.echo.sandbox.EchoCrossExtensionGuard
 import dev.brahmkshatriya.echo.sandbox.SandboxInMemoryEchoStorage
-import dev.brahmkshatriya.echo.sandbox.resolveBoundHttpHeader
-import dev.brahmkshatriya.echo.sandbox.validateBoundHttpHeader
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * Outgoing HTTP or WebSocket request captured by [EchoTestRuntime][dev.brahmkshatriya.echo.testing.EchoTestRuntime] and passed to
@@ -35,7 +37,7 @@ import kotlinx.coroutines.sync.withLock
  *
  * @property method HTTP method string (e.g., `"GET"`, `"POST"`).
  * @property url Full target URL.
- * @property headers Effective request headers (including any host-injected credential headers).
+ * @property headers Effective request headers.
  * @property body Raw request body bytes.
  * @property contentType Optional request `Content-Type` header value.
  */
@@ -150,10 +152,11 @@ public data class EchoTestMessage(
 )
 
 /**
- * Working in-memory [EchoStorage][dev.brahmkshatriya.echo.dsl.EchoStorage] used by [EchoTestRuntime][dev.brahmkshatriya.echo.testing.EchoTestRuntime].
+ * Working in-memory [EchoStorage] used by [EchoTestRuntime].
  *
- * Enforces the same POSIX path normalization and path-traversal checks as Echo's host storage,
- * and enforces storage permissions when configured on [EchoTestConfig][dev.brahmkshatriya.echo.testing.EchoTestConfig].
+ * Enforces the same POSIX path normalization and path-traversal checks as Echo's host storage and
+ * provides in-memory [EchoDatabase][dev.brahmkshatriya.echo.dsl.EchoDatabase] instances via
+ * [InMemoryEchoDatabase][dev.brahmkshatriya.echo.dsl.InMemoryEchoDatabase].
  */
 public class EchoTestStorage internal constructor(
     checkAllowed: () -> Unit = {},
@@ -163,94 +166,184 @@ public class EchoTestStorage internal constructor(
     }
 }
 
-/**
- * Working in-memory [EchoCredentials][dev.brahmkshatriya.echo.dsl.EchoCredentials] vault used by [EchoTestRuntime][dev.brahmkshatriya.echo.testing.EchoTestRuntime].
- *
- * Stores secrets and host-bound HTTP headers registered with [bindHttpHeader][dev.brahmkshatriya.echo.dsl.EchoCredentials.bindHttpHeader]. Bound headers are
- * automatically injected into outgoing Ktor HTTP/WebSocket requests that call `credential(name)` (or
- * `credential("package:<name>")` for [EchoTestRuntime.packageCredentials][dev.brahmkshatriya.echo.testing.EchoTestRuntime.packageCredentials]) after checking
- * `allowedHosts`, matching Echo's real host runtime.
- */
-public class EchoTestCredentials internal constructor(
-    private val checkAllowed: () -> Unit = {},
-) : EchoCredentials {
-    private data class BoundHeader(
-        val headerName: String,
-        val headerValue: String,
-        val allowedHosts: List<String>,
-    )
+internal class EchoTestNativeDriverGuard(
+    private val extensionId: String,
+    private val permissions: EchoExtensionPermissions?,
+    private val delegate: EchoNativeDriver,
+) : EchoNativeDriver {
+    override val isAvailable: Boolean
+        get() = (permissions == null || permissions.nativeDriver) && delegate.isAvailable
 
-    private val lock = Mutex()
-    private val secrets = linkedMapOf<String, String>()
-    private val bindings = linkedMapOf<String, BoundHeader>()
+    override val platformKey: String?
+        get() = if (permissions == null || permissions.nativeDriver) delegate.platformKey else null
 
-    internal fun seedSecret(key: String, value: String) {
-        secrets[key] = value
-    }
-
-    override suspend fun get(key: String): String? {
-        checkAllowed()
-        return lock.withLock { secrets[key] }
-    }
-
-    override suspend fun put(key: String, value: String) {
-        checkAllowed()
-        lock.withLock { secrets[key] = value }
-    }
-
-    override suspend fun remove(key: String) {
-        checkAllowed()
-        lock.withLock {
-            secrets.remove(key)
-            bindings.remove(key)
+    override suspend fun call(method: String, payload: ByteArray): ByteArray {
+        if (permissions != null) {
+            EchoTestPermissions.checkNativeDriver(extensionId, permissions)
         }
+        return delegate.call(method, payload)
     }
 
-    override suspend fun bindHttpHeader(
-        name: String,
-        headerName: String,
-        headerValue: String,
-        allowedHosts: List<String>,
-    ) {
-        checkAllowed()
-        validateBoundHttpHeader(headerName, headerValue)
-        lock.withLock {
-            bindings[name] = BoundHeader(headerName, headerValue, allowedHosts.toList())
-        }
-    }
-
-    internal suspend fun resolveHttpHeader(name: String, url: String): Pair<String, String> {
-        checkAllowed()
-        val binding = lock.withLock { bindings[name] }
-            ?: throw EchoError.Unauthorized.asException("Unknown credential binding '$name'")
-        return resolveBoundHttpHeader(
-            name = name,
-            url = url,
-            headerName = binding.headerName,
-            headerValue = binding.headerValue,
-            allowedHosts = binding.allowedHosts,
-        )
-    }
-
-    /** Returns an immutable snapshot of stored secrets. */
-    public suspend fun snapshot(): Map<String, String> =
-        lock.withLock { secrets.toMap() }
-
-    /** Clears all stored secrets and HTTP header bindings. */
-    public suspend fun clear() {
-        lock.withLock {
-            secrets.clear()
-            bindings.clear()
+    override suspend fun close() {
+        if (permissions == null || permissions.nativeDriver) {
+            delegate.close()
         }
     }
 }
 
+internal class EchoTestFilesGuard(
+    private val extensionId: String,
+    private val permissions: EchoExtensionPermissions?,
+    private val delegate: EchoFiles,
+) : EchoFiles {
+    private fun requireAllowed() {
+        if (permissions != null) {
+            EchoTestPermissions.checkFiles(extensionId, permissions)
+        }
+    }
+
+    override suspend fun capabilities(): EchoFilesCapabilities {
+        if (permissions != null && !permissions.files) {
+            return EchoFilesCapabilities(available = false)
+        }
+        return delegate.capabilities()
+    }
+
+    override suspend fun pickFolder(title: String?, initialPath: String?): EchoFileRoot? {
+        requireAllowed()
+        return delegate.pickFolder(title, initialPath)
+    }
+
+    override suspend fun suggestedMusicFolders(): List<EchoFileRoot> {
+        requireAllowed()
+        return delegate.suggestedMusicFolders()
+    }
+
+    override suspend fun addFolderPath(path: String): EchoFileRoot? {
+        requireAllowed()
+        return delegate.addFolderPath(path)
+    }
+
+    override suspend fun hasReadAccess(root: EchoFileRoot): Boolean {
+        requireAllowed()
+        return delegate.hasReadAccess(root)
+    }
+
+    override suspend fun releaseRoot(root: EchoFileRoot) {
+        requireAllowed()
+        delegate.releaseRoot(root)
+    }
+
+    override suspend fun startScan(
+        root: EchoFileRoot,
+        audioExtensions: Set<String>,
+        coverFileNames: Set<String>,
+        lyricExtensions: Set<String>,
+        ignoreNomedia: Boolean,
+    ): String {
+        requireAllowed()
+        return delegate.startScan(root, audioExtensions, coverFileNames, lyricExtensions, ignoreNomedia)
+    }
+
+    override suspend fun pollScanChunk(sessionId: String, maxEntries: Int): EchoFileScanChunk {
+        requireAllowed()
+        return delegate.pollScanChunk(sessionId, maxEntries)
+    }
+
+    override suspend fun finishScan(sessionId: String) {
+        requireAllowed()
+        delegate.finishScan(sessionId)
+    }
+
+    override suspend fun readHeaderAndTail(
+        rootId: String,
+        relativePath: String,
+        playUri: String,
+        headBytes: Int,
+        tailBytes: Int,
+        parseOggGranule: Boolean,
+    ): EchoFileSliceResult {
+        requireAllowed()
+        return delegate.readHeaderAndTail(rootId, relativePath, playUri, headBytes, tailBytes, parseOggGranule)
+    }
+
+    override suspend fun readRange(
+        rootId: String,
+        relativePath: String,
+        playUri: String,
+        offset: Long,
+        length: Int,
+    ): ByteArray {
+        requireAllowed()
+        return delegate.readRange(rootId, relativePath, playUri, offset, length)
+    }
+
+    override suspend fun readTextFile(
+        rootId: String,
+        relativePath: String,
+        playUri: String,
+        maxBytes: Int,
+    ): String? {
+        requireAllowed()
+        return delegate.readTextFile(rootId, relativePath, playUri, maxBytes)
+    }
+
+    override suspend fun extractToCache(
+        rootId: String,
+        relativePath: String,
+        playUri: String,
+        offset: Long,
+        length: Int,
+        cacheSubdir: String,
+        mimeTypeHint: String?,
+    ): String? {
+        requireAllowed()
+        return delegate.extractToCache(rootId, relativePath, playUri, offset, length, cacheSubdir, mimeTypeHint)
+    }
+
+    override suspend fun resolveCachedImage(cacheSubdir: String, key: String): ImageSource? {
+        requireAllowed()
+        return delegate.resolveCachedImage(cacheSubdir, key)
+    }
+
+    override suspend fun resolveFolderCoverSource(rootId: String, playUri: String): ImageSource? {
+        requireAllowed()
+        return delegate.resolveFolderCoverSource(rootId, playUri)
+    }
+
+    override suspend fun setWatchedRoots(roots: List<EchoFileRoot>) {
+        requireAllowed()
+        delegate.setWatchedRoots(roots)
+    }
+
+    override suspend fun pollWatchChanges(): Boolean {
+        requireAllowed()
+        return delegate.pollWatchChanges()
+    }
+}
+
+/**
+ * Working in-memory [dev.brahmkshatriya.echo.dsl.EchoAccounts] store used by
+ * [EchoTestRuntime][dev.brahmkshatriya.echo.testing.EchoTestRuntime].
+ *
+ * Persists accounts and per-account secrets in memory and dispatches `auth { onAccountChanged }`
+ * callbacks whenever the active account changes via
+ * [select][dev.brahmkshatriya.echo.dsl.EchoAccounts.select],
+ * [upsert][dev.brahmkshatriya.echo.dsl.EchoAccounts.upsert],
+ * [signOut][dev.brahmkshatriya.echo.dsl.EchoAccounts.signOut], or
+ * [applyAuthResult][dev.brahmkshatriya.echo.dsl.InMemoryEchoAccounts.applyAuthResult].
+ */
+public class EchoTestAccounts internal constructor(
+    onActiveAccountChanged: suspend (Account?, Map<String, String>) -> Unit,
+    onReauthRequested: (suspend (accountId: String?, message: String?) -> Unit)? = null,
+) : InMemoryEchoAccounts(onActiveAccountChanged, onReauthRequested)
+
 internal class EchoTestExtensions(
     private val callerId: String,
     private val permissions: EchoExtensionPermissions?,
-    private val siblings: Map<String, EchoRuntimeInstance<StandardFeedItem>>,
+    private val siblings: Map<String, EchoRuntimeInstance>,
 ) : EchoExtensions {
-    private fun visibleSiblings(): List<EchoRuntimeInstance<StandardFeedItem>> {
+    private fun visibleSiblings(): List<EchoRuntimeInstance> {
         if (permissions != null && !permissions.extensions.enabled) return emptyList()
         val allowIds = permissions?.extensions?.ids.orEmpty()
         return siblings.values.filter { ext ->
@@ -258,7 +351,7 @@ internal class EchoTestExtensions(
         }
     }
 
-    private fun EchoRuntimeInstance<StandardFeedItem>.toRemoteInfo(): RemoteExtensionInfo =
+    private fun EchoRuntimeInstance.toRemoteInfo(): RemoteExtensionInfo =
         RemoteExtensionInfo(
             id = info.id,
             packageId = info.packageId,
@@ -287,7 +380,7 @@ internal class EchoTestExtensions(
 
 private class TestRemoteExtensionAdapter(
     private val callerId: String,
-    private val target: EchoRuntimeInstance<StandardFeedItem>,
+    private val target: EchoRuntimeInstance,
     override val info: RemoteExtensionInfo,
 ) : RemoteExtension {
     override val capabilities: Set<Capability> get() = target.capabilities
@@ -295,7 +388,7 @@ private class TestRemoteExtensionAdapter(
     private suspend inline fun <T> guarded(crossinline block: suspend () -> T): T =
         EchoCrossExtensionGuard.withCrossExtensionHop(callerId, target.info.id) { block() }
 
-    override suspend fun search(query: String, tab: Tab?, cursor: String?): FeedPage<StandardFeedItem> =
+    override suspend fun search(query: String, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         guarded { target.searchResults(query, tab, cursor) }
 
     override suspend fun quickSearch(query: String): List<QuickSearchItem> =
@@ -325,17 +418,11 @@ private class TestRemoteExtensionAdapter(
     override suspend fun loadLyrics(lyrics: Lyrics): Lyrics =
         guarded { target.loadLyrics(lyrics) }
 
-    override suspend fun loadFeed(ref: FeedRef, tab: Tab?, cursor: String?): FeedPage<StandardFeedItem> =
+    override suspend fun loadFeed(ref: FeedRef, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         guarded { target.loadFeed(ref, tab, cursor) }
 }
 
-/**
- * Convenience builder creating a JSON [EchoTestHttpResponse][dev.brahmkshatriya.echo.testing.EchoTestHttpResponse] with `Content-Type: application/json`.
- *
- * ```kotlin
- * http { _ -> jsonResponse("""{"tracks":[]}""") }
- * ```
- */
+/** Builds a JSON [EchoTestHttpResponse] (`Content-Type: application/json`). See [EchoTestConfig.http]. */
 public fun jsonResponse(
     body: String,
     statusCode: Int = 200,
@@ -346,13 +433,7 @@ public fun jsonResponse(
     body = body.encodeToByteArray(),
 )
 
-/**
- * Convenience builder creating an HTML [EchoTestHttpResponse][dev.brahmkshatriya.echo.testing.EchoTestHttpResponse] with `Content-Type: text/html; charset=utf-8`.
- *
- * ```kotlin
- * http { _ -> htmlResponse("<html><body>Hello</body></html>") }
- * ```
- */
+/** Builds an HTML [EchoTestHttpResponse] (`Content-Type: text/html; charset=utf-8`). See [EchoTestConfig.http]. */
 public fun htmlResponse(
     body: String,
     statusCode: Int = 200,

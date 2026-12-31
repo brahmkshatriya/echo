@@ -1,17 +1,24 @@
 package dev.brahmkshatriya.echo.app.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CardElevation
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -23,21 +30,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.platform.getPlatform
 import dev.brahmkshatriya.echo.app.settings.AppSettingsSnapshot
+import dev.brahmkshatriya.echo.app.settings.AppSettingsStore
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
 import dev.brahmkshatriya.echo.app.settings.ReplayGainMode
 import dev.brahmkshatriya.echo.app.settings.StreamQualityPreference
+import dev.brahmkshatriya.echo.app.ui.BlockDesktopUnmountEffect
+import dev.brahmkshatriya.echo.app.ui.Extensions
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.components.EchoSettingRow
 import dev.brahmkshatriya.echo.app.ui.components.EchoSliderSettingRow
 import dev.brahmkshatriya.echo.app.ui.components.EchoSwitchSettingRow
 import dev.brahmkshatriya.echo.app.ui.components.ExtensionIcon
+import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
+import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
 import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
 import dev.brahmkshatriya.echo.app.ui.components.materialGroup
+import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
+import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
+import echo.client.generated.resources.ic_chevron_right
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionSettingsOverlays
 import dev.brahmkshatriya.echo.app.ui.extensions.inlineExtensionSettingsSections
 import dev.brahmkshatriya.echo.app.ui.extensions.rememberExtensionSettingsHostState
@@ -57,12 +73,26 @@ internal fun SettingsPlayerPage(
     val extensionComponent = LocalExtensionComponent.current
     val playback = LocalPlaybackComponent.current
     val snackbarHostState = LocalSnackbarHostState.current
+    val backStack = LocalMainBackStack.current
+    val currentNavKey = LocalCurrentNavKey.current
     val outputState by playback.session.audioOutputs.state.collectAsState()
     val extensionSettingsHost = rememberExtensionSettingsHostState(extensionComponent)
     var playerEngineSheetOpen by remember { mutableStateOf(false) }
+    var enablingPlayerExtensionId by remember { mutableStateOf<String?>(null) }
     var qualitySheetOpen by remember { mutableStateOf(false) }
     var replayGainSheetOpen by remember { mutableStateOf(false) }
     var outputSheetOpen by remember { mutableStateOf(false) }
+    BlockDesktopUnmountEffect(blocked = enablingPlayerExtensionId != null)
+
+    val openExtensions: () -> Unit = remember(backStack, currentNavKey) {
+        {
+            backStack?.navigateFrom(
+                sourceKey = currentNavKey ?: backStack.lastOrNull(),
+                target = Extensions,
+                isSameDestination = ::isSameAppDestination,
+            )
+        }
+    }
 
     val installedPlayerExtensions = remember(extensionComponent.extensions) {
         extensionComponent.extensions.filter { Capability.PlayerEngine in it.capabilities }
@@ -120,10 +150,16 @@ internal fun SettingsPlayerPage(
                 elevation = cardElevation,
                 modifier = cardModifier,
             ) {
+                val enablingName = enablingPlayerExtensionId?.let { id ->
+                    installedPlayerExtensions.firstOrNull { it.id == id }?.name
+                }
                 CurrentPlayerEngineRow(
                     activeExtension = activePlayerExtension,
                     availableCount = installedPlayerExtensions.size,
+                    isEnabling = enablingPlayerExtensionId != null,
+                    enablingName = enablingName,
                     onClick = { playerEngineSheetOpen = true },
+                    onInstallPlayerClick = openExtensions,
                 )
             }
         }
@@ -168,7 +204,7 @@ internal fun SettingsPlayerPage(
             ) {
                 EchoSliderSettingRow(
                     title = "Audio fade",
-                    summary = "Crossfade smoothly between tracks",
+                    summary = "Crossfade between tracks",
                     value = settings.audioFadeSeconds.coerceIn(0, 10),
                     min = 0,
                     max = 10,
@@ -199,7 +235,6 @@ internal fun SettingsPlayerPage(
                     EchoSettingRow(
                         title = "Audio output",
                         value = selectedOutputName,
-                        summary = "Choose where Echo routes audio playback",
                         onClick = { outputSheetOpen = true },
                     )
                 }
@@ -241,23 +276,29 @@ internal fun SettingsPlayerPage(
         )
     }
 
+    val clearEnablingId: (String) -> Unit = { id ->
+        if (enablingPlayerExtensionId == id) enablingPlayerExtensionId = null
+    }
     val handleSelectPlayerExtension: (ManagedExtension) -> Unit = remember(
         settingsStore,
         extensionComponent,
         showMessage,
     ) {
-        { chosen ->
+        select@{ chosen ->
+            if (enablingPlayerExtensionId != null) return@select
             if (chosen.enabled) {
                 settingsStore?.update { it.copy(preferredPlayerExtensionId = chosen.id) }
-            } else {
-                extensionComponent.launchOnUiScope {
-                    val result = extensionComponent.setExtensionEnabled(chosen.id, true)
-                    result.onSuccess {
-                        settingsStore?.update { it.copy(preferredPlayerExtensionId = chosen.id) }
-                    }.onFailure { err ->
-                        showMessage(err.message ?: "Could not enable ${chosen.name}")
-                    }
-                }
+                return@select
+            }
+            enablingPlayerExtensionId = chosen.id
+            extensionComponent.launchOnUiScope {
+                enableAndSelectPlayerExtension(
+                    extensionComponent = extensionComponent,
+                    settingsStore = settingsStore,
+                    chosen = chosen,
+                    showMessage = showMessage,
+                    onFinished = { clearEnablingId(chosen.id) },
+                )
             }
         }
     }
@@ -270,7 +311,9 @@ internal fun SettingsPlayerPage(
             title = "Current player",
             options = playerOptions,
             selected = activePlayerExtension?.id,
-            emptyMessage = "No player engine extensions installed.",
+            emptyMessage = "No player extensions installed.",
+            emptyActionLabel = "Browse extensions",
+            onEmptyAction = openExtensions,
             rowMinHeight = 64.dp,
             onDismiss = { playerEngineSheetOpen = false },
             onSelect = { chosenId ->
@@ -334,7 +377,7 @@ internal fun SettingsPlayerPage(
                 SettingsChoiceOption<String?>(
                     value = null,
                     title = "System default",
-                    subtitle = "Automatically follows your device's output",
+                    subtitle = "Follows system output",
                 ),
             )
             outputState.devices.forEach { device ->
@@ -382,8 +425,8 @@ private fun LazyListScope.settingsPlayerBehaviorGroup(
             modifier = cardModifier,
         ) {
             EchoSwitchSettingRow(
-                title = "Keep player queue",
-                summary = "Restore your player queue when reopening the app",
+                title = "Keep queue",
+                summary = "Remember queue on restart",
                 checked = settings.keepPlayerQueue,
                 onCheckedChange = onKeepQueueChange,
             )
@@ -397,8 +440,8 @@ private fun LazyListScope.settingsPlayerBehaviorGroup(
                 modifier = cardModifier,
             ) {
                 EchoSwitchSettingRow(
-                    title = "Stop player",
-                    summary = "Stop playback when the app is removed from recents",
+                    title = "Stop on swipe",
+                    summary = "Kill music when swiped from recents",
                     checked = settings.stopPlayerOnTaskRemoved,
                     onCheckedChange = onStopPlayerChange,
                 )
@@ -412,8 +455,8 @@ private fun LazyListScope.settingsPlayerBehaviorGroup(
             modifier = cardModifier,
         ) {
             EchoSwitchSettingRow(
-                title = "Auto-start radio",
-                summary = "Queue similar tracks automatically after playing a single song",
+                title = "Auto-radio",
+                summary = "Queue more tracks before silence wins",
                 checked = settings.autoStartRadio,
                 onCheckedChange = onAutoRadioChange,
             )
@@ -462,7 +505,7 @@ private fun LazyListScope.settingsPlayerReplayGainGroup(
             ) {
                 EchoSliderSettingRow(
                     title = "Preamp",
-                    summary = "Adjust gain applied to streams with ReplayGain data",
+                    summary = "Extra gain for tagged tracks",
                     value = settings.replayGainPreampDb.coerceIn(-12, 12),
                     min = -12,
                     max = 12,
@@ -479,7 +522,7 @@ private fun LazyListScope.settingsPlayerReplayGainGroup(
             ) {
                 EchoSliderSettingRow(
                     title = "Untagged preamp",
-                    summary = "Adjust loudness for streams without ReplayGain data",
+                    summary = "Gain for tracks without tags",
                     value = settings.replayGainFallbackPreampDb.coerceIn(-12, 12),
                     min = -12,
                     max = 12,
@@ -495,8 +538,8 @@ private fun LazyListScope.settingsPlayerReplayGainGroup(
                 modifier = cardModifier,
             ) {
                 EchoSwitchSettingRow(
-                    title = "Prevent clipping",
-                    summary = "Cap gain boosts using stream peak levels to avoid distortion",
+                    title = "Protect speakers",
+                    summary = "Caps volume gain. Can distort, keeps speakers safe",
                     checked = settings.replayGainPreventClipping,
                     onCheckedChange = onPreventClippingChange,
                 )
@@ -514,52 +557,118 @@ private fun formatDbLabel(db: Int): String = when {
 private fun CurrentPlayerEngineRow(
     activeExtension: ManagedExtension?,
     availableCount: Int,
+    isEnabling: Boolean,
+    enablingName: String?,
     onClick: () -> Unit,
+    onInstallPlayerClick: () -> Unit,
 ) {
-    val valueText = activeExtension?.name ?: "None enabled"
-    val summaryText = when (activeExtension) {
-        null -> if (availableCount == 0) {
-            "Install a player engine extension to play audio and video"
-        } else {
-            "Select a player extension to enable playback"
-        }
+    val valueText = when {
+        isEnabling -> if (!enablingName.isNullOrBlank()) "Enabling $enablingName…" else "Enabling…"
+        activeExtension != null -> activeExtension.name
+        else -> "None"
+    }
+    val valueColor = when {
+        isEnabling || activeExtension != null -> colorScheme.primary
+        else -> colorScheme.error
+    }
+    val summaryText = when {
+        isEnabling -> "Waking it up…"
+        activeExtension == null && availableCount == 0 -> "Grab a player extension first"
+        activeExtension == null -> "Pick one to start playing"
         else -> activeExtension.description.ifBlank {
             "v${activeExtension.version}"
         }
     }
-    EchoSettingRow(
-        title = "Current player",
-        value = valueText,
-        valueColor = if (activeExtension != null) colorScheme.primary else colorScheme.error,
-        summary = summaryText,
-        onClick = onClick,
-        leadingContent = {
-            if (activeExtension != null) {
-                ExtensionIcon(
-                    extension = activeExtension,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape),
-                    fallbackIconSize = 20.dp,
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.surfaceContainerHighest),
-                    contentAlignment = Alignment.Center,
-                ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        EchoSettingRow(
+            title = "Current player",
+            value = valueText,
+            valueColor = valueColor,
+            summary = summaryText,
+            clickEnabled = !isEnabling,
+            onClick = if (activeExtension == null && availableCount == 0) onInstallPlayerClick else onClick,
+            leadingContent = {
+                CurrentPlayerEngineIcon(activeExtension = activeExtension)
+            },
+            trailingContent = {
+                if (isEnabling) {
+                    LoadingIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = colorScheme.primary,
+                    )
+                } else {
                     Icon(
-                        painter = painterResource(Res.drawable.ic_play_circle),
+                        painter = painterResource(Res.drawable.ic_chevron_right),
                         contentDescription = null,
                         tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
+            },
+        )
+        if (!isEnabling && activeExtension == null && availableCount == 0) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onInstallPlayerClick,
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text("Browse extensions")
+                }
             }
-        },
-    )
+        }
+    }
+}
+
+@Composable
+private fun CurrentPlayerEngineIcon(activeExtension: ManagedExtension?) {
+    if (activeExtension != null) {
+        ExtensionIcon(
+            extension = activeExtension,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape),
+            fallbackIconSize = 20.dp,
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(Res.drawable.ic_play_circle),
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+private suspend fun enableAndSelectPlayerExtension(
+    extensionComponent: ExtensionComponent,
+    settingsStore: AppSettingsStore?,
+    chosen: ManagedExtension,
+    showMessage: (String) -> Unit,
+    onFinished: () -> Unit,
+) {
+    try {
+        val result = extensionComponent.setExtensionEnabled(chosen.id, enabled = true)
+        result.onSuccess {
+            settingsStore?.update { it.copy(preferredPlayerExtensionId = chosen.id) }
+        }.onFailure { err ->
+            showMessage(err.message ?: "Could not enable ${chosen.name}")
+        }
+    } finally {
+        onFinished()
+    }
 }
 
 private fun toPlayerChoiceOption(ext: ManagedExtension): SettingsChoiceOption<String> {

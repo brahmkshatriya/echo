@@ -7,273 +7,181 @@ import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.Tab
 
-internal interface BoundFeed<in A, out F : FeedItem> {
+internal interface BoundFeed<in A> {
     suspend fun tabs(arg: A): List<Tab>
-    suspend fun page(arg: A, tab: Tab?, cursor: String?): FeedPage<F>
+    suspend fun page(arg: A, tab: Tab?, cursor: String?): FeedPage<FeedItem>
 }
 
 /**
- * Unified configuration DSL for every tabbed, cursor-paginated feed in Echo
- * (`home`, `library`, `search`, `feeds`, `tracks`, `albums`, `artists`, and `playlists`).
+ * Unified DSL for every tabbed, cursor-paginated feed in Echo
+ * ([home][EchoScope.home], [library][EchoScope.library], [search][EchoScope.search],
+ * [feeds][EchoScope.feeds], [tracks][EchoScope.tracks], [albums][EchoScope.albums],
+ * [artists][EchoScope.artists], and [playlists][EchoScope.playlists]).
  *
- * ### Available inside `feed { ... }`
- * - **Required:**
- *   - [page][dev.brahmkshatriya.echo.dsl.FeedScope.page]: cursor-paginated loader returning a [FeedPage][dev.brahmkshatriya.echo.models.FeedPage] (via [toFeedPage][dev.brahmkshatriya.echo.models.toFeedPage])
- * - **Optional:**
- *   - [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs]: static `"id" to "Title"` pairs, [Tab][dev.brahmkshatriya.echo.models.Tab] objects (with `extras`), or an async `tabs { ... }` loader
- * - **Feed items you can return:** [Section][dev.brahmkshatriya.echo.models.StandardFeedItem.Section], [TrackList][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList],
- *   [Categories][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories], [Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category],
- *   [Media][dev.brahmkshatriya.echo.models.StandardFeedItem.Media], [Header][dev.brahmkshatriya.echo.models.StandardFeedItem.Header]
+ * - **Required:** [page] returning a [FeedPage] (via [toFeedPage][dev.brahmkshatriya.echo.models.toFeedPage] / [toMediaFeedPage][dev.brahmkshatriya.echo.models.toMediaFeedPage])
+ * - **Optional:** [tabs] (static pairs, [Tab]s with `extras`, or async loader)
+ * - **Items:** [FeedItem.Section], [FeedItem.TrackList], [FeedItem.Categories], [FeedItem.Category],
+ *   [FeedItem.Media], [FeedItem.Header], [FeedItem.Custom]
  *
- * Parameterized `feed { arg -> ... }` blocks (`feeds`, `search`, `tracks`, `albums`, `artists`,
- * and `playlists`) verify [page][dev.brahmkshatriya.echo.dsl.FeedScope.page] when first configured for a given argument
- * and cache the last configured argument across consecutive `tabs()` / `page()` calls; keep setup outside
- * `tabs { ... }` / `page { ... }` lightweight and side-effect-free (by contrast, `home` and
- * `library` execute once at instantiation). Calling [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs] or [page][dev.brahmkshatriya.echo.dsl.FeedScope.page] more than once inside the same
- * `feed { ... }` block overwrites the earlier registration.
+ * Parameterized `feed { arg -> ... }` blocks validate [page] on first use and maintain an LRU
+ * cache of up to 16 arguments across `tabs()`/`page()` calls; keep setup outside `tabs`/`page`
+ * lightweight and side-effect-free. Calling [tabs] or [page] again inside the same block overwrites the prior one.
  *
  * ```kotlin
  * feed {
  *     tabs("discover" to "Discover", "charts" to "Charts")
  *     page { tab, cursor ->
  *         val song = track("t-1", "Midnight") { artist("a-1", "Nova") }
- *         val shelf = StandardFeedItem.Section(
+ *         val shelf = listOf(song).toSection(
  *             id = tab?.id ?: "discover",
  *             title = tab?.title ?: "Discover",
- *             items = listOf(song),
  *         )
- *         listOf(shelf).toFeedPage()
+ *         listOf(shelf).toFeedPage(nextCursor = if (cursor == null) "p2" else null)
  *     }
  * }
  * ```
  *
- * @param F Feed item element type ([StandardFeedItem][dev.brahmkshatriya.echo.models.StandardFeedItem] in Wasm extensions, [FeedItem][dev.brahmkshatriya.echo.models.FeedItem] in native Compose extensions).
- * @see dev.brahmkshatriya.echo.models.FeedPage
- * @see dev.brahmkshatriya.echo.models.StandardFeedItem
+ * @see FeedPage
+ * @see FeedItem
+ * @see dev.brahmkshatriya.echo.models.FeedButtons
  * @see dev.brahmkshatriya.echo.models.toFeedPage
  */
 @EchoDsl
-public interface FeedScope<F : FeedItem> {
+public interface FeedScope : EchoServices {
     /**
-     * Registers static tabs from `(id, title)` string pairs.
-     *
-     * ```kotlin
-     * feed {
-     *     tabs("all" to "All", "tracks" to "Tracks", "albums" to "Albums")
-     *     page { tab, cursor ->
-     *         val song = track("t-1", "Midnight")
-     *         listOf(StandardFeedItem.Media(song)).toFeedPage()
-     *     }
-     * }
-     * ```
-     *
-     * @param pairs `(Tab.id, Tab.title)` entries displayed in the given order.
+     * Registers static tabs from `(id, title)` pairs. See [FeedScope] for an example.
      */
     public fun tabs(vararg pairs: Pair<String, String>)
 
     /**
-     * Registers static [Tab][dev.brahmkshatriya.echo.models.Tab] definitions (allowing custom [Tab.extras][dev.brahmkshatriya.echo.models.Tab.extras]).
+     * Registers static [Tab] definitions when custom [Tab.extras] are needed.
      *
      * ```kotlin
-     * feed {
-     *     tabs(
-     *         Tab("popular", "Popular"),
-     *         Tab("featured", "Featured", extras = mapOf("section" to "featured")),
-     *     )
-     *     page { tab, cursor ->
-     *         val song = track("t-1", "Midnight")
-     *         listOf(StandardFeedItem.Media(song)).toFeedPage()
-     *     }
-     * }
+     * tabs(
+     *     Tab("popular", "Popular"),
+     *     Tab("featured", "Featured", extras = mapOf("section" to "featured")),
+     * )
      * ```
-     *
-     * @param tabs Ordered [Tab][dev.brahmkshatriya.echo.models.Tab] objects displayed for this feed.
      */
     public fun tabs(vararg tabs: Tab)
 
     /**
-     * Registers an asynchronous loader called when Echo needs the feed's tab list.
+     * Registers an async loader called when Echo requests the feed's tabs.
      *
      * ```kotlin
-     * feed {
-     *     tabs {
-     *         listOf(Tab("rock", "Rock"), Tab("jazz", "Jazz"))
-     *     }
-     *     page { tab, cursor ->
-     *         val song = track("t-1", "${tab?.title} Hit")
-     *         listOf(StandardFeedItem.Media(song)).toFeedPage()
-     *     }
+     * tabs {
+     *     listOf(Tab("rock", "Rock"), Tab("jazz", "Jazz"))
      * }
      * ```
-     *
-     * @param loader Suspending function returning the feed's available [Tab][dev.brahmkshatriya.echo.models.Tab] entries.
      */
     public fun tabs(loader: suspend () -> List<Tab>)
 
     /**
-     * **Required.** Registers the cursor-paginated page loader for this feed.
+     * **Required.** Registers the cursor-paginated page loader (`tab` is `null` if no tabs are
+     * defined; `cursor` is `null` on page 1).
      *
-     * `tab` is `null` when no tabs are selected/defined; `cursor` is `null` for the first page.
-     * Wrap your items with [List.toFeedPage][dev.brahmkshatriya.echo.models.toFeedPage] (optionally
-     * setting `nextCursor`, dynamic `tabs`, `buttons`, or `background`).
+     * See [FeedScope] and [FeedItem] for examples.
      *
-     * - **Standard feed items:** [Section][dev.brahmkshatriya.echo.models.StandardFeedItem.Section], [TrackList][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList],
-     *   [Categories][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories], [Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category],
-     *   [Media][dev.brahmkshatriya.echo.models.StandardFeedItem.Media], [Header][dev.brahmkshatriya.echo.models.StandardFeedItem.Header]
-     *
-     * ```kotlin
-     * page { tab, cursor ->
-     *     val song = track("t-1", "Midnight") { artist("a-1", "Nova") }
-     *     val shelf = StandardFeedItem.TrackList(
-     *         id = "top",
-     *         title = tab?.title ?: "Top Tracks",
-     *         tracks = listOf(song),
-     *     )
-     *     listOf(shelf).toFeedPage(nextCursor = "page-2")
-     * }
-     * ```
-     *
-     * @param loader Suspending callback returning a [FeedPage][dev.brahmkshatriya.echo.models.FeedPage] of [F] elements.
+     * @see FeedPage
+     * @see FeedItem
+     * @see dev.brahmkshatriya.echo.models.toFeedPage
+     * @see dev.brahmkshatriya.echo.models.toMediaFeedPage
      */
-    public fun page(loader: suspend (tab: Tab?, cursor: String?) -> FeedPage<F>)
+    public fun page(loader: suspend (tab: Tab?, cursor: String?) -> FeedPage<FeedItem>)
 }
 
 /**
- * Capability configuration DSL for standalone feed surfaces (`home { ... }` and `library { ... }`).
+ * Capability DSL for standalone feed pages ([EchoScope.home] and [EchoScope.library]).
  *
- * ### Available inside `home { ... }` / `library { ... }`
- * - **Required:** [feed][dev.brahmkshatriya.echo.dsl.FeedFeatureScope.feed]: registers [page][dev.brahmkshatriya.echo.dsl.FeedScope.page] (required) and optional [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs]
+ * - **Required:** [feed] (`page` required, `tabs` optional)
+ * - **Related surfaces:** [EchoScope.home], [EchoScope.library], [EchoScope.search], [EchoScope.feeds]
  *
  * ```kotlin
- * suspend fun homePage(
- *     tab: Tab?,
- *     cursor: String?,
- * ): FeedPage<StandardFeedItem> {
- *     val song = track("t-1", "Midnight") {
- *         artist("a-1", "Nova")
- *         coverUrl("https://cdn.example.com/cover.jpg")
- *     }
- *     val shelf = StandardFeedItem.Section(
- *         id = "featured",
- *         title = "Featured",
- *         items = listOf(song),
- *     )
- *     return listOf(shelf).toFeedPage()
- * }
- *
  * home {
  *     feed {
  *         tabs("for_you" to "For You", "charts" to "Charts")
- *         page(::homePage)
+ *         page { tab, _ ->
+ *             val song = track("t-1", "Midnight") {
+ *                 artist("a-1", "Nova")
+ *                 coverUrl("https://cdn.example.com/cover.jpg")
+ *             }
+ *             val shelf = listOf(song).toSection(
+ *                 id = tab?.id ?: "featured",
+ *                 title = tab?.title ?: "Featured",
+ *                 more = FeedRef("featured", title = "All Featured"),
+ *             )
+ *             listOf(shelf).toFeedPage()
+ *         }
  *     }
  * }
  * ```
  *
  * @see EchoScope.home
  * @see EchoScope.library
+ * @see EchoScope.search
+ * @see EchoScope.feeds
  * @see FeedScope
+ * @see FeedItem
  */
 @EchoDsl
-public interface FeedFeatureScope<F : FeedItem> {
+public interface FeedFeatureScope : EchoServices {
     /**
-     * **Required.** Declares this feed using [FeedScope][dev.brahmkshatriya.echo.dsl.FeedScope].
-     *
-     * - **Required inside:** [page][dev.brahmkshatriya.echo.dsl.FeedScope.page]
-     * - **Optional inside:** [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs]
-     *
-     * ```kotlin
-     * feed {
-     *     tabs("liked" to "Liked", "playlists" to "Playlists")
-     *     page { tab, cursor ->
-     *         val pl = playlist("pl-1", "Favorites") { trackCount = 24L }
-     *         listOf(StandardFeedItem.Media(pl)).toFeedPage()
-     *     }
-     * }
-     * ```
-     *
-     * @param block Configuration block executed on [FeedScope][dev.brahmkshatriya.echo.dsl.FeedScope] (`page` required).
+     * **Required.** Declares this feed on [FeedScope] (`page` required, `tabs` optional).
+     * See [FeedFeatureScope] and [FeedScope] for examples.
      */
-    public fun feed(block: FeedScope<F>.() -> Unit)
+    public fun feed(block: FeedScope.() -> Unit)
 }
 
 /**
- * Capability configuration DSL for dynamic child feeds opened via [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] (`feeds { ... }`).
+ * Capability DSL for dynamic child feeds opened via [FeedRef] ([EchoScope.feeds]).
  *
- * ### Available inside `feeds { ... }`
- * - **Required:** [feed][dev.brahmkshatriya.echo.dsl.DynamicFeedsScope.feed]: receives the clicked [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] and configures [page][dev.brahmkshatriya.echo.dsl.FeedScope.page]
- *   (required) and optional [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs]
- * - **Triggered by:** [Section.more][dev.brahmkshatriya.echo.models.StandardFeedItem.Section.more],
- *   [TrackList.more][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList.more],
- *   [Categories.more][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories.more], and
- *   [Category.feed][dev.brahmkshatriya.echo.models.StandardFeedItem.Category.feed]
+ * Triggered by [FeedItem.Section.more], [FeedItem.TrackList.more], [FeedItem.Categories.more],
+ * [FeedItem.Category.feed], [FeedButtons.customFeed][dev.brahmkshatriya.echo.models.FeedButtons.customFeed],
+ * and [FeedButtons.customTracks][dev.brahmkshatriya.echo.models.FeedButtons.customTracks].
  *
  * ```kotlin
- * // 1. Attach a FeedRef on a shelf or category tile:
- * val shelf = StandardFeedItem.Section(
- *     id = "trending",
- *     title = "Trending",
- *     items = listOf(track("t-1", "Midnight")),
- *     more = FeedRef("trending", title = "All Trending"),
- * )
- *
- * // 2. Resolve that FeedRef in `feeds`:
- * suspend fun sectionPage(
- *     ref: FeedRef,
- *     cursor: String?,
- * ): FeedPage<StandardFeedItem> {
- *     val song = track("t-1", "Midnight") { artist("a-1", "Nova") }
- *     return listOf(StandardFeedItem.Media(song)).toFeedPage()
- * }
- *
  * feeds {
  *     feed { ref ->
- *         page { _, cursor -> sectionPage(ref, cursor) }
+ *         tabs("top" to "Top", "new" to "New")
+ *         page { tab, _ ->
+ *             val search = ref.query?.search
+ *             val song = track("t-1", search ?: "${ref.title ?: ref.id} (${tab?.title ?: "All"})")
+ *             listOf(song).toMediaFeedPage()
+ *         }
  *     }
  * }
  * ```
  *
  * @see EchoScope.feeds
- * @see dev.brahmkshatriya.echo.models.FeedRef
+ * @see FeedRef
+ * @see dev.brahmkshatriya.echo.models.FeedQuery
+ * @see dev.brahmkshatriya.echo.models.FeedButtons
  * @see FeedScope
+ * @see EchoScope.home
+ * @see EchoScope.library
+ * @see EchoScope.search
  */
 @EchoDsl
-public interface DynamicFeedsScope<F : FeedItem> {
+public interface DynamicFeedsScope : EchoServices {
     /**
-     * **Required.** Declares how a dynamic [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] loads pages using [FeedScope][dev.brahmkshatriya.echo.dsl.FeedScope].
-     *
-     * - **Required inside:** [page][dev.brahmkshatriya.echo.dsl.FeedScope.page]
-     * - **Optional inside:** [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs]
-     *
-     * ```kotlin
-     * feed { ref ->
-     *     tabs("top" to "Top", "new" to "New")
-     *     page { tab, cursor ->
-     *         val song = track("t-1", "${ref.title} Track")
-     *         listOf(StandardFeedItem.Media(song)).toFeedPage()
-     *     }
-     * }
-     * ```
-     *
-     * @param block Configuration block executed on [FeedScope][dev.brahmkshatriya.echo.dsl.FeedScope] with the requested [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] (`page` required).
+     * **Required.** Resolves a clicked or queried [FeedRef] on [FeedScope] (`page` required, `tabs` optional).
+     * See [DynamicFeedsScope] for an example.
      */
-    public fun feed(block: FeedScope<F>.(ref: FeedRef) -> Unit)
+    public fun feed(block: FeedScope.(ref: FeedRef) -> Unit)
 }
 
 /**
- * Configuration DSL inside `search { suggestions { ... } }` for search autocomplete/history
- * suggestions ([Capability.QuickSearch][dev.brahmkshatriya.echo.models.Capability.QuickSearch]).
+ * Configuration DSL inside `search { suggestions { ... } }` for autocomplete and search history
+ * ([Capability.QuickSearch][dev.brahmkshatriya.echo.models.Capability.QuickSearch]).
  *
- * ### Available inside `suggestions { ... }`
- * - **Required:**
- *   - [load][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.load]: returns [QuickSearchItem.Query][dev.brahmkshatriya.echo.models.QuickSearchItem.Query] and/or [QuickSearchItem.Media][dev.brahmkshatriya.echo.models.QuickSearchItem.Media] entries
- * - **Optional:**
- *   - [delete][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.delete]: deletes a history entry (no-op if omitted)
+ * - **Required:** [load] (`query` may be blank when opening search; return recent history or empty)
+ * - **Optional:** [delete] (removes a history entry; no-op if omitted)
  *
  * ```kotlin
  * suggestions {
  *     load { query ->
  *         if (query.isBlank()) {
- *             return@load listOf(QuickSearchItem.Query("synthwave", true))
+ *             return@load listOf(QuickSearchItem.Query("synthwave", isHistory = true))
  *         }
  *         listOf(
  *             QuickSearchItem.Query("$query remix"),
@@ -282,128 +190,74 @@ public interface DynamicFeedsScope<F : FeedItem> {
  *     }
  *     delete { item ->
  *         if (item is QuickSearchItem.Query && item.isHistory) {
- *             // Remove item.query from remote search history
+ *             log.info("Deleted search history: ${item.query}")
  *         }
  *     }
  * }
  * ```
  *
- * @see SearchFeatureScope.suggestions
- * @see dev.brahmkshatriya.echo.models.QuickSearchItem
+ * @see SearchFeatureScope
+ * @see QuickSearchItem
  */
 @EchoDsl
-public interface SearchSuggestionsScope {
+public interface SearchSuggestionsScope : EchoServices {
     /**
-     * **Required.** Loads autocomplete/history suggestions displayed while the user types a search query.
-     *
-     * Note: `query` may be blank when the search screen opens before typing; return recent history
-     * or trending queries if supported, or an empty list.
-     *
-     * ```kotlin
-     * load { query ->
-     *     listOf(
-     *         QuickSearchItem.Query("$query acoustic"),
-     *         QuickSearchItem.Media(track("t-1", query)),
-     *     )
-     * }
-     * ```
-     *
-     * @param loader Suspending callback receiving the current query string and returning [QuickSearchItem][dev.brahmkshatriya.echo.models.QuickSearchItem] suggestions.
+     * **Required.** Loads autocomplete or history [QuickSearchItem] suggestions for `query` (which may be blank).
+     * See [SearchSuggestionsScope] for an example.
      */
     public fun load(loader: suspend (query: String) -> List<QuickSearchItem>)
 
     /**
-     * **Optional.** Deletes a history suggestion entry when the user removes it (no-op if omitted).
-     *
-     * Omit this block if the provider does not support deleting remote search history.
-     *
-     * ```kotlin
-     * delete { item ->
-     *     if (item is QuickSearchItem.Query && item.isHistory) {
-     *         // Delete item.query from history
-     *     }
-     * }
-     * ```
-     *
-     * @param handler Suspending callback invoked when a history suggestion is deleted.
+     * **Optional.** Deletes a history suggestion entry (omit if unsupported).
+     * See [SearchSuggestionsScope] for an example.
      */
     public fun delete(handler: suspend (item: QuickSearchItem) -> Unit)
 }
 
 /**
- * Capability configuration DSL for search results and optional quick-search suggestions (`search { ... }`).
+ * Capability DSL for search results and optional quick-search suggestions ([EchoScope.search]).
  *
- * ### Available inside `search { ... }`
- * - **Required:**
- *   - [feed][dev.brahmkshatriya.echo.dsl.SearchFeatureScope.feed]: search results for `query` ([Capability.SearchFeed][dev.brahmkshatriya.echo.models.Capability.SearchFeed]; [page][dev.brahmkshatriya.echo.dsl.FeedScope.page] required, [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs] optional)
- * - **Optional:**
- *   - [suggestions][dev.brahmkshatriya.echo.dsl.SearchFeatureScope.suggestions]: autocomplete/history ([Capability.QuickSearch][dev.brahmkshatriya.echo.models.Capability.QuickSearch]; [load][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.load] required, [delete][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.delete] optional)
+ * - **Required:** [feed] ([Capability.SearchFeed][dev.brahmkshatriya.echo.models.Capability.SearchFeed]; `query` may be empty before typing)
+ * - **Optional:** [suggestions] ([Capability.QuickSearch][dev.brahmkshatriya.echo.models.Capability.QuickSearch])
  *
  * ```kotlin
- * suspend fun searchPage(q: String, tab: Tab?): FeedPage<StandardFeedItem> {
- *     val hit = track("t-1", "Match for $q") { artist("a-1", "Nova") }
- *     return listOf(StandardFeedItem.Media(hit)).toFeedPage()
- * }
- *
  * search {
  *     suggestions {
- *         load { q -> listOf(QuickSearchItem.Query("$q remix")) }
- *         delete { }
+ *         load { q -> listOf(QuickSearchItem.Query("$q live")) }
  *     }
  *     feed { query ->
- *         tabs("all" to "All", "tracks" to "Tracks")
- *         page { tab, _ -> searchPage(query, tab) }
+ *         tabs("tracks" to "Tracks", "artists" to "Artists")
+ *         page { tab, _ ->
+ *             val hit = when (tab?.id) {
+ *                 "artists" -> artist("a-1", query)
+ *                 else -> track("t-1", query) { artist("a-1", "Nova") }
+ *             }
+ *             listOf(hit).toMediaFeedPage()
+ *         }
  *     }
  * }
  * ```
  *
  * @see EchoScope.search
  * @see SearchSuggestionsScope
- * @see dev.brahmkshatriya.echo.models.QuickSearchItem
+ * @see QuickSearchItem
  * @see FeedScope
+ * @see EchoScope.home
+ * @see EchoScope.library
+ * @see EchoScope.feeds
  */
 @EchoDsl
-public interface SearchFeatureScope<F : FeedItem> {
+public interface SearchFeatureScope : EchoServices {
     /**
-     * Registers autocomplete/history suggestions ([Capability.QuickSearch][dev.brahmkshatriya.echo.models.Capability.QuickSearch]) via [SearchSuggestionsScope][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope].
-     *
-     * - **Required inside:** [load][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.load] (optional: [delete][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.delete])
-     * - **Suggestion types:** [QuickSearchItem.Query][dev.brahmkshatriya.echo.models.QuickSearchItem.Query], [QuickSearchItem.Media][dev.brahmkshatriya.echo.models.QuickSearchItem.Media]
-     *
-     * ```kotlin
-     * suggestions {
-     *     load { q -> listOf(QuickSearchItem.Query("$q live")) }
-     *     delete { }
-     * }
-     * ```
-     *
-     * @param block Configuration block executed on [SearchSuggestionsScope][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope].
+     * **Optional.** Registers autocomplete/history suggestions ([SearchSuggestionsScope]).
+     * See [SearchSuggestionsScope] for a full example.
      */
     public fun suggestions(block: SearchSuggestionsScope.() -> Unit)
 
     /**
-     * **Required.** Declares the search feed for a given `query` using [FeedScope][dev.brahmkshatriya.echo.dsl.FeedScope].
-     *
-     * - **Required inside:** [page][dev.brahmkshatriya.echo.dsl.FeedScope.page]
-     * - **Optional inside:** [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs]
-     *
-     * Note: `query` may be empty if the user visits search before typing; handle or return empty as
-     * appropriate for the provider.
-     *
-     * ```kotlin
-     * feed { query ->
-     *     tabs("tracks" to "Tracks", "artists" to "Artists")
-     *     page { tab, cursor ->
-     *         val item = when (tab?.id) {
-     *             "artists" -> artist("a-1", query)
-     *             else -> track("t-1", query) { artist("a-1", "Nova") }
-     *         }
-     *         listOf(StandardFeedItem.Media(item)).toFeedPage()
-     *     }
-     * }
-     * ```
-     *
-     * @param block Configuration block executed on [FeedScope][dev.brahmkshatriya.echo.dsl.FeedScope] with the search `query` (`page` required).
+     * **Required.** Declares the search results feed for `query` on [FeedScope] (`page` required,
+     * `tabs` optional). `query` may be empty before the user types.
+     * See [SearchFeatureScope] for an example.
      */
-    public fun feed(block: FeedScope<F>.(query: String) -> Unit)
+    public fun feed(block: FeedScope.(query: String) -> Unit)
 }

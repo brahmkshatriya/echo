@@ -15,11 +15,11 @@ import java.io.File
 import java.security.MessageDigest
 
 internal fun echoSdkVersion(): String =
-    EchoWasmExtensionPlugin::class.java.`package`?.implementationVersion ?: "1.0.0"
+    EchoWasmExtensionPlugin::class.java.`package`?.implementationVersion ?: "1.1.0"
 
 internal fun Project.configureKtorWasiSubstitution(ktorVersion: String) {
     configurations.matching {
-        it.name.startsWith("wasmWasi") || it.name.startsWith("wasmtime")
+        it.name.startsWith("wasmWasi") || it.name.startsWith("nanowasm")
     }.configureEach {
         resolutionStrategy.dependencySubstitution {
             all {
@@ -98,11 +98,11 @@ internal fun buildExtensionSnapshot(item: EchoExtensionConfig): EchoExtensionSna
         webSocket = wasmItem?.permissions?.webSocket?.get().orEmpty(),
         tcp = wasmItem?.permissions?.tcp?.get().orEmpty(),
         udp = wasmItem?.permissions?.udp?.get().orEmpty(),
-        storage = wasmItem?.permissions?.storage?.get() ?: false,
-        credentials = wasmItem?.permissions?.credentials?.get() ?: false,
         webView = wasmItem?.permissions?.webView?.get().orEmpty(),
         crossExtensionEnabled = wasmItem?.permissions?.crossExtensionEnabled?.get() ?: false,
         crossExtensionIds = wasmItem?.permissions?.crossExtensionIds?.get().orEmpty(),
+        nativeDriver = wasmItem?.permissions?.nativeDriver?.get() ?: false,
+        files = wasmItem?.permissions?.files?.get() ?: false,
         links = item.links.rules.toList(),
     )
 }

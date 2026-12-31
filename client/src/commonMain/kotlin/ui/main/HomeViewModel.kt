@@ -13,6 +13,7 @@ import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.storage.CrashLogKind
 import dev.brahmkshatriya.echo.app.storage.FeedCacheKey
 import dev.brahmkshatriya.echo.app.storage.FeedCacheScope
+import dev.brahmkshatriya.echo.app.ui.UiSessionStore
 import dev.brahmkshatriya.echo.app.ui.feed.FeedCacheBinding
 import dev.brahmkshatriya.echo.app.ui.feed.FeedController
 import dev.brahmkshatriya.echo.app.ui.feed.FeedFilterSortSelection
@@ -34,8 +35,9 @@ import kotlinx.coroutines.launch
  */
 internal abstract class ExtensionFeedScreenViewModel(
     private val extensionComponent: ExtensionComponent,
+    private val uiSessionStore: UiSessionStore?,
     private val requiredCapability: Capability,
-    private val invalidationScope: ExtensionEvent.FeedInvalidated.Scope,
+    private val invalidationScopes: Set<ExtensionEvent.FeedInvalidated.Scope>,
     private val cacheScope: FeedCacheScope,
     private val cacheFeedId: String,
     private val defaultButtons: FeedButtons = FeedButtons.None,
@@ -66,6 +68,24 @@ internal abstract class ExtensionFeedScreenViewModel(
     init {
         observeSelectedExtension()
         observeFeedInvalidations()
+        observeFeedControlsPersistence()
+    }
+
+    private fun observeFeedControlsPersistence() {
+        val store = uiSessionStore ?: return
+        viewModelScope.launch {
+            snapshotFlow {
+                val extId = boundExtensionId ?: return@snapshotFlow null
+                if (controller.state.isInitialLoading && controller.state.rawItems.isEmpty()) return@snapshotFlow null
+                extId to controller.exportControls()
+            }
+                .distinctUntilChanged()
+                .collect { pair ->
+                    if (pair != null) {
+                        store.updateFeedControls("$cacheFeedId:${pair.first}", pair.second)
+                    }
+                }
+        }
     }
 
     private fun observeSelectedExtension() {
@@ -93,8 +113,12 @@ internal abstract class ExtensionFeedScreenViewModel(
         when (signal) {
             is ExtensionComponent.AccountFeedSignal.Switching -> controller.suspendForReload()
             is ExtensionComponent.AccountFeedSignal.Invalidated -> {
+                val targetId = signal.feedId
+                val matchesDisplayedMedia = signal.scope == ExtensionEvent.FeedInvalidated.Scope.MediaItem &&
+                    (targetId == null || controller.containsMediaItem(targetId))
                 val affectsFeed = signal.scope == ExtensionEvent.FeedInvalidated.Scope.All ||
-                    signal.scope == invalidationScope
+                    signal.scope in invalidationScopes ||
+                    matchesDisplayedMedia
                 if (!affectsFeed) return
                 val ext = boundExtensionId?.let(extensionComponent::get)
                 controller.invalidate(cache = ext?.let(::cacheBinding))
@@ -104,12 +128,22 @@ internal abstract class ExtensionFeedScreenViewModel(
 
     private fun bindExtension(ext: ManagedExtension?) {
         boundExtensionId = ext?.id
-        val handle = ext?.handle
-        if (ext == null || handle == null || requiredCapability !in ext.capabilities) {
+        if (ext == null || requiredCapability !in ext.capabilities) {
             controller.clear()
             return
         }
-        val preferredTab = selectedTabsByExtension[ext.id]
+        val savedControls = uiSessionStore?.feedControls("$cacheFeedId:${ext.id}")
+        val preferredTab = selectedTabsByExtension[ext.id] ?: savedControls?.selectedTabId
+        val handle = ext.handle
+        if (handle == null) {
+            controller.preloadFromCache(
+                defaultButtons = defaultButtons,
+                cache = cacheBinding(ext),
+                preferredTabId = preferredTab,
+                initialControls = savedControls,
+            )
+            return
+        }
         controller.bind(
             dataSource = HandleFeedDataSource(
                 handle = handle,
@@ -120,6 +154,7 @@ internal abstract class ExtensionFeedScreenViewModel(
             preferredTabId = preferredTab,
             resetTransforms = true,
             cache = cacheBinding(ext),
+            initialControls = savedControls,
         )
     }
 
@@ -165,10 +200,12 @@ internal abstract class ExtensionFeedScreenViewModel(
 
 internal class HomeViewModel(
     extensionComponent: ExtensionComponent,
+    uiSessionStore: UiSessionStore? = null,
 ) : ExtensionFeedScreenViewModel(
     extensionComponent = extensionComponent,
+    uiSessionStore = uiSessionStore,
     requiredCapability = Capability.HomeFeed,
-    invalidationScope = ExtensionEvent.FeedInvalidated.Scope.Home,
+    invalidationScopes = setOf(ExtensionEvent.FeedInvalidated.Scope.Home),
     cacheScope = FeedCacheScope.Home,
     cacheFeedId = "home",
     tabsLoader = { homeTabs() },

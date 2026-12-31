@@ -1,14 +1,41 @@
 package dev.brahmkshatriya.echo.offline.source
 
+import dev.brahmkshatriya.echo.dsl.EchoFiles
+import dev.brahmkshatriya.echo.models.EchoFileEntry
+import dev.brahmkshatriya.echo.models.EchoFileRoot
+import dev.brahmkshatriya.echo.models.EchoFileScanChunk
+import dev.brahmkshatriya.echo.models.EchoFileSliceResult
+import dev.brahmkshatriya.echo.models.EchoFilesCapabilities
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.offline.MusicRoot
-import dev.brahmkshatriya.echo.offline.audio.AudioMetadataParser
 import dev.brahmkshatriya.echo.offline.audio.RandomAccessSource
-import dev.brahmkshatriya.kmpstorage.KmpStorage
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import dev.brahmkshatriya.echo.runCatchingNonCancellation
 
 internal const val MAX_SCAN_DIRECTORY_DEPTH: Int = 32
+private const val RANDOM_ACCESS_BLOCK_SIZE: Int = 32 * 1024
+private const val MAX_CACHED_BLOCKS_PER_FILE: Int = 8
+private const val DIRECT_TAIL_READ_MAX_BYTES: Int = 64 * 1024
+private const val DEFAULT_HEAD_READ_BYTES: Int = 65_536
+private const val DEFAULT_TAIL_READ_BYTES: Int = 16_384
+private const val DEFAULT_TEXT_READ_BYTES: Int = 512 * 1024
+private const val DEFAULT_SCAN_CHUNK_ENTRIES: Int = 200
+
+private const val UNAVAILABLE_FILES_MESSAGE: String =
+    "Local folder access is unavailable on this host or browser. Try Chrome, Edge, or the Echo desktop/mobile app."
+
+private val SUPPORTED_AUDIO_EXTENSIONS: Set<String> = setOf(
+    "mp3", "flac", "ogg", "oga", "opus", "m4a", "m4b", "m4p", "mp4",
+    "aac", "wav", "wave", "aif", "aiff", "aifc", "wma", "wv", "ape",
+    "mka", "webm", "alac", "dsf", "dff", "spx", "mpc", "tta",
+)
+
+private val COVER_FILE_NAMES: Set<String> = setOf(
+    "cover", "folder", "front", "albumart", "album", "artwork", "thumb",
+    "albumartsmall", "cover_front", "front_cover",
+)
+
+private val LYRIC_EXTENSIONS: Set<String> = setOf("lrc")
+private val COVER_IMAGE_EXTENSIONS: Set<String> = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
 data class ScannedFileEntry(
     val rootId: String,
@@ -18,155 +45,344 @@ data class ScannedFileEntry(
     val playUri: String,
     val sizeBytes: Long,
     val mtimeMs: Long,
-    val mimeType: String?,
-)
-
-data class ScannedFolderListing(
-    val audioFiles: List<ScannedFileEntry> = emptyList(),
-    /** Keyed by `relativePathWithoutExtension.lowercase()`. */
-    val sidecarLyrics: Map<String, ScannedFileEntry> = emptyMap(),
-    /** Keyed by `parentRelativeDir.lowercase()`. */
-    val folderCovers: Map<String, ScannedFileEntry> = emptyMap(),
+    val mimeType: String? = null,
 )
 
 /**
- * Platform-abstracted folder picker and local filesystem / SAF / Web FSAA source.
+ * Platform-abstracted local music source backed by Echo's permission-gated [EchoFiles] service.
  */
-interface LocalMusicSource {
+class LocalMusicSource(
+    private val files: EchoFiles,
+) {
+    private var capsLoaded = false
+    var capabilities: EchoFilesCapabilities = EchoFilesCapabilities()
+        private set
+
+    val isFilesAvailable: Boolean
+        get() = capabilities.available
+
     val supportsFolderPicker: Boolean
-    val isWebFileSystemAccess: Boolean
-        get() = false
-    val unsupportedBrowserMessage: String?
-        get() = null
+        get() = capabilities.supportsFolderPicker
 
-    /** Optional suggested default root(s) such as `~/Music` on Desktop or app `Documents` on iOS. */
-    suspend fun suggestedDefaultRoots(): List<MusicRoot> = emptyList()
+    val unavailableMessage: String?
+        get() = if (capsLoaded &&
+            !capabilities.available &&
+            !capabilities.supportsFolderPicker &&
+            !capabilities.supportsDirectPaths
+        ) {
+            UNAVAILABLE_FILES_MESSAGE
+        } else {
+            null
+        }
 
-    /** Opens the native OS folder picker (SAF tree on Android, OS dialog on Desktop/iOS, FSAA on Web). */
-    suspend fun pickFolder(): MusicRoot?
+    suspend fun ensureCapabilitiesLoaded() {
+        if (capsLoaded && (capabilities.supportsFolderPicker || capabilities.available)) return
+        val loaded = runCatchingNonCancellation { files.capabilities() }.getOrNull() ?: return
+        capabilities = loaded
+        capsLoaded = true
+    }
 
-    /** Returns `true` if this root can currently be read without prompting the user. */
-    suspend fun hasReadAccess(root: MusicRoot): Boolean = true
+    suspend fun pickFolder(
+        title: String? = null,
+        initialPath: String? = null,
+    ): MusicRoot? = runCatchingNonCancellation {
+        files.pickFolder(title = title, initialPath = initialPath)?.toMusicRoot()
+    }.getOrNull()
 
-    /** Requests permission interactively (e.g. Web FSAA `requestPermission` on user click). */
-    suspend fun requestReadAccess(root: MusicRoot): Boolean = true
+    suspend fun suggestedMusicFolders(): List<MusicRoot> = runCatchingNonCancellation {
+        files.suggestedMusicFolders().map { it.toMusicRoot() }
+    }.getOrDefault(emptyList())
 
-    /** Releases any persisted OS permission/bookmark/handle when the user removes a root folder. */
-    suspend fun releaseRoot(root: MusicRoot) {}
+    suspend fun addRootPath(path: String): MusicRoot? = runCatchingNonCancellation {
+        files.addFolderPath(path)?.toMusicRoot()
+    }.getOrNull()
 
-    /** Recursively enumerates supported audio files, sidecar `.lrc` files, and folder cover images. */
-    suspend fun scanRoot(
+    suspend fun hasReadAccess(root: MusicRoot): Boolean = runCatchingNonCancellation {
+        files.hasReadAccess(root.toEchoFileRoot())
+    }.getOrDefault(false)
+
+    suspend fun releaseRoot(root: MusicRoot) {
+        runCatchingNonCancellation {
+            files.releaseRoot(root.toEchoFileRoot())
+        }
+    }
+
+    suspend fun startScan(
         root: MusicRoot,
         ignoreNomedia: Boolean,
-        onDiscovered: (Int) -> Unit = {},
-    ): ScannedFolderListing
+    ): String = files.startScan(
+        root = root.toEchoFileRoot(),
+        audioExtensions = SUPPORTED_AUDIO_EXTENSIONS,
+        coverFileNames = COVER_FILE_NAMES,
+        lyricExtensions = LYRIC_EXTENSIONS,
+        ignoreNomedia = ignoreNomedia,
+    )
 
-    /** Opens a seekable header/tail reader for [entry] during metadata parsing. */
-    suspend fun openRandomAccess(entry: ScannedFileEntry): RandomAccessSource?
+    suspend fun pollScanChunk(
+        sessionId: String,
+        maxEntries: Int = DEFAULT_SCAN_CHUNK_ENTRIES,
+    ): EchoFileScanChunk = files.pollScanChunk(
+        sessionId = sessionId,
+        maxEntries = maxEntries,
+    )
 
-    /** Opens a seekable reader from persisted track coordinates (used for lazy embedded lyrics/art). */
+    suspend fun finishScan(sessionId: String) {
+        if (sessionId.isEmpty()) return
+        runCatchingNonCancellation { files.finishScan(sessionId) }
+    }
+
+    suspend fun readHeaderAndTail(
+        rootId: String,
+        relativePath: String,
+        playUri: String,
+        headBytes: Int = DEFAULT_HEAD_READ_BYTES,
+        tailBytes: Int = DEFAULT_TAIL_READ_BYTES,
+        parseOggGranule: Boolean = false,
+    ): EchoFileSliceResult = files.readHeaderAndTail(
+        rootId = rootId,
+        relativePath = relativePath,
+        playUri = playUri,
+        headBytes = headBytes,
+        tailBytes = tailBytes,
+        parseOggGranule = parseOggGranule,
+    )
+
+    suspend fun readRange(
+        rootId: String,
+        relativePath: String,
+        playUri: String,
+        offset: Long,
+        length: Int,
+    ): ByteArray = files.readRange(
+        rootId = rootId,
+        relativePath = relativePath,
+        playUri = playUri,
+        offset = offset,
+        length = length,
+    )
+
+    suspend fun openRandomAccess(
+        entry: ScannedFileEntry,
+        parseOggGranule: Boolean = isOggFileName(entry.fileName),
+    ): RandomAccessSource {
+        val slice = readHeaderAndTail(
+            rootId = entry.rootId,
+            relativePath = entry.relativePath,
+            playUri = entry.playUri,
+            parseOggGranule = parseOggGranule,
+        )
+        return FilesRandomAccessSource(
+            source = this,
+            rootId = entry.rootId,
+            relativePath = entry.relativePath,
+            playUri = entry.playUri,
+            slice = slice,
+            fallbackSize = entry.sizeBytes,
+        )
+    }
+
     suspend fun openRandomAccessByPath(
         rootId: String,
         relativePath: String,
         storedPlayUri: String,
-    ): RandomAccessSource?
+        parseOggGranule: Boolean = isOggFileName(relativePath),
+    ): RandomAccessSource? {
+        val slice = runCatchingNonCancellation {
+            readHeaderAndTail(
+                rootId = rootId,
+                relativePath = relativePath,
+                playUri = storedPlayUri,
+                parseOggGranule = parseOggGranule,
+            )
+        }.getOrNull() ?: return null
+        if (slice.fileSize <= 0L && slice.head.isEmpty()) return null
+        return FilesRandomAccessSource(
+            source = this,
+            rootId = rootId,
+            relativePath = relativePath,
+            playUri = storedPlayUri,
+            slice = slice,
+            fallbackSize = slice.fileSize,
+        )
+    }
 
-    /** Reads a sidecar text file (e.g. `.lrc`) bounded to [maxBytes]. */
     suspend fun readTextFile(
         rootId: String,
         relativePath: String,
         storedUri: String,
-        maxBytes: Int = 512 * 1024,
-    ): String?
+        maxBytes: Int = DEFAULT_TEXT_READ_BYTES,
+    ): String? = runCatchingNonCancellation {
+        files.readTextFile(
+            rootId = rootId,
+            relativePath = relativePath,
+            playUri = storedUri,
+            maxBytes = maxBytes,
+        )
+    }.getOrNull()
 
-    /** Resolves a playback URI right before playback (e.g. creates a fresh `blob:` URL on Web). */
-    suspend fun resolvePlaybackUri(
-        rootId: String,
-        relativePath: String,
-        storedPlayUri: String,
-    ): String = storedPlayUri
-
-    /** Resolves a folder cover URI for display (returns `file://` / `content://` or a Web `blob:` URL). */
     suspend fun resolveFolderCoverSource(
         rootId: String,
         folderCoverUri: String,
-    ): ImageSource? = ImageSource.Uri(folderCoverUri)
+    ): ImageSource? = runCatchingNonCancellation {
+        files.resolveFolderCoverSource(rootId = rootId, playUri = folderCoverUri)
+    }.getOrNull()
 
-    /**
-     * Observes real-time filesystem / SAF / FSAA changes recursively across accessible [roots].
-     * Emits the affected root ID (or `null` if any root may have changed). Cancelling collection
-     * immediately tears down all OS watches, handles, cursors, and observers.
-     */
-    fun observeRoots(roots: List<MusicRoot>): Flow<String?> = emptyFlow()
+    suspend fun setWatchedRoots(roots: List<MusicRoot>) {
+        if (!capabilities.supportsWatching) return
+        runCatchingNonCancellation {
+            files.setWatchedRoots(roots.map { it.toEchoFileRoot() })
+        }
+    }
+
+    suspend fun pollWatchChanges(): Boolean =
+        capabilities.supportsWatching &&
+            runCatchingNonCancellation { files.pollWatchChanges() }.getOrDefault(false)
 }
 
-/** Creates the default platform [LocalMusicSource] backed by SAF / filesystem / iOS / Web FSAA. */
-expect fun createPlatformLocalMusicSource(storage: KmpStorage): LocalMusicSource
+private class FilesRandomAccessSource(
+    private val source: LocalMusicSource,
+    private val rootId: String,
+    private val relativePath: String,
+    private val playUri: String,
+    slice: EchoFileSliceResult,
+    fallbackSize: Long,
+) : RandomAccessSource {
+    override val size: Long = slice.fileSize.takeIf { it > 0L } ?: fallbackSize
+    override val precomputedOggTailGranule: Long? = slice.oggTailGranule
 
-internal class ScannedListingBuilder {
-    private val audioFiles = mutableListOf<ScannedFileEntry>()
-    private val sidecarLyrics = linkedMapOf<String, ScannedFileEntry>()
-    private val folderCovers = linkedMapOf<String, Pair<Int, ScannedFileEntry>>()
+    private val headBytes: ByteArray =
+        slice.oggHeaderBytes?.takeIf { it.size > slice.head.size } ?: slice.head
+    private val tailBytes: ByteArray = slice.tail
+    private val tailOffset: Long = slice.tailOffset
+    private val blockCache = LinkedHashMap<Long, ByteArray>()
 
-    val audioCount: Int
-        get() = audioFiles.size
+    override suspend fun readAt(offset: Long, length: Int): ByteArray {
+        if (offset < 0L || length <= 0 || (size >= 0L && offset >= size)) return ByteArray(0)
+        val clamped = if (size >= 0L) length.toLong().coerceAtMost(size - offset).toInt() else length
+        if (clamped <= 0) return ByteArray(0)
 
-    fun add(entry: ScannedFileEntry): Boolean {
-        val ext = entry.fileName.substringAfterLast('.', "").lowercase()
-        return when {
-            AudioMetadataParser.isSupportedAudioFile(entry.fileName) -> {
-                audioFiles += entry
-                true
-            }
-            ext == "lrc" -> {
-                sidecarLyrics[pathWithoutExtension(entry.relativePath).lowercase()] = entry
-                false
-            }
-            else -> {
-                recordFolderCover(entry)
-                false
-            }
+        val end = offset + clamped.toLong()
+        if (end <= headBytes.size.toLong()) {
+            val start = offset.toInt()
+            return headBytes.copyOfRange(start, start + clamped)
         }
+        if (tailBytes.isNotEmpty() && offset >= tailOffset && end <= tailOffset + tailBytes.size.toLong()) {
+            val start = (offset - tailOffset).toInt()
+            return tailBytes.copyOfRange(start, start + clamped)
+        }
+
+        val isSmallTailRead = offset >= RANDOM_ACCESS_BLOCK_SIZE.toLong() &&
+            size > 0L &&
+            end >= size &&
+            clamped <= DIRECT_TAIL_READ_MAX_BYTES
+        if (clamped > RANDOM_ACCESS_BLOCK_SIZE || isSmallTailRead) {
+            return fetchRange(offset, clamped)
+        }
+
+        val startBlock = offset / RANDOM_ACCESS_BLOCK_SIZE
+        val endBlock = (offset + clamped - 1L) / RANDOM_ACCESS_BLOCK_SIZE
+        if (startBlock == endBlock) {
+            val block = readBlock(startBlock)
+            val localOffset = (offset - startBlock * RANDOM_ACCESS_BLOCK_SIZE).toInt()
+            if (localOffset >= block.size) return ByteArray(0)
+            val avail = (block.size - localOffset).coerceAtMost(clamped)
+            return block.copyOfRange(localOffset, localOffset + avail)
+        }
+        return readAcrossBlocks(offset, clamped)
     }
 
-    private fun recordFolderCover(entry: ScannedFileEntry) {
-        val score = CoverFileScorer.scoreCoverFile(entry.fileName)
-        if (score <= 0) return
-        val dirKey = entry.parentRelativeDir.lowercase()
-        val existing = folderCovers[dirKey]
-        if (existing == null || score > existing.first) {
-            folderCovers[dirKey] = score to entry
+    private suspend fun readAcrossBlocks(offset: Long, clamped: Int): ByteArray {
+        val out = ByteArray(clamped)
+        var written = 0
+        var cursor = offset
+        while (written < clamped) {
+            val blkIdx = cursor / RANDOM_ACCESS_BLOCK_SIZE
+            val block = readBlock(blkIdx)
+            val localOffset = (cursor - blkIdx * RANDOM_ACCESS_BLOCK_SIZE).toInt()
+            if (localOffset >= block.size) break
+            val take = (block.size - localOffset).coerceAtMost(clamped - written)
+            block.copyInto(out, written, localOffset, localOffset + take)
+            written += take
+            cursor += take
         }
+        return if (written == clamped) out else out.copyOf(written)
     }
 
-    fun build(): ScannedFolderListing = ScannedFolderListing(
-        audioFiles = audioFiles,
-        sidecarLyrics = sidecarLyrics,
-        folderCovers = folderCovers.mapValues { it.value.second },
+    private suspend fun readBlock(blockIndex: Long): ByteArray {
+        blockCache[blockIndex]?.let { return it }
+        val blockOffset = blockIndex * RANDOM_ACCESS_BLOCK_SIZE
+        val fetched = fetchRange(blockOffset, RANDOM_ACCESS_BLOCK_SIZE)
+        blockCache[blockIndex] = fetched
+        while (blockCache.size > MAX_CACHED_BLOCKS_PER_FILE) {
+            val oldest = blockCache.keys.firstOrNull() ?: break
+            blockCache.remove(oldest)
+        }
+        return fetched
+    }
+
+    private suspend fun fetchRange(offset: Long, length: Int): ByteArray = source.readRange(
+        rootId = rootId,
+        relativePath = relativePath,
+        playUri = playUri,
+        offset = offset,
+        length = length,
+    )
+
+    override fun close() {
+        blockCache.clear()
+    }
+}
+
+internal fun MusicRoot.toEchoFileRoot(): EchoFileRoot = EchoFileRoot(
+    id = id,
+    label = label,
+    uri = uri,
+    persistentToken = persistentToken,
+)
+
+internal fun EchoFileRoot.toMusicRoot(): MusicRoot = MusicRoot(
+    id = id,
+    label = label,
+    uri = uri,
+    persistentToken = persistentToken,
+)
+
+internal fun EchoFileEntry.toScannedFileEntry(): ScannedFileEntry {
+    val cleanRel = normalizeRelativePath(relativePath)
+    val parentDir = cleanRel.substringBeforeLast('/', missingDelimiterValue = "")
+    return ScannedFileEntry(
+        rootId = rootId,
+        relativePath = cleanRel,
+        fileName = name,
+        parentRelativeDir = parentDir,
+        playUri = playUri,
+        sizeBytes = sizeBytes,
+        mtimeMs = lastModifiedMs,
+        mimeType = mimeType,
     )
 }
 
-internal object CoverFileScorer {
-    internal val imageExtensions: Set<String> = setOf("jpg", "jpeg", "png", "webp", "bmp")
-
-    fun scoreCoverFile(fileName: String): Int {
-        val ext = fileName.substringAfterLast('.', "").lowercase()
-        if (ext !in imageExtensions) return 0
-        val base = fileName.substringBeforeLast('.').lowercase()
-        var score = when (ext) {
-            "jpg" -> 3
-            "png" -> 2
-            "webp", "jpeg" -> 2
-            else -> 1
-        }
-        score += when {
-            base == "cover" || base == "folder" || base == "front" || base == "albumart" -> 24
-            base.startsWith("cover") || base.startsWith("folder") || base.startsWith("albumart") -> 16
-            base.contains("cover") || base.contains("front") || base.contains("albumart") -> 8
-            else -> 0
-        }
-        return if (score >= 3) score else 0
+internal fun scoreCoverFile(fileName: String): Int {
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    if (ext !in COVER_IMAGE_EXTENSIONS) return 0
+    val base = fileName.substringBeforeLast('.').lowercase()
+    var score = when (ext) {
+        "jpg" -> 3
+        "png", "webp", "jpeg" -> 2
+        else -> 1
     }
+    score += when {
+        base == "cover" || base == "folder" || base == "front" || base == "albumart" -> 24
+        base.startsWith("cover") || base.startsWith("folder") || base.startsWith("albumart") -> 16
+        base.contains("cover") || base.contains("front") || base.contains("albumart") -> 8
+        else -> 0
+    }
+    return score
+}
+
+private fun isOggFileName(fileNameOrPath: String): Boolean {
+    val ext = fileNameOrPath.substringAfterLast('.', "").lowercase()
+    return ext == "ogg" || ext == "oga" || ext == "opus"
 }
 
 internal fun normalizeRelativePath(raw: String): String =
@@ -177,115 +393,4 @@ internal fun pathWithoutExtension(relativePath: String): String {
     val dot = norm.lastIndexOf('.')
     val slash = norm.lastIndexOf('/')
     return if (dot > slash) norm.substring(0, dot) else norm
-}
-
-/**
- * Normalizes a native root path while preserving Unix `"/"` and Windows drive roots `"D:/"`.
- */
-internal fun normalizeFilesystemRootPath(rawPath: String): String {
-    val slashPath = rawPath.replace('\\', '/')
-    if (slashPath.isEmpty()) return ""
-    if (slashPath.all { it == '/' }) return "/"
-    val trimmed = slashPath.trimEnd('/')
-    if (trimmed.length == 2 &&
-        (trimmed[0] in 'A'..'Z' || trimmed[0] in 'a'..'z') &&
-        trimmed[1] == ':'
-    ) {
-        return "$trimmed/"
-    }
-    return trimmed
-}
-
-internal fun joinChildPath(parent: String, childName: String): String =
-    if (parent.endsWith('/')) "$parent$childName" else "$parent/$childName"
-
-private const val FILE_URI_HEX = "0123456789ABCDEF"
-
-internal fun pathToFileUri(rawPath: String): String {
-    val slashPath = rawPath.replace('\\', '/')
-    val isUnc = slashPath.startsWith("//")
-    val isWindowsDrive = slashPath.length >= 2 &&
-        (slashPath[0] in 'A'..'Z' || slashPath[0] in 'a'..'z') &&
-        slashPath[1] == ':'
-    val uriPath = when {
-        isUnc -> slashPath.removePrefix("//")
-        isWindowsDrive -> "/$slashPath"
-        slashPath.startsWith('/') -> slashPath
-        else -> "/$slashPath"
-    }
-    val bytes = uriPath.encodeToByteArray()
-    val sb = StringBuilder("file://".length + bytes.size + 16)
-    sb.append("file://")
-    for (i in bytes.indices) {
-        val b = bytes[i].toInt() and 0xFF
-        val isDriveColon = isWindowsDrive && i == 2 && b == ':'.code
-        if (isSafeFileUriByte(b) || isDriveColon) {
-            sb.append(b.toChar())
-        } else {
-            sb.append('%')
-            sb.append(FILE_URI_HEX[(b ushr 4) and 0x0F])
-            sb.append(FILE_URI_HEX[b and 0x0F])
-        }
-    }
-    return sb.toString()
-}
-
-internal fun fileUriToPath(uri: String): String {
-    if (!uri.startsWith("file://", ignoreCase = true)) return uri
-    val raw = uri.substring("file://".length)
-    val decoded = percentDecode(raw)
-    return if (
-        decoded.length >= 3 &&
-        decoded[0] == '/' &&
-        (decoded[1] in 'A'..'Z' || decoded[1] in 'a'..'z') &&
-        decoded[2] == ':'
-    ) {
-        decoded.substring(1)
-    } else {
-        decoded
-    }
-}
-
-private fun isSafeFileUriByte(byte: Int): Boolean =
-    (byte in 'A'.code..'Z'.code) ||
-        (byte in 'a'.code..'z'.code) ||
-        (byte in '0'.code..'9'.code) ||
-        byte == '-'.code ||
-        byte == '.'.code ||
-        byte == '_'.code ||
-        byte == '~'.code ||
-        byte == '/'.code
-
-private fun percentDecode(input: String): String {
-    if ('%' !in input) return input
-    val out = ArrayList<Byte>(input.length)
-    var i = 0
-    while (i < input.length) {
-        if (input[i] == '%' && i + 2 < input.length) {
-            val hi = hexVal(input[i + 1])
-            val lo = hexVal(input[i + 2])
-            if (hi >= 0 && lo >= 0) {
-                out += ((hi shl 4) or lo).toByte()
-                i += 3
-                continue
-            }
-        }
-        val runStart = i
-        i++
-        while (i < input.length && input[i] != '%') {
-            i++
-        }
-        val utf8 = input.encodeToByteArray(startIndex = runStart, endIndex = i)
-        for (b in utf8) {
-            out += b
-        }
-    }
-    return ByteArray(out.size) { out[it] }.decodeToString()
-}
-
-private fun hexVal(c: Char): Int = when (c) {
-    in '0'..'9' -> c - '0'
-    in 'a'..'f' -> c - 'a' + 10
-    in 'A'..'F' -> c - 'A' + 10
-    else -> -1
 }

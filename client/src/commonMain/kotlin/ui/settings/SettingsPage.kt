@@ -10,13 +10,13 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CardElevation
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SearchBarScrollState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
@@ -50,8 +50,13 @@ import dev.brahmkshatriya.echo.app.settings.LocalTrayIconSupported
 import dev.brahmkshatriya.echo.app.settings.ReplayGainMode
 import dev.brahmkshatriya.echo.app.ui.CrashLogs
 import dev.brahmkshatriya.echo.app.ui.ExtensionDetail
+import dev.brahmkshatriya.echo.app.ui.ExtensionSettingsPage
 import dev.brahmkshatriya.echo.app.ui.Extensions
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
+import dev.brahmkshatriya.echo.app.ui.SavedSettingsUiState
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
+import dev.brahmkshatriya.echo.app.ui.restoreTextAndSelection
 import dev.brahmkshatriya.echo.app.ui.SettingsSection
 import dev.brahmkshatriya.echo.app.ui.components.LazyListFastScrollbar
 import dev.brahmkshatriya.echo.app.ui.components.LocalContentOverlayHost
@@ -67,12 +72,15 @@ import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
 import dev.brahmkshatriya.echo.app.ui.components.paneOnly
 import dev.brahmkshatriya.echo.app.ui.components.popFrom
 import dev.brahmkshatriya.echo.app.ui.components.rememberResponsiveTopAppBarScrollBehavior
+import dev.brahmkshatriya.echo.app.ui.components.rememberTopBarAndSearchBarNestedScrollConnection
 import dev.brahmkshatriya.echo.app.ui.components.topBarWheelScroll
 import dev.brahmkshatriya.echo.app.ui.extensions.AddExtensionController
 import dev.brahmkshatriya.echo.app.ui.extensions.AddExtensionsBottomSheet
 import dev.brahmkshatriya.echo.app.ui.extensions.EchoSettingJumpBus
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionAccountSwitcherSheet
+import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionsSearchScrollEffects
 import dev.brahmkshatriya.echo.app.ui.extensions.LocalExtensionAuthController
+import dev.brahmkshatriya.echo.app.ui.extensions.extensionSettingsPageDestinationId
 import dev.brahmkshatriya.echo.app.ui.extensions.rememberPaneSearchBarPalette
 import dev.brahmkshatriya.echo.app.ui.extensions.rememberPaneSearchScaffoldState
 import dev.brahmkshatriya.echo.app.ui.extensions.sanitizeHttpUrl
@@ -93,11 +101,10 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class AppSettingsSection(
     val title: String,
-    val subtitle: String,
 ) {
-    Player("Player", "Playback & audio"),
-    LookAndFeel("Look and Feel", "Theme, player & visuals"),
-    Other("Other", "Links, logs, cache & backup"),
+    Player("Player"),
+    LookAndFeel("Look and Feel"),
+    Other("Other"),
 }
 
 @Composable
@@ -129,7 +136,33 @@ internal fun SettingsPage(modifier: Modifier = Modifier) {
     var accountActionInFlight by remember { mutableStateOf(false) }
     var addExtensionSheetRequested by remember { mutableStateOf(false) }
 
-    val searchTextFieldState = remember { TextFieldState() }
+    val uiSessionStore = LocalUiSessionStore.current
+    val initialSettingsSearch = remember(uiSessionStore) { uiSessionStore?.settingsUiState }
+    val searchTextFieldState = rememberTextFieldState(
+        initialText = initialSettingsSearch?.searchQuery.orEmpty(),
+    )
+    LaunchedEffect(searchTextFieldState, initialSettingsSearch) {
+        if (initialSettingsSearch != null && initialSettingsSearch.searchQuery.isNotEmpty() &&
+            searchTextFieldState.text.toString() == initialSettingsSearch.searchQuery
+        ) {
+            searchTextFieldState.restoreTextAndSelection(
+                value = initialSettingsSearch.searchQuery,
+                selectionStart = initialSettingsSearch.searchSelectionStart,
+                selectionEnd = initialSettingsSearch.searchSelectionEnd,
+            )
+        }
+    }
+    LaunchedEffect(searchTextFieldState, uiSessionStore) {
+        val store = uiSessionStore ?: return@LaunchedEffect
+        snapshotFlow {
+            val sel = searchTextFieldState.selection
+            SavedSettingsUiState(
+                searchQuery = searchTextFieldState.text.toString(),
+                searchSelectionStart = sel.start,
+                searchSelectionEnd = sel.end,
+            )
+        }.collect(store::updateSettingsUiState)
+    }
     val searchScaffold = rememberPaneSearchScaffoldState(searchTextFieldState = searchTextFieldState)
 
     val showMessage: (String) -> Unit = remember(scope, snackbarHostState) {
@@ -181,6 +214,21 @@ internal fun SettingsPage(modifier: Modifier = Modifier) {
             )
         }
     }
+    val openExtensionSettingsPage: (String, List<String>, String, String?) -> Unit =
+        remember(backStack, currentNavKey) {
+            { extensionId, pageKeyPath, title, targetKey ->
+                backStack?.navigateFrom(
+                    sourceKey = currentNavKey ?: backStack.lastOrNull(),
+                    target = ExtensionSettingsPage(
+                        extensionId = extensionId,
+                        pageKeyPath = pageKeyPath,
+                        title = title,
+                        targetSettingKey = targetKey,
+                    ),
+                    isSameDestination = ::isSameAppDestination,
+                )
+            }
+        }
     val openCrashLogs: (String?) -> Unit = remember(backStack, currentNavKey) {
         { extensionId ->
             backStack?.navigateFrom(
@@ -191,11 +239,12 @@ internal fun SettingsPage(modifier: Modifier = Modifier) {
         }
     }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState(key = "settings")
     val compactWindow = isCompactListWindow()
     val scrollBehavior = rememberResponsiveTopAppBarScrollBehavior(
         listState = listState,
         hideWhenCompact = compactWindow,
+        persistKey = "settings",
     )
     val showBack = backStack != null && backStack.size > 1
     val isSecondaryPane = paneInfo.isMultiPane && !paneInfo.isFirst
@@ -264,6 +313,7 @@ internal fun SettingsPage(modifier: Modifier = Modifier) {
         searchScaffold,
         openSection,
         openExtensionDetail,
+        openExtensionSettingsPage,
         openExtensions,
         openCrashLogs,
     ) {
@@ -275,8 +325,19 @@ internal fun SettingsPage(modifier: Modifier = Modifier) {
                     openSection(target.section, target.targetKey)
                 }
                 is SettingsSearchTarget.Extension -> {
-                    EchoSettingJumpBus.requestJump(target.extensionId, target.targetKey)
-                    openExtensionDetail(target.extensionId, target.targetKey)
+                    if (target.pageKeyPath.isEmpty()) {
+                        EchoSettingJumpBus.requestJump(target.extensionId, target.targetKey)
+                        openExtensionDetail(target.extensionId, target.targetKey)
+                    } else {
+                        val destId = extensionSettingsPageDestinationId(target.extensionId, target.pageKeyPath)
+                        EchoSettingJumpBus.requestJump(destId, target.targetKey)
+                        openExtensionSettingsPage(
+                            target.extensionId,
+                            target.pageKeyPath,
+                            target.pageTitle ?: target.pageKeyPath.last(),
+                            target.targetKey,
+                        )
+                    }
                 }
                 is SettingsSearchTarget.CrashLogs -> openCrashLogs(target.extensionId)
                 SettingsSearchTarget.ExtensionsList -> openExtensions()
@@ -326,11 +387,15 @@ internal fun SettingsPage(modifier: Modifier = Modifier) {
         }
     }
 
-    val scaffoldScrollModifier = if (!searchScaffold.isLargeScreen) {
-        Modifier.nestedScroll(searchScaffold.searchBarScrollBehavior.nestedScrollConnection)
-    } else {
-        Modifier
-    }
+    ExtensionsSearchScrollEffects(
+        isLargeScreen = searchScaffold.isLargeScreen,
+        searchBarScrollState = searchScaffold.searchBarScrollState,
+        listState = listState,
+    )
+    val headerNestedScrollConnection = rememberTopBarAndSearchBarNestedScrollConnection(
+        topBarBehavior = scrollBehavior,
+        searchBarBehavior = if (!searchScaffold.isLargeScreen) searchScaffold.searchBarScrollBehavior else null,
+    )
     val collapsedInputField: @Composable () -> Unit = {
         SettingsSearchInputField(
             expanded = false,
@@ -354,9 +419,8 @@ internal fun SettingsPage(modifier: Modifier = Modifier) {
             Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .topBarWheelScroll(scrollBehavior, expandOnly = true)
-                    .then(scaffoldScrollModifier),
+                    .nestedScroll(headerNestedScrollConnection)
+                    .topBarWheelScroll(scrollBehavior, expandOnly = true),
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0.dp),
                 topBar = {
@@ -390,6 +454,7 @@ internal fun SettingsPage(modifier: Modifier = Modifier) {
                     horizontalInsets = horizontalInsets,
                     isLargeScreen = searchScaffold.isLargeScreen,
                     scrollBehavior = scrollBehavior,
+                    searchBarScrollState = searchScaffold.searchBarScrollState,
                     selectedExtension = selectedExtension,
                     platformName = platformName,
                     cardColors = cardColors,
@@ -499,6 +564,7 @@ private fun SettingsMainListBody(
     horizontalInsets: WindowInsets,
     isLargeScreen: Boolean,
     scrollBehavior: TopAppBarScrollBehavior,
+    searchBarScrollState: SearchBarScrollState,
     selectedExtension: ManagedExtension?,
     platformName: String,
     cardColors: CardColors,
@@ -521,7 +587,12 @@ private fun SettingsMainListBody(
                 innerPadding = innerPadding,
                 bottomInsets = WindowInsets.safeDrawing.paneOnly(paneInfo, bottom = true),
                 extraTop = {
-                    if (isLargeScreen) 8.dp * scrollBehavior.hiddenFraction else 0.dp
+                    val topHidden = if (isLargeScreen) {
+                        scrollBehavior.hiddenFraction
+                    } else {
+                        scrollBehavior.hiddenFraction * searchBarScrollState.hiddenFraction
+                    }
+                    8.dp * topHidden
                 },
                 extraBottom = MaterialGroupDefaults.HorizontalPadding,
             )

@@ -12,6 +12,7 @@ internal object AiffAndMatroskaParser {
     private const val MAX_TEXT_CHUNK_BYTES = 64 * 1024L
     private const val MAX_EBML_SECTION_BYTES = 256 * 1024L
     private const val MAX_EBML_CLUSTER_SKIP_STEPS = 1024
+    private const val MAX_CHUNK_ITERATIONS = 4096
     private const val MAX_SEEK_TARGETS = 64
 
     // ---- AIFF / AIFC ----
@@ -29,8 +30,9 @@ internal object AiffAndMatroskaParser {
         var pos = 12L
         var sampleFrames = 0L
         var ssndPayloadBytes = 0L
+        var chunksRead = 0
 
-        while (pos + 8L <= declaredEnd) {
+        while (pos + 8L <= declaredEnd && chunksRead++ < MAX_CHUNK_ITERATIONS) {
             val head = source.readAt(pos, 8)
             if (head.size < 8) break
             val chunkId = head.ascii(0, 4)
@@ -55,7 +57,9 @@ internal object AiffAndMatroskaParser {
                 "ID3 ", "id3 " -> Id3Parser.parseId3v2Chunk(source, chunkStart, out)
             }
             val padded = chunkSize + (chunkSize and 1L)
-            pos = chunkStart + padded
+            val nextPos = chunkStart + padded
+            if (nextPos <= pos) break
+            pos = nextPos
         }
 
         val sr = out.sampleRateHz ?: 0
@@ -451,7 +455,8 @@ internal object AiffAndMatroskaParser {
         if (out.artwork != null || element.dataSize <= 0L) return
         var pos = element.dataStart
         val end = element.endOffset
-        while (pos < end && out.artwork == null) {
+        var iterations = 0
+        while (pos < end && out.artwork == null && iterations++ < MAX_CHUNK_ITERATIONS) {
             val child = readEbmlHeader(source, pos, end) ?: break
             if (child.id == ID_ATTACHED_FILE && child.dataSize > 0L) {
                 parseAttachedFile(source, child, out)
@@ -471,7 +476,8 @@ internal object AiffAndMatroskaParser {
         var dataLength = 0
         var pos = element.dataStart
         val end = element.endOffset
-        while (pos < end) {
+        var iterations = 0
+        while (pos < end && iterations++ < MAX_CHUNK_ITERATIONS) {
             val child = readEbmlHeader(source, pos, end) ?: break
             when (child.id) {
                 ID_FILE_MIME_TYPE -> if (child.dataSize in 1L..256L) {
@@ -569,7 +575,8 @@ internal object AiffAndMatroskaParser {
         onElement: (id: Long, dataStart: Int, dataLen: Int) -> Unit,
     ) {
         var pos = start
-        while (pos + 2 <= end) {
+        var iterations = 0
+        while (pos + 2 <= end && iterations++ < MAX_CHUNK_ITERATIONS) {
             val idLen = vintLength(buf.u8(pos), maxBytes = 4) ?: break
             if (pos + idLen >= end) break
             var id = 0L

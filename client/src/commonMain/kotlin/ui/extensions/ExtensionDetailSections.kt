@@ -1,18 +1,28 @@
 package dev.brahmkshatriya.echo.app.ui.extensions
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardColors
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,8 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.ExtensionLoadState
+import dev.brahmkshatriya.echo.app.extensions.ExtensionProgressEntry
 import dev.brahmkshatriya.echo.app.extensions.LinkOpenerStatus
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
@@ -45,7 +58,6 @@ import dev.brahmkshatriya.echo.app.ui.errors.copyErrorToClipboard
 import dev.brahmkshatriya.echo.app.ui.errors.formatExtensionSubtitle
 import dev.brahmkshatriya.echo.host.EchoAvailableUpdate
 import dev.brahmkshatriya.echo.host.EchoExtensionPermissionPolicy
-import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import dev.brahmkshatriya.echo.models.Account
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_check_circle
@@ -71,6 +83,7 @@ internal fun ExtensionDetailBody(
     linkWarningCardColors: CardColors,
     availableUpdate: EchoAvailableUpdate?,
     isUpdating: Boolean,
+    activeProgress: List<ExtensionProgressEntry>,
     canOpen: Boolean,
     showAuthSection: Boolean,
     settingsSections: List<SettingsSectionGroup>,
@@ -120,6 +133,7 @@ internal fun ExtensionDetailBody(
                 cardColor = cardColor,
                 availableUpdate = availableUpdate,
                 isUpdating = isUpdating,
+                activeProgress = activeProgress,
                 allowAdultContent = allowAdultContent,
                 onOpenUrl = onOpenUrl,
                 onMessage = onMessage,
@@ -146,8 +160,6 @@ internal fun ExtensionDetailBody(
                 hostState = viewModel.settingsHost,
                 keyPrefix = "detail-settings",
                 itemKeyPrefix = "ext-setting-",
-                customSettingsSpacerKey = "detail-custom-settings-spacer",
-                customSettingsKey = "detail-custom-settings-ui",
                 defaultSectionTitle = "Settings",
                 sections = settingsSections,
                 animateItems = true,
@@ -178,27 +190,25 @@ internal fun ExtensionDetailBody(
                 )
             }
 
-            if (extension.runtime == EchoRuntimeKind.Wasm) {
-                item(key = "detail-permissions-spacer", contentType = "spacer") {
-                    Spacer(Modifier.echoLazyItemAnimation(this).height(12.dp))
-                }
-                extensionPermissionsGroup(
-                    listState = listState,
-                    cardColors = cardColors,
-                    extension = extension,
-                    otherWasmExtensions = otherWasmExtensions,
-                    expanded = viewModel.permissionsExpanded,
-                    expandedCategories = viewModel.expandedPermissionCategories,
-                    onToggleSection = { viewModel.permissionsExpanded = !viewModel.permissionsExpanded },
-                    onToggleExpand = togglePermissionCategory,
-                    onUpdatePolicy = { transform -> viewModel.updatePermissionPolicy(transform, onMessage) },
-                    onReset = { viewModel.resetPermissions(onMessage) },
-                    onOpenAddPattern = { category ->
-                        viewModel.addPermissionPatternError = null
-                        viewModel.addPermissionPatternCategory = category
-                    },
-                )
+            item(key = "detail-permissions-spacer", contentType = "spacer") {
+                Spacer(Modifier.echoLazyItemAnimation(this).height(12.dp))
             }
+            extensionPermissionsGroup(
+                listState = listState,
+                cardColors = cardColors,
+                extension = extension,
+                otherWasmExtensions = otherWasmExtensions,
+                expanded = viewModel.permissionsExpanded,
+                expandedCategories = viewModel.expandedPermissionCategories,
+                onToggleSection = { viewModel.permissionsExpanded = !viewModel.permissionsExpanded },
+                onToggleExpand = togglePermissionCategory,
+                onUpdatePolicy = { transform -> viewModel.updatePermissionPolicy(transform, onMessage) },
+                onReset = { viewModel.resetPermissions(onMessage) },
+                onOpenAddPattern = { category ->
+                    viewModel.addPermissionPatternError = null
+                    viewModel.addPermissionPatternCategory = category
+                },
+            )
 
             extensionDetailMetadataSection(
                 listState = listState,
@@ -247,6 +257,7 @@ private fun LazyListScope.extensionDetailPrimaryItems(
     cardColor: Color,
     availableUpdate: EchoAvailableUpdate?,
     isUpdating: Boolean,
+    activeProgress: List<ExtensionProgressEntry>,
     allowAdultContent: Boolean,
     onOpenUrl: (String) -> Unit,
     onMessage: (String) -> Unit,
@@ -309,6 +320,24 @@ private fun LazyListScope.extensionDetailPrimaryItems(
         }
     }
 
+    if (activeProgress.isNotEmpty()) {
+        item(key = "detail-progress-spacer", contentType = "spacer") {
+            Spacer(Modifier.echoLazyItemAnimation(this).height(10.dp))
+        }
+        item(key = "detail-progress-card", contentType = "progress") {
+            ExtensionProgressCard(
+                entries = activeProgress,
+                modifier = Modifier
+                    .echoLazyItemAnimation(this)
+                    .stickyHeaderEdgeMask(
+                        state = listState,
+                        key = "detail-progress-card",
+                        clipAfterContentPadding = true,
+                    ),
+            )
+        }
+    }
+
     if (availableUpdate != null) {
         item(key = "detail-update-spacer", contentType = "spacer") {
             Spacer(Modifier.echoLazyItemAnimation(this).height(10.dp))
@@ -325,6 +354,76 @@ private fun LazyListScope.extensionDetailPrimaryItems(
                         key = "detail-update-card",
                         clipAfterContentPadding = true,
                     ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExtensionProgressCard(
+    entries: List<ExtensionProgressEntry>,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = MaterialGroupDefaults.HorizontalPadding),
+        shape = RoundedCornerShape(MaterialGroupDefaults.OuterRadius),
+        colors = CardDefaults.cardColors(
+            containerColor = colorScheme.secondaryContainer.copy(alpha = 0.45f),
+            contentColor = colorScheme.onSurface,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            for (entry in entries) {
+                ExtensionProgressRow(entry)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionProgressRow(entry: ExtensionProgressEntry) {
+    val countText = entry.total?.let { total -> "${entry.completed} / $total" }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = entry.label,
+                style = typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (countText != null) {
+                Text(
+                    text = countText,
+                    style = typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        val fraction = entry.fraction
+        if (fraction == null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

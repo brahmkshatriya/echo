@@ -1,10 +1,13 @@
 package dev.brahmkshatriya.echo.app.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import org.jetbrains.skia.EncodedImageFormat
@@ -45,13 +48,16 @@ internal actual fun rememberLinkSharer(
     onError: (String) -> Unit,
 ): (title: String?, url: String) -> Unit = rememberClipboardLinkSharer(onCopied, onError)
 
-internal actual fun echoPlatformLog(
-    level: EchoLogLevel,
-    tag: String,
-    message: String,
-    throwable: Throwable?,
-) {
-    if (level == EchoLogLevel.Debug) return
-    val detail = throwable?.let { " (${it.message ?: it::class.simpleName})" }.orEmpty()
-    println("[$tag/${level.name}] $message$detail")
+@Composable
+internal actual fun rememberScrollTickHaptic(): (major: Boolean) -> Unit {
+    val haptic = LocalHapticFeedback.current
+    return remember(haptic) {
+        { major ->
+            haptic.performHapticFeedback(
+                if (major) HapticFeedbackType.SegmentTick else HapticFeedbackType.SegmentFrequentTick,
+            )
+        }
+    }
 }
+
+internal expect fun isSkiaGpuContextCurrent(): Boolean

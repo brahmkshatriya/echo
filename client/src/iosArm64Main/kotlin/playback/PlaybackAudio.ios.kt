@@ -2,6 +2,7 @@
 
 package dev.brahmkshatriya.echo.app.playback
 
+import dev.brahmkshatriya.echo.app.platform.MediaNotificationAdapter
 import dev.brahmkshatriya.kmedianotification.MediaPlatform
 import dev.brahmkshatriya.kmedianotification.apple
 import kotlinx.cinterop.ExperimentalForeignApi

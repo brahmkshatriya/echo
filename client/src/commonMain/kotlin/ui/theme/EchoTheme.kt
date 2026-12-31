@@ -12,10 +12,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -86,7 +88,67 @@ val LocalFontScaleMultiplier = compositionLocalOf { 1f }
 val LocalCustomTheme = compositionLocalOf<ColorScheme?> { null }
 val LocalPlatformSystemTheme = compositionLocalOf<PlatformSystemTheme?> { null }
 val LocalOnDarkThemeChanged = compositionLocalOf<((dark: Boolean) -> Unit)?> { null }
+val LocalWindowBackgroundController = compositionLocalOf<WindowBackgroundController?> { null }
 val LocalIsDarkTheme = compositionLocalOf { true }
+
+internal const val WINDOW_BACKGROUND_PRIORITY_APP = 0
+internal const val WINDOW_BACKGROUND_PRIORITY_PAGE = 1
+internal const val WINDOW_BACKGROUND_PRIORITY_PLAYER = 2
+
+@Stable
+class WindowBackgroundController(
+    private val onApplyColor: (argb: Int) -> Unit,
+) {
+    private data class Entry(val token: Any, val priority: Int, val argb: Int)
+
+    private val entries = mutableListOf<Entry>()
+
+    fun set(token: Any, priority: Int, argb: Int) {
+        val index = entries.indexOfFirst { it.token === token }
+        val entry = Entry(token = token, priority = priority, argb = argb)
+        if (index >= 0) {
+            entries[index] = entry
+        } else {
+            entries.add(entry)
+        }
+        applyTop()
+    }
+
+    fun clear(token: Any) {
+        val index = entries.indexOfFirst { it.token === token }
+        if (index >= 0) {
+            entries.removeAt(index)
+            applyTop()
+        }
+    }
+
+    private fun applyTop() {
+        var top: Entry? = null
+        for (entry in entries) {
+            if (top == null || entry.priority >= top.priority) {
+                top = entry
+            }
+        }
+        top?.argb?.let(onApplyColor)
+    }
+}
+
+@Composable
+internal fun SyncWindowBackgroundColor(
+    color: Color?,
+    priority: Int = WINDOW_BACKGROUND_PRIORITY_APP,
+) {
+    val controller = LocalWindowBackgroundController.current ?: return
+    val token = remember { Any() }
+    val argb = color?.takeIf { it != Color.Unspecified && it.alpha >= 1f }?.toArgb()
+    DisposableEffect(controller, token) {
+        onDispose { controller.clear(token) }
+    }
+    SideEffect {
+        if (argb != null) controller.set(token, priority, argb)
+        else controller.clear(token)
+    }
+}
 val LocalAppColorScheme = compositionLocalOf<ColorScheme?> { null }
 val LocalThemeGenerator = compositionLocalOf { AppThemeGenerator.Echo }
 val LocalDynamicPageColorMode = compositionLocalOf { DynamicPageColorMode.PageArtwork }
@@ -303,6 +365,10 @@ private fun EchoThemeContent(
         lazy { baseColorScheme.withAmoledSurfaces(isDarkTheme) }
     }
     val targetColorScheme = if (themeSettings.amoledEnabled) amoledColorScheme else baseColorScheme
+    SyncWindowBackgroundColor(
+        color = targetColorScheme.surfaceContainer,
+        priority = WINDOW_BACKGROUND_PRIORITY_APP,
+    )
     val colorScheme = animateThemeChanges(targetColorScheme)
     val typography = LocalCustomTypography.current ?: googleSansTypography()
     val appMotionScheme = remember(themeSettings.bouncyAnimationsEnabled) {
@@ -539,6 +605,10 @@ internal fun DynamicPageTheme(
     val effectiveSurface = if (targetScheme == null) LocalSurfaceColor.current else animatedScheme.surface
     val effectiveTargetLocal = targetScheme ?: LocalAppTargetColorScheme.current
     val containerColor = if (targetScheme == null) Color.Transparent else animatedScheme.surfaceContainer
+    SyncWindowBackgroundColor(
+        color = targetScheme?.surfaceContainer,
+        priority = WINDOW_BACKGROUND_PRIORITY_PAGE,
+    )
     MaterialExpressiveTheme(colorScheme = animatedScheme) {
         CompositionLocalProvider(
             LocalSurfaceColor provides effectiveSurface,
@@ -628,9 +698,6 @@ fun ShaderBG(
     colorScheme: ColorScheme,
     artwork: ImageBitmap? = null,
     useArtworkColors: Boolean = true,
-    pauseWhile: (() -> Boolean)? = null,
-    lowFrameRate: () -> Boolean = { false },
-    transitionActive: () -> Boolean = { false },
     visibleHeight: ((totalHeightPx: Float, density: Density) -> Float)? = null,
 ) {
     val dark = LocalIsDarkTheme.current
@@ -713,9 +780,6 @@ fun ShaderBG(
         fallback = fallback,
         artwork = artwork,
         artworkInfluence = artworkInfluence,
-        pauseWhile = pauseWhile,
-        lowFrameRate = lowFrameRate,
-        transitionActive = transitionActive,
         visibleHeight = visibleHeight,
     )
 }

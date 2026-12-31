@@ -14,16 +14,8 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-
-private object WasmPlatform : Platform {
-    override val name: String = "WebAssembly"
-    override val deviceName: String
-        get() = browserDeviceName()
-}
-
-private fun browserDeviceName(): String = js("navigator.userAgent || 'Browser'")
-
-actual fun getPlatform(): Platform = WasmPlatform
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 
 @get:Composable
 actual val hasTouchInput: State<Boolean>
@@ -146,18 +138,12 @@ actual suspend fun Clipboard.setPlainText(text: String) {
     setClipEntry(ClipEntry.withPlainText(text))
 }
 
-@JsFun("() => new Date().getHours()")
-private external fun jsCurrentLocalHour(): Int
-
-@JsFun("() => new Date().getMinutes()")
-private external fun jsCurrentLocalMinute(): Int
-
-actual fun currentLocalHour(): Int = jsCurrentLocalHour().coerceIn(0, 23)
-
-actual fun currentLocalMinute(): Int = jsCurrentLocalMinute().coerceIn(0, 59)
-
 internal actual fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float =
     -scrollDeltaY * 1.dp.toPx()
 
+internal actual fun isSkiaGpuContextCurrent(): Boolean = true
+
 internal actual val hiddenWebViewHostMode: HiddenWebViewHostMode =
     HiddenWebViewHostMode.OffscreenClipped
+
+internal actual val platformIoDispatcher: CoroutineDispatcher = Dispatchers.Default

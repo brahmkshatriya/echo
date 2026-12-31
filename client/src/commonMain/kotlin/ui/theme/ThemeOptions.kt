@@ -5,10 +5,6 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import kotlinx.serialization.Serializable
-
-@Serializable
-enum class PlayerColorSource(val label: String) { CoverArt("Cover Art"), AppColors("App Colors") }
 
 val LocalPlayerColorSource = staticCompositionLocalOf<MutableState<PlayerColorSource>> {
     error("EchoTheme must provide the player color source")

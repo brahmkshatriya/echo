@@ -2,6 +2,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
 
     <style name="Base.Theme.Echo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
         <item name="android:windowSplashScreenBackground" tools:targetApi="s">
             @color/bg
         </item>

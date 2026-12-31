@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -22,6 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import dev.brahmkshatriya.echo.app.extensions.ExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.extensions.MAX_ANDROID_EXTENSION_FILE_BYTES
+import dev.brahmkshatriya.echo.app.extensions.EchoAndroidExtensions
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
 import dev.brahmkshatriya.echo.app.extensions.readAndroidUriBytesBounded
 import dev.brahmkshatriya.echo.app.extensions.resolveAndroidDisplayName
@@ -60,6 +63,8 @@ import dev.brahmkshatriya.echo.app.playback.LocalAudioFile
 import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
 import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
 import dev.brahmkshatriya.echo.app.ui.App
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
+import dev.brahmkshatriya.echo.app.ui.LocalAppActivityStatus
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutAction
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutController
@@ -67,10 +72,17 @@ import dev.brahmkshatriya.echo.app.ui.shortcuts.LocalEchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.theme.LocalFontAdapter
 import dev.brahmkshatriya.echo.app.ui.theme.LocalOnDarkThemeChanged
 import dev.brahmkshatriya.echo.app.ui.theme.LocalPlatformSystemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.LocalWindowBackgroundController
 import dev.brahmkshatriya.echo.app.ui.theme.PlatformSystemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.WindowBackgroundController
+import dev.brahmkshatriya.echo.host.EchoAndroidDocumentTreePicker
+import dev.brahmkshatriya.echo.host.EchoAndroidDriverContext
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import android.view.KeyEvent as AndroidKeyEvent
@@ -80,11 +92,13 @@ import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 private const val EXTENSIONS_LOG_TAG = "EchoExtensions"
 private const val ATTENTION_CHANNEL_ID = "echo_extension_attention"
 private const val ATTENTION_NOTIFICATION_ID = 4102
+private const val MAX_OPENED_AUDIO_ART_FILES = 40
+private const val MAX_OPENED_AUDIO_ART_AGE_MS = 7L * 24L * 60L * 60L * 1000L
 
 class MainActivity : ComponentActivity() {
     private val shortcutController = EchoShortcutController(
         usesMeta = false,
-        allowFullscreenShortcut = true,
+        allowFullscreenShortcut = false,
         handlePointerHistoryNavigation = false,
     )
     private val windowAttentionRequester = object : WindowAttentionRequester {
@@ -97,11 +111,39 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var lastAppliedDarkTheme: Boolean? = null
+    private var lastAppliedWindowBgArgb: Int? = null
     private var isFullscreenMode: Boolean = false
     private var swallowingMouseHistoryTouch: Boolean = false
+    private var registeredTreePicker: EchoAndroidDocumentTreePicker? = null
+    private val openDocumentTreeLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        val app = application as? MainApplication
+        val pending = app?.pendingFolderPick
+        if (app != null && pending != null) {
+            app.pendingFolderPick = null
+            pending.complete(uri)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val app = application as MainApplication
+        val picker = EchoAndroidDocumentTreePicker { callback ->
+            app.appScope.launch {
+                val uri = try {
+                    pickOfflineDocumentTree()
+                } catch (c: CancellationException) {
+                    callback.onResult(null)
+                    throw c
+                } catch (_: Throwable) {
+                    null
+                }
+                callback.onResult(uri)
+            }
+        }
+        registeredTreePicker = picker
+        EchoAndroidDriverContext.documentTreePicker = picker
         shortcutController.onNavigateBack = {
             onBackPressedDispatcher.onBackPressed()
             true
@@ -132,6 +174,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            val windowBackgroundController = remember(window) {
+                WindowBackgroundController { argb ->
+                    if (lastAppliedWindowBgArgb != argb) {
+                        lastAppliedWindowBgArgb = argb
+                        window.setBackgroundDrawable(ColorDrawable(argb))
+                        window.decorView.setBackgroundColor(argb)
+                    }
+                }
+            }
             CompositionLocalProvider(
                 LocalWindowFullscreenControl provides rememberWindowFullscreenControl(
                     window = window,
@@ -139,7 +190,9 @@ class MainActivity : ComponentActivity() {
                 ),
                 LocalWindowAttentionRequester provides windowAttentionRequester,
                 LocalOnDarkThemeChanged provides onDarkThemeChanged,
+                LocalWindowBackgroundController provides windowBackgroundController,
                 LocalEchoShortcutController provides shortcutController,
+                LocalAppActivityStatus provides app.activityStatus,
             ) {
                 AppContent(
                     playback = playback,
@@ -165,12 +218,57 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        val app = application as? MainApplication
+        val picker = registeredTreePicker
+        registeredTreePicker = null
+        if (!isChangingConfigurations) {
+            if (picker != null && EchoAndroidDriverContext.documentTreePicker === picker) {
+                EchoAndroidDriverContext.documentTreePicker = null
+            }
+            val pending = app?.pendingFolderPick
+            if (app != null && pending != null) {
+                app.pendingFolderPick = null
+                pending.complete(null)
+            }
+        }
+        super.onDestroy()
+    }
+
+    private suspend fun pickOfflineDocumentTree(): Uri? {
+        val app = application as MainApplication
+        return app.folderPickerLock.withLock {
+            val deferred = CompletableDeferred<Uri?>()
+            app.pendingFolderPick = deferred
+            try {
+                withContext(Dispatchers.Main) {
+                    if (isFinishing || isDestroyed) {
+                        deferred.complete(null)
+                    } else {
+                        openDocumentTreeLauncher.launch(null)
+                    }
+                }
+                deferred.await()
+            } finally {
+                if (app.pendingFolderPick === deferred) {
+                    app.pendingFolderPick = null
+                }
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        EchoAndroidExtensions.setCurrentActivity(this)
         ensureSystemBarsVisibleIfNotFullscreen()
         lifecycleScope.launch(Dispatchers.IO) {
             PlatformLinkOpener.refreshInstalledState()
         }
+    }
+
+    override fun onPause() {
+        EchoAndroidExtensions.clearCurrentActivity(this)
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -317,22 +415,24 @@ class MainActivity : ComponentActivity() {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             val url = extractFirstUrl(sharedText) ?: return
             intent.removeExtra(Intent.EXTRA_TEXT)
-            app.appScope.launch {
-                extComponent.handleIncomingUrl(url)
-            }
+            launchIncomingAndroidUrl(app, extComponent, url)
             return
         }
         val uris = extractSendStreamUris(intent, action)
         if (uris.isEmpty()) return
         intent.removeExtra(Intent.EXTRA_STREAM)
+        val extensionItems = mutableListOf<Pair<Uri, String>>()
         val audioUris = mutableListOf<Uri>()
         for (uri in uris) {
             val fileName = resolveAndroidDisplayName(this, uri, fallback = null)
             if (fileName != null && EchoPackageFormat.fromFileName(fileName) != null) {
-                installIncomingAndroidExtension(uri, fileName)
+                extensionItems += uri to fileName
             } else {
                 audioUris += uri
             }
+        }
+        if (extensionItems.isNotEmpty()) {
+            installIncomingAndroidExtensions(extensionItems)
         }
         if (audioUris.isNotEmpty()) {
             playIncomingAndroidAudioUris(audioUris, intent.type)
@@ -359,9 +459,7 @@ class MainActivity : ComponentActivity() {
         val extComponent = (application as ExtensionComponentOwner).extensionComponent
         if (uri.scheme.equals("echo", ignoreCase = true)) {
             intent.data = null
-            app.appScope.launch {
-                extComponent.handleIncomingUrl(uri.toString())
-            }
+            launchIncomingAndroidUrl(app, extComponent, uri.toString())
             return
         }
         if (uri.scheme != "content" && uri.scheme != "file") return
@@ -384,21 +482,51 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun launchIncomingAndroidUrl(
+        app: MainApplication,
+        extComponent: ExtensionComponent,
+        url: String,
+    ) {
+        app.appScope.launch {
+            val result = app.activityStatus.runActivity("Opening link…") {
+                extComponent.handleIncomingUrl(url)
+            }
+            result.onSuccess { resolved ->
+                if (resolved == null) {
+                    extComponent.postMessage("echo", "No extension could open this link")
+                }
+            }.onFailure { err ->
+                Log.e(EXTENSIONS_LOG_TAG, "Failed to open incoming URL $url", err)
+                extComponent.postMessage("echo", err.message ?: "Could not open link")
+            }
+        }
+    }
+
     private fun playIncomingAndroidAudioUris(uris: List<Uri>, fallbackMimeType: String?) {
         val app = application as MainApplication
         val appContext = applicationContext
+        val extComponent = (application as ExtensionComponentOwner).extensionComponent
         val session = (application as PlaybackComponentOwner).playbackComponent.session
         val playbackBridge = (application as ExtensionComponentOwner).playbackBridge
         app.appScope.launch(Dispatchers.IO) {
-            val audioFiles = uris.mapNotNull { uri ->
-                buildAndroidLocalAudioFile(appContext, uri, fallbackMimeType)
-            }
-            if (audioFiles.isEmpty()) return@launch
-            playbackBridge.ensureReadyForPlayback()
-            withContext(Dispatchers.Main) {
-                if (session.playLocalAudioFiles(audioFiles)) {
-                    session.requestExpandPlayer()
+            val failureMessage = app.activityStatus.runActivity("Opening audio…") {
+                val audioFiles = uris.mapNotNull { uri ->
+                    buildAndroidLocalAudioFile(appContext, uri, fallbackMimeType)
                 }
+                if (audioFiles.isEmpty()) {
+                    "Could not open audio file"
+                } else {
+                    playbackBridge.ensureReadyForPlayback()
+                    val started = withContext(Dispatchers.Main) {
+                        val ok = session.playLocalAudioFiles(audioFiles)
+                        if (ok) session.requestExpandPlayer()
+                        ok
+                    }
+                    if (started) null else "Could not start playback"
+                }
+            }
+            if (failureMessage != null) {
+                extComponent.postMessage("echo", failureMessage)
             }
         }
     }
@@ -462,6 +590,7 @@ class MainActivity : ComponentActivity() {
                 val artFile =
                     File(artDir, "${uri.toString().hashCode().toUInt().toString(16)}.$ext")
                 artFile.writeBytes(artBytes)
+                pruneOpenedAudioArtCache(artDir)
                 artworkUri = Uri.fromFile(artFile).toString()
             }
         } catch (_: Throwable) {
@@ -481,37 +610,108 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun pruneOpenedAudioArtCache(artDir: File) {
+        val files = artDir.listFiles()?.filter(File::isFile) ?: return
+        val cutoffMs = System.currentTimeMillis() - MAX_OPENED_AUDIO_ART_AGE_MS
+        val remaining = mutableListOf<File>()
+        for (file in files) {
+            if (file.lastModified() < cutoffMs) {
+                file.delete()
+            } else {
+                remaining += file
+            }
+        }
+        if (remaining.size <= MAX_OPENED_AUDIO_ART_FILES) return
+        remaining.sortByDescending(File::lastModified)
+        for (index in MAX_OPENED_AUDIO_ART_FILES until remaining.size) {
+            remaining[index].delete()
+        }
+    }
+
     private fun installIncomingAndroidExtension(uri: Uri, fileName: String) {
+        installIncomingAndroidExtensions(listOf(uri to fileName))
+    }
+
+    private data class QueuedAndroidInstall(
+        val uri: Uri,
+        val fileName: String,
+        val token: AppActivityStatusController.ExtensionInstallToken,
+    )
+
+    private fun installIncomingAndroidExtensions(items: List<Pair<Uri, String>>) {
+        if (items.isEmpty()) return
         val app = application as MainApplication
         val appContext = applicationContext
         val extComponent = (application as ExtensionComponentOwner).extensionComponent
-        app.appScope.launch(Dispatchers.IO) {
-            val bytesResult = runCatching {
-                readAndroidUriBytesBounded(
-                    context = appContext,
-                    uri = uri,
-                    maxBytes = MAX_ANDROID_EXTENSION_FILE_BYTES,
-                    label = "extension file ($fileName)",
-                )
-            }
-            val bytes = bytesResult.getOrElse { err ->
-                Log.e(EXTENSIONS_LOG_TAG, "Failed to read $fileName from $uri", err)
-                extComponent.postMessage("echo", "Failed to read $fileName: ${err.message}")
-                return@launch
-            }
-            extComponent.installFromBytes(fileName, bytes)
-                .onSuccess { loaded ->
-                    if (Log.isLoggable(EXTENSIONS_LOG_TAG, Log.INFO)) {
-                        val names = loaded.joinToString { "${it.name} (${it.state})" }
-                        Log.i(EXTENSIONS_LOG_TAG, "Installed $fileName -> $names")
-                    }
-                    extComponent.postMessage("echo", "Installed ${loaded.joinToString { it.name }}")
-                }
-                .onFailure { err ->
-                    Log.e(EXTENSIONS_LOG_TAG, "Failed to install $fileName", err)
-                    extComponent.postMessage("echo", "Install failed: ${err.message}")
-                }
+        val queued = items.map { [uri, fileName] ->
+            QueuedAndroidInstall(
+                uri = uri,
+                fileName = fileName,
+                token = app.activityStatus.beginExtensionInstall(
+                    label = fileName,
+                    stage = "Queued",
+                    isActive = false,
+                ),
+            )
         }
+        app.appScope.launch(Dispatchers.IO) {
+            runQueuedAndroidExtensionInstalls(app, appContext, extComponent, queued)
+        }
+    }
+
+    private suspend fun runQueuedAndroidExtensionInstalls(
+        app: MainApplication,
+        appContext: Context,
+        extComponent: ExtensionComponent,
+        queued: List<QueuedAndroidInstall>,
+    ) {
+        try {
+            app.extensionInstallLock.withLock {
+                for (item in queued) {
+                    try {
+                        runAndroidExtensionInstall(appContext, extComponent, item.uri, item.fileName, item.token)
+                    } finally {
+                        item.token.finish()
+                    }
+                }
+            }
+        } finally {
+            queued.forEach { it.token.finish() }
+        }
+    }
+
+    private suspend fun runAndroidExtensionInstall(
+        appContext: Context,
+        extComponent: ExtensionComponent,
+        uri: Uri,
+        fileName: String,
+        token: AppActivityStatusController.ExtensionInstallToken,
+    ) {
+        token.update(stage = "Reading file…", isActive = true)
+        val bytes = runCatching {
+            readAndroidUriBytesBounded(
+                context = appContext,
+                uri = uri,
+                maxBytes = MAX_ANDROID_EXTENSION_FILE_BYTES,
+                label = "extension file ($fileName)",
+            )
+        }.getOrElse { err ->
+            Log.e(EXTENSIONS_LOG_TAG, "Failed to read $fileName from $uri", err)
+            extComponent.postMessage("echo", "Failed to read $fileName: ${err.message}")
+            return
+        }
+        token.update(stage = "Installing…", isActive = true)
+        extComponent.installFromBytes(fileName, bytes)
+            .onSuccess { loaded ->
+                if (Log.isLoggable(EXTENSIONS_LOG_TAG, Log.INFO)) {
+                    val names = loaded.joinToString { "${it.name} (${it.state})" }
+                    Log.i(EXTENSIONS_LOG_TAG, "Installed $fileName -> $names")
+                }
+            }
+            .onFailure { err ->
+                Log.e(EXTENSIONS_LOG_TAG, "Failed to install $fileName", err)
+                extComponent.postMessage("echo", "Install failed: ${err.message}")
+            }
     }
 
     private fun extractFirstUrl(text: String): String? {

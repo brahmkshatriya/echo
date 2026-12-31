@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -135,7 +136,8 @@ private fun resolveVisibleLyricsItems(
     return items.filter { item ->
         matchesExt(item) && (
             item.title.contains(needle, ignoreCase = true) ||
-                item.subtitle.contains(needle, ignoreCase = true)
+                item.subtitle.contains(needle, ignoreCase = true) ||
+                item.source?.contains(needle, ignoreCase = true) == true
             )
     }
 }
@@ -176,7 +178,7 @@ fun LyricsSelectionPillContent(
                 )
             }
             Text(
-                text = selectedLyrics.extension,
+                text = selectedLyrics.attribution,
                 style = typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -198,6 +200,8 @@ fun LyricsSelectionPage(
     onOffsetCommit: (Long) -> Unit = {},
     interactive: Boolean = true,
     searchItems: List<LyricsSelectionItem>? = null,
+    isLoadingInitial: Boolean = false,
+    loadError: String? = null,
     isSearching: Boolean = false,
     onRemoteSearch: ((query: String, extensionId: String?) -> Unit)? = null,
     onClearRemoteSearch: (() -> Unit)? = null,
@@ -214,7 +218,7 @@ fun LyricsSelectionPage(
     val searchableLyricsExtensions = remember(allLyricsExtensions) {
         allLyricsExtensions.filter { Capability.LyricsSearch in it.capabilities }
     }
-    var selectedExtensionId by remember { mutableStateOf<String?>(null) }
+    var selectedExtensionId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(searchableLyricsExtensions, selectedExtensionId) {
         if (selectedExtensionId != null && searchableLyricsExtensions.none { it.id == selectedExtensionId }) {
             selectedExtensionId = null
@@ -225,8 +229,8 @@ fun LyricsSelectionPage(
     }
 
     val queryState = rememberTextFieldState()
-    var appliedQuery by remember { mutableStateOf("") }
-    var searchExpanded by remember { mutableStateOf(false) }
+    var appliedQuery by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     val extensionMenuExpanded = remember { mutableStateOf(false) }
     val extensionMenuBackProgress = rememberLyricsExtensionMenuBackProgress(extensionMenuExpanded)
 
@@ -284,8 +288,9 @@ fun LyricsSelectionPage(
                 )
             },
             bottomBar = {
+                val showLoading = isSearching || (isLoadingInitial && appliedQuery.isEmpty() && filteredItems.isEmpty())
                 LyricsSelectorBottomBar(
-                    isSearching = isSearching,
+                    isSearching = showLoading,
                     queryState = queryState,
                     selectedExtension = selectedExtension,
                     searchExpanded = searchExpanded,
@@ -310,7 +315,8 @@ fun LyricsSelectionPage(
                 selectedLyrics = selectedLyrics,
                 selectedExtension = selectedExtension,
                 appliedQuery = appliedQuery,
-                isSearching = isSearching,
+                isSearching = isSearching || (isLoadingInitial && appliedQuery.isEmpty()),
+                loadError = loadError,
                 hasLyricsExtensions = allLyricsExtensions.isNotEmpty(),
                 hasSearchableLyricsExtensions = searchableLyricsExtensions.isNotEmpty(),
                 resolveExtension = { extId ->
@@ -370,7 +376,7 @@ private fun LyricsSelectorTopBar(
         ScaledTopAppBar(
             modifier = Modifier.padding(top = topPadding),
             title = selectedLyrics?.title ?: "Choose Lyrics",
-            subtitle = selectedLyrics?.subtitle ?: "Search or select a lyrics source",
+            subtitle = selectedLyrics?.displaySubtitle ?: "Search or select a lyrics source",
             actions = {
                 IconButton(
                     onClick = onClearSelection,
@@ -470,6 +476,7 @@ private fun LyricsResultsList(
     selectedExtension: ManagedExtension?,
     appliedQuery: String,
     isSearching: Boolean,
+    loadError: String?,
     hasLyricsExtensions: Boolean,
     hasSearchableLyricsExtensions: Boolean,
     resolveExtension: (String) -> ManagedExtension?,
@@ -512,7 +519,9 @@ private fun LyricsResultsList(
         }
         if (items.isEmpty() && !isSearching) {
             item(key = "lyrics-empty-state") {
+                val errorText = loadError?.takeIf { appliedQuery.isEmpty() && it.isNotBlank() }
                 val emptyText = when {
+                    errorText != null -> errorText
                     appliedQuery.isNotEmpty() && !hasSearchableLyricsExtensions -> "No lyrics search extensions installed"
                     !hasLyricsExtensions -> "No lyrics extensions installed"
                     appliedQuery.isNotEmpty() && selectedExtension != null ->
@@ -525,7 +534,7 @@ private fun LyricsResultsList(
                     text = emptyText,
                     modifier = Modifier.fillMaxWidth().padding(24.dp),
                     style = typography.bodyLarge,
-                    color = colorScheme.onSurfaceVariant,
+                    color = if (errorText != null) colorScheme.error else colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -570,9 +579,10 @@ private fun LyricsSelectionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (item.subtitle.isNotBlank()) {
+            val subtitleText = item.displaySubtitle
+            if (subtitleText.isNotBlank()) {
                 Text(
-                    text = item.subtitle,
+                    text = subtitleText,
                     style = typography.bodySmall,
                     color = subtitleColor,
                     maxLines = 1,

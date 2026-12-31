@@ -4,8 +4,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.annotation.DrawableRes
+import dev.brahmkshatriya.echo.app.extensions.registerAndroidBundledWasmRuntimeLoader
 import dev.brahmkshatriya.echo.app.playback.EchoPlaybackService
-import dev.brahmkshatriya.echo.app.playback.MediaNotificationAdapter
 import dev.brahmkshatriya.echo.app.playback.PlaybackImages
 import dev.brahmkshatriya.kmedianotification.AndroidMediaConfig
 import dev.brahmkshatriya.kmedianotification.MediaPlatform
@@ -28,25 +28,40 @@ fun createPlaybackComponent(
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     configureMedia: AndroidMediaConfig.() -> Unit = {},
 ): PlaybackComponent {
+    registerAndroidBundledWasmRuntimeLoader()
     val applicationContext = context.applicationContext
     val images = PlaybackImages { createAndroidImageLoader(applicationContext) }
-    return PlaybackComponent(dispatcher, images, { session ->
-        MediaNotificationAdapter(session, MediaPlatform.android(applicationContext) {
-            configureMedia()
-            serviceClass = EchoPlaybackService::class.java
-            notification {
-                channelId = "echo.playback"
-                smallIcon = notificationIcon
-            }
-            sessionActivity = applicationContext.packageManager
-                .getLaunchIntentForPackage(applicationContext.packageName)?.let {
-                    PendingIntent.getActivity(
-                        applicationContext, 0,
-                        it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            .putExtra(EXTRA_EXPAND_PLAYER, true),
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    )
-                }
-        }, images)
-    }, createAudioOutputs = { AudioOutputs.android(applicationContext, it) })
+    return createUiPlaybackComponent(
+        dispatcher = dispatcher,
+        images = images,
+        createSystemMediaSession = { session ->
+            MediaNotificationAdapter(
+                session,
+                MediaPlatform.android(applicationContext) {
+                    configureMedia()
+                    serviceClass = EchoPlaybackService::class.java
+                    notification {
+                        channelId = "echo.playback"
+                        smallIcon = notificationIcon
+                    }
+                    sessionActivity = buildPlaybackSessionPendingIntent(applicationContext)
+                },
+                images,
+            )
+        },
+        createAudioOutputs = { AudioOutputs.android(applicationContext, it) },
+    )
+}
+
+private fun buildPlaybackSessionPendingIntent(applicationContext: Context): PendingIntent? {
+    val launchIntent = applicationContext.packageManager
+        .getLaunchIntentForPackage(applicationContext.packageName)
+        ?: return null
+    val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    return PendingIntent.getActivity(
+        applicationContext,
+        0,
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_EXPAND_PLAYER, true),
+        flags,
+    )
 }

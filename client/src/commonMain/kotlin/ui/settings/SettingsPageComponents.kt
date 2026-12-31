@@ -456,7 +456,7 @@ private fun SettingsActiveExtensionHeroCard(
 private fun SettingsNoExtensionHeroCard(onClick: () -> Unit) {
     SettingsHeroCardRow(
         title = "No active extension",
-        subtitle = "Install or select an extension",
+        subtitle = "Tap to pick or install one",
         onClick = onClick,
     ) {
         Box(
@@ -592,6 +592,8 @@ internal fun SettingsNavigationRow(
     onClick: () -> Unit,
     contentTint: Color = colorScheme.onSurface,
     showChevron: Boolean = true,
+    enabled: Boolean = true,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val subTint = if (contentTint == colorScheme.onSurface) {
         colorScheme.onSurfaceVariant
@@ -602,7 +604,7 @@ internal fun SettingsNavigationRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -635,7 +637,9 @@ internal fun SettingsNavigationRow(
                 )
             }
         }
-        if (showChevron) {
+        if (trailingContent != null) {
+            trailingContent()
+        } else if (showChevron) {
             Icon(
                 painter = painterResource(Res.drawable.ic_chevron_right),
                 contentDescription = null,

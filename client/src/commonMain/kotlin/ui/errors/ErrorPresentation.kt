@@ -1,27 +1,18 @@
 package dev.brahmkshatriya.echo.app.ui.errors
 
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.staticCompositionLocalOf
-import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
-import dev.brahmkshatriya.echo.app.platform.ECHO_APP_NAME
-import dev.brahmkshatriya.echo.app.platform.ECHO_APP_VERSION
-import dev.brahmkshatriya.echo.app.platform.ECHO_SDK_VERSION
 import dev.brahmkshatriya.echo.app.platform.currentEpochMillis
 import dev.brahmkshatriya.echo.app.platform.getPlatform
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionAuthController
 import dev.brahmkshatriya.echo.models.EchoError
-import dev.brahmkshatriya.echo.models.EchoException
 import kotlin.concurrent.Volatile
 
-private const val MAX_CAUSE_DEPTH = 16
-private const val SELF_CONTAINED_MESSAGE_MIN_LENGTH = 36
 private const val RECENT_RETRY_WINDOW_MS = 30_000L
 private const val MAX_RECENT_RETRY_ENTRIES = 16
 private val INFO_ONLY_CUSTOM_CODES = setOf("UNRELEASED", "UNAVAILABLE", "CANCELLED")
-private val WHITESPACE_REGEX = Regex("\\s+")
 
 @Volatile
 private var recentRetryTimestamps: Map<String, Long> = emptyMap()
@@ -61,14 +52,6 @@ private fun consumeRecentRetry(retryKey: String): Boolean {
         .filter { [key, timestamp] -> key != retryKey && now - timestamp in 0L..RECENT_RETRY_WINDOW_MS }
     return valid
 }
-
-@Immutable
-data class ErrorDetailsRequest(
-    val header: String,
-    val title: String,
-    val details: String,
-    val subtitle: String? = null,
-)
 
 val LocalOpenErrorDetails: ProvidableCompositionLocal<(ErrorDetailsRequest) -> Unit> =
     staticCompositionLocalOf { { _ -> } }
@@ -126,6 +109,17 @@ internal sealed interface ErrorSnackbarAction {
         override val label: String = "Permissions"
     }
 
+    data object OpenExtensions : ErrorSnackbarAction {
+        override val label: String = "Extensions"
+    }
+
+    data class EnablePlayerExtension(
+        val extensionId: String,
+        val extensionName: String,
+    ) : ErrorSnackbarAction {
+        override val label: String = "Enable"
+    }
+
     data class Retry(
         val onRetry: () -> Unit,
         val retryKey: String? = null,
@@ -146,53 +140,6 @@ internal data class ResolvedErrorSnackbar(
     val duration: SnackbarDuration,
     val withDismissAction: Boolean,
 )
-
-internal fun findEchoException(error: Throwable?): EchoException? {
-    var current = error
-    val visited = mutableListOf<Throwable>()
-    var depth = 0
-    while (current != null && depth < MAX_CAUSE_DEPTH) {
-        if (current is EchoException) return current
-        if (visited.any { it === current }) return null
-        visited += current
-        current = current.cause
-        depth++
-    }
-    return null
-}
-
-internal fun isHostPermissionDenied(
-    error: Throwable?,
-    echoError: EchoError?,
-    message: String?,
-): Boolean {
-    if (hasPermissionDeniedThrowable(error)) return true
-    if (echoError != EchoError.Unauthorized) return false
-    val text = message.orEmpty()
-    return text.isNotBlank() && (
-        (text.contains("does not have ", ignoreCase = true) && text.contains("permission", ignoreCase = true)) ||
-            (text.contains("attempted ", ignoreCase = true) && text.contains("access", ignoreCase = true)) ||
-            text.contains("not opted into shared", ignoreCase = true) ||
-            text.contains("Unknown credential binding", ignoreCase = true) ||
-            text.contains("Invalid URL for credential", ignoreCase = true) ||
-            text.contains("Credential permission denied", ignoreCase = true)
-        )
-}
-
-private fun hasPermissionDeniedThrowable(error: Throwable?): Boolean {
-    var current = error
-    val visited = mutableListOf<Throwable>()
-    var depth = 0
-    while (current != null && depth < MAX_CAUSE_DEPTH) {
-        val simpleName = current::class.simpleName.orEmpty()
-        if (simpleName.contains("PermissionDenied", ignoreCase = true)) return true
-        if (visited.any { it === current }) return false
-        visited += current
-        current = current.cause
-        depth++
-    }
-    return false
-}
 
 internal fun formatRateLimitCooldown(retryAfterMs: Long?): String {
     if (retryAfterMs == null || retryAfterMs <= 0L) {
@@ -248,9 +195,13 @@ internal fun resolveErrorSnackbar(
     extensionSdkVersion: String? = null,
     canSignIn: Boolean = false,
     canOpenPermissions: Boolean = true,
+    canOpenExtensions: Boolean = false,
+    disabledPlayerExtensionId: String? = null,
+    disabledPlayerExtensionName: String? = null,
     activeAccountId: String? = null,
     onRetry: (() -> Unit)? = null,
     preferDetails: Boolean = false,
+    platformName: String = getPlatform().name,
 ): ResolvedErrorSnackbar {
     val foundException = findEchoException(error)
     val effectiveEchoError = echoError ?: foundException?.error
@@ -274,6 +225,14 @@ internal fun resolveErrorSnackbar(
         rawMessage = rawText,
     )
 
+    if (isNoPlayerEngineError(error, rawText)) {
+        return resolveNoPlayerEngineSnackbar(
+            canOpenExtensions = canOpenExtensions,
+            disabledPlayerExtensionId = disabledPlayerExtensionId,
+            disabledPlayerExtensionName = disabledPlayerExtensionName,
+        )
+    }
+
     if (isHostPermissionDenied(error, effectiveEchoError, rawText)) {
         return resolvePermissionDeniedSnackbar(
             rawText = rawText,
@@ -283,6 +242,16 @@ internal fun resolveErrorSnackbar(
             extensionId = extensionId,
             extensionName = extensionName,
             canOpenPermissions = canOpenPermissions,
+        )
+    }
+
+    if (isStorageFullError(error, rawText, fullDetails)) {
+        return resolveStorageFullSnackbar(
+            fallbackTitle = fallbackTitle,
+            header = header,
+            subtitle = effectiveSubtitle,
+            fullDetails = fullDetails,
+            platformName = platformName,
         )
     }
 
@@ -562,141 +531,121 @@ private fun resolveUnexpectedSnackbar(
     )
 }
 
-internal fun composeErrorSummary(fallbackTitle: String, rawText: String): String {
-    val cleanFallback = cleanSingleLine(fallbackTitle)
-    val cleanRaw = cleanSingleLine(rawText)
-    return when {
-        cleanRaw.isBlank() -> cleanFallback.ifBlank { "Something went wrong" }
-        cleanFallback.isBlank() -> cleanRaw
-        cleanRaw.equals(cleanFallback, ignoreCase = true) -> cleanRaw
-        cleanRaw.startsWith(cleanFallback, ignoreCase = true) -> cleanRaw
-        cleanRaw.length >= SELF_CONTAINED_MESSAGE_MIN_LENGTH -> cleanRaw
-        else -> "$cleanFallback: $cleanRaw"
-    }
-}
-
-internal fun formatExtensionSubtitle(extension: ManagedExtension?): String? {
-    if (extension == null) return null
-    val ver = extension.version.takeIf { it.isNotBlank() }?.let { "v$it" }
-    return listOfNotNull(extension.name.takeIf { it.isNotBlank() }, ver).joinToString(" · ")
-        .takeIf { it.isNotBlank() }
-}
-
-internal fun formatErrorEnvironmentHeader(
-    appVersion: String = ECHO_APP_VERSION,
-    appSdkVersion: String = ECHO_SDK_VERSION,
-    platformName: String = getPlatform().name,
-    deviceName: String = getPlatform().deviceName,
-    extensionId: String? = null,
-    extensionName: String? = null,
-    extensionVersion: String? = null,
-    extensionSdkVersion: String? = null,
-): String = buildString {
-    val cleanSdk = appSdkVersion.trim()
-    appendLine("App: $ECHO_APP_NAME ${appVersion.trim()}")
-    appendLine("SDK: $cleanSdk")
-    appendLine("Platform: ${platformName.trim()}")
-    appendLine("Device: ${deviceName.trim()}")
-    val cleanExtName = extensionName?.trim()?.takeIf(String::isNotEmpty)
-    val cleanExtId = extensionId?.trim()?.takeIf(String::isNotEmpty)
-    val cleanExtVer = extensionVersion?.trim()?.takeIf { it.isNotEmpty() && it != "0.0.0" }
-    val cleanExtSdk = extensionSdkVersion?.trim()?.takeIf(String::isNotEmpty)
-    if (cleanExtName != null || cleanExtId != null || cleanExtVer != null) {
-        val label = when {
-            cleanExtName != null && cleanExtId != null -> "$cleanExtName ($cleanExtId)"
-            cleanExtName != null -> cleanExtName
-            cleanExtId != null -> cleanExtId
-            else -> "Extension"
-        }
-        val verPart = cleanExtVer?.let { " v$it" }.orEmpty()
-        appendLine("Extension: $label$verPart")
-    }
-    if (cleanExtSdk != null && !cleanExtSdk.equals(cleanSdk, ignoreCase = true)) {
-        appendLine("Extension SDK: $cleanExtSdk")
-    }
-}.trimEnd()
-
-internal fun ensureSharedErrorMetadata(
-    details: String,
-    extension: ManagedExtension? = null,
-): String = ensureSharedErrorMetadata(
-    details = details,
-    extensionId = extension?.id,
-    extensionName = extension?.name,
-    extensionVersion = extension?.version,
-    extensionSdkVersion = extension?.sdkVersion,
-)
-
-internal fun ensureSharedErrorMetadata(
-    details: String,
-    extensionId: String? = null,
-    extensionName: String? = null,
-    extensionVersion: String? = null,
-    extensionSdkVersion: String? = null,
-): String {
-    val trimmed = details.trimEnd()
-    val headerLines = trimmed.lineSequence().take(16).toList()
-    val hasEnvironment = headerLines.any { it.startsWith("App: ") } &&
-        headerLines.any { it.startsWith("SDK: ") } &&
-        headerLines.any { it.startsWith("Device: ") }
-    if (hasEnvironment) return trimmed
-    val envHeader = formatErrorEnvironmentHeader(
-        extensionId = extensionId,
-        extensionName = extensionName,
-        extensionVersion = extensionVersion,
-        extensionSdkVersion = extensionSdkVersion,
-    )
-    return if (trimmed.isEmpty()) envHeader else "$envHeader\n\n$trimmed"
-}
-
-internal fun buildDiagnosticDetails(
-    summary: String,
-    extensionId: String?,
-    extensionName: String?,
+internal fun isStorageFullError(
     error: Throwable?,
-    rawMessage: String? = null,
-    extensionVersion: String? = null,
-    extensionSdkVersion: String? = null,
-    includeEnvironmentHeader: Boolean = true,
-): String = buildString {
-    if (includeEnvironmentHeader) {
-        appendLine(
-            formatErrorEnvironmentHeader(
-                extensionId = extensionId,
-                extensionName = extensionName,
-                extensionVersion = extensionVersion,
-                extensionSdkVersion = extensionSdkVersion,
-            ),
+    rawText: String,
+    details: String? = null,
+): Boolean {
+    if (matchesStorageFullText(rawText) || matchesStorageFullText(details.orEmpty())) return true
+    var current = error
+    var depth = 0
+    while (current != null && depth < 6) {
+        if (matchesStorageFullText(current.message.orEmpty())) return true
+        current = current.cause
+        depth++
+    }
+    return false
+}
+
+private fun matchesStorageFullText(text: String): Boolean =
+    text.isNotBlank() && (
+        text.contains("No space left on device", ignoreCase = true) ||
+            text.contains("ENOSPC", ignoreCase = true) ||
+            text.contains("not enough space on the disk", ignoreCase = true) ||
+            text.contains("SQLITE_FULL", ignoreCase = true) ||
+            text.contains("database or disk is full", ignoreCase = true)
         )
-        appendLine()
+
+private fun resolveStorageFullSnackbar(
+    fallbackTitle: String,
+    header: String,
+    subtitle: String?,
+    fullDetails: String,
+    platformName: String,
+): ResolvedErrorSnackbar {
+    val combined = "$header\n$fallbackTitle\n$fullDetails"
+    val isLinux = platformName.contains("Linux", ignoreCase = true)
+    val isNotificationArtwork = combined.contains("Prepare local artwork", ignoreCase = true) ||
+        combined.contains("Remove local artwork", ignoreCase = true) ||
+        combined.contains("kmedia-artwork", ignoreCase = true) ||
+        combined.contains("System media controls", ignoreCase = true)
+    val isTempLocation = isNotificationArtwork ||
+        combined.contains("/tmp", ignoreCase = true) ||
+        combined.contains("TMPDIR", ignoreCase = true)
+    val message = when {
+        isNotificationArtwork && isLinux ->
+            "Temp storage (/tmp) is full, so notification artwork couldn't be saved. Free up space in /tmp."
+        isNotificationArtwork ->
+            "Storage is full, so notification artwork couldn't be saved. Free up space on your device."
+        isTempLocation && isLinux ->
+            "Temp storage (/tmp) is full. Free up space in /tmp and try again."
+        else ->
+            "Not enough storage space left on device. Free up space and try again."
     }
-    if (summary.isNotBlank()) {
-        appendLine(summary)
-    }
-    if (!includeEnvironmentHeader && (!extensionName.isNullOrBlank() || !extensionId.isNullOrBlank())) {
-        val label = when {
-            !extensionName.isNullOrBlank() && !extensionId.isNullOrBlank() -> "$extensionName ($extensionId)"
-            !extensionName.isNullOrBlank() -> extensionName
-            else -> extensionId.orEmpty()
+    return ResolvedErrorSnackbar(
+        message = message,
+        action = ErrorSnackbarAction.ViewDetails(
+            ErrorDetailsRequest(
+                header = header,
+                title = message,
+                details = fullDetails,
+                subtitle = subtitle,
+            ),
+        ),
+        duration = SnackbarDuration.Long,
+        withDismissAction = true,
+    )
+}
+
+internal fun isNoPlayerEngineError(error: Throwable?, rawText: String): Boolean {
+    if (rawText.contains("No player engine extension enabled", ignoreCase = true)) return true
+    var current = error
+    var depth = 0
+    while (current != null && depth < 6) {
+        if (current::class.simpleName == "NoPlayerEngineException") return true
+        if (current.message?.contains("No player engine extension enabled", ignoreCase = true) == true) {
+            return true
         }
-        val verPart = extensionVersion?.trim()?.takeIf { it.isNotEmpty() && it != "0.0.0" }?.let { " v$it" }.orEmpty()
-        appendLine("Extension: $label$verPart")
+        current = current.cause
+        depth++
     }
-    val stack = error?.stackTraceToString()?.takeIf { it.isNotBlank() }
-    if (stack != null) {
-        if (isNotEmpty()) appendLine()
-        append(stack)
-    } else if (!rawMessage.isNullOrBlank() && rawMessage != summary) {
-        if (isNotEmpty()) appendLine()
-        append(rawMessage)
+    return false
+}
+
+private fun resolveNoPlayerEngineSnackbar(
+    canOpenExtensions: Boolean,
+    disabledPlayerExtensionId: String?,
+    disabledPlayerExtensionName: String?,
+): ResolvedErrorSnackbar {
+    val action = when {
+        disabledPlayerExtensionId != null -> ErrorSnackbarAction.EnablePlayerExtension(
+            extensionId = disabledPlayerExtensionId,
+            extensionName = disabledPlayerExtensionName?.takeIf(String::isNotBlank) ?: disabledPlayerExtensionId,
+        )
+        canOpenExtensions -> ErrorSnackbarAction.OpenExtensions
+        else -> null
     }
-}.trimEnd()
+    val message = if (disabledPlayerExtensionId != null) {
+        val label = disabledPlayerExtensionName?.takeIf(String::isNotBlank) ?: "a player extension"
+        "No player engine enabled. Enable $label to play audio"
+    } else {
+        "No player engine enabled. Install or enable a player extension to play audio"
+    }
+    return ResolvedErrorSnackbar(
+        message = message,
+        action = action,
+        duration = SnackbarDuration.Long,
+        withDismissAction = true,
+    )
+}
 
 internal fun dispatchErrorSnackbarAction(
     action: ErrorSnackbarAction,
     authController: ExtensionAuthController?,
     onOpenPermissions: (extensionId: String) -> Unit,
     onOpenErrorDetails: (ErrorDetailsRequest) -> Unit,
+    onOpenExtensions: (() -> Unit)? = null,
+    onEnableExtension: ((extensionId: String, extensionName: String) -> Unit)? = null,
 ) {
     when (action) {
         is ErrorSnackbarAction.SignIn -> {
@@ -708,6 +657,9 @@ internal fun dispatchErrorSnackbarAction(
             }
         }
         is ErrorSnackbarAction.OpenPermissions -> onOpenPermissions(action.extensionId)
+        ErrorSnackbarAction.OpenExtensions -> onOpenExtensions?.invoke()
+        is ErrorSnackbarAction.EnablePlayerExtension ->
+            onEnableExtension?.invoke(action.extensionId, action.extensionName)
         is ErrorSnackbarAction.Retry -> {
             action.retryKey?.let(::recordRecentRetry)
             action.onRetry()
@@ -715,13 +667,6 @@ internal fun dispatchErrorSnackbarAction(
         is ErrorSnackbarAction.ViewDetails -> onOpenErrorDetails(action.request)
     }
 }
-
-internal fun cleanSingleLine(raw: String?): String =
-    raw?.replace('\n', ' ')
-        ?.replace('\r', ' ')
-        ?.replace(WHITESPACE_REGEX, " ")
-        ?.trim()
-        .orEmpty()
 
 private fun isGenericAuthMessage(text: String): Boolean =
     text.equals("Login required", ignoreCase = true) ||

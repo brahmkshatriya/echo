@@ -1,13 +1,21 @@
 package dev.brahmkshatriya.echo.host
 
 import dev.brahmkshatriya.echo.models.PlatformKind
-import dev.brahmkshatriya.wasmtime.WasmtimeSocketHandler
+import dev.brahmkshatriya.nanowasm.NanoWasmSocketHandler
 
 internal expect fun currentHostPlatform(): PlatformKind
 
-internal expect fun readZipArchiveEntries(zipBytes: ByteArray): Map<String, ByteArray>
+internal expect fun crc32Platform(data: ByteArray): Long
 
-internal interface PlatformSocketDriver : WasmtimeSocketHandler, AutoCloseable
+internal expect fun inflateRawDeflatePlatform(
+    src: ByteArray,
+    start: Int,
+    end: Int,
+    expectedSize: Long,
+    maxBytes: Long,
+): ByteArray
+
+internal interface PlatformSocketDriver : NanoWasmSocketHandler, AutoCloseable
 
 internal expect fun createPlatformSocketDriver(): PlatformSocketDriver
 

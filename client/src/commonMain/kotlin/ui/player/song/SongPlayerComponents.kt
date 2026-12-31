@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonColors
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialShapes.Companion.Circle
@@ -115,6 +116,7 @@ import dev.brahmkshatriya.echo.app.ui.player.components.SleepTimerBottomSheet
 import dev.brahmkshatriya.echo.app.ui.player.showQueueEditNotImplementedSnackbar
 import dev.brahmkshatriya.echo.app.ui.player.playerBottomBarControlSize
 import dev.brahmkshatriya.echo.app.ui.player.playerScrollFade
+import dev.brahmkshatriya.echo.app.ui.player.queueSourceIcon
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.FullLyricsBottomFadeHeight
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.FullLyricsTopFadeHeight
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.Lyrics
@@ -193,6 +195,8 @@ internal fun PlayerHero(
     lyrics: Lyrics?,
     lyricsTimingIndex: LyricsTimingIndex?,
     lyricsOffsetMs: Long = 0L,
+    lyricsLoading: Boolean = false,
+    lyricsError: String? = null,
     motionLyricsTiming: MotionLyricsTiming,
     showLyrics: Boolean,
     showKineticShapes: Boolean,
@@ -340,6 +344,8 @@ internal fun PlayerHero(
                             lyrics = lyrics,
                             timingIndex = lyricsTimingIndex,
                             offsetMs = lyricsOffsetMs,
+                            isLoading = lyricsLoading,
+                            loadError = lyricsError,
                             timelineState = timelineState,
                             isPlaying = isPlaying,
                             onSeek = onSeek,
@@ -477,6 +483,8 @@ internal fun SongLyricsContent(
     lyrics: Lyrics?,
     timingIndex: LyricsTimingIndex?,
     offsetMs: Long = 0L,
+    isLoading: Boolean = false,
+    loadError: String? = null,
     timelineState: PlayerTimelineState,
     isPlaying: Boolean,
     onSeek: (Float) -> Unit,
@@ -523,12 +531,24 @@ internal fun SongLyricsContent(
             modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            DesktopChromeVisibility(showEmptyMessage) {
-                Text(
-                    "No Lyrics",
-                    style = typography.headlineSmall,
-                    color = colorScheme.onPrimaryContainer,
-                )
+            DesktopChromeVisibility(showEmptyMessage || isLoading) {
+                when {
+                    isLoading -> LoadingIndicator(
+                        modifier = Modifier.size(40.dp),
+                        color = playerItemContentColor,
+                    )
+                    !loadError.isNullOrBlank() -> Text(
+                        text = loadError,
+                        style = typography.bodyLarge,
+                        color = colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                    else -> Text(
+                        "No Lyrics",
+                        style = typography.headlineSmall,
+                        color = colorScheme.onPrimaryContainer,
+                    )
+                }
             }
         }
     }
@@ -647,7 +667,11 @@ private fun PlayingFromHeaderText(
     fallbackTitle: String?,
     onPlayingFromClick: (() -> Unit)?,
 ) {
-    val headerLabel = source?.headerLabel ?: "Playing from"
+    val sourceIcon = queueSourceIcon(source)
+    val sourceKindDescription = source?.headerLabel
+        ?.removePrefix("Playing from")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
     val titleText = source?.title?.takeIf { it.isNotBlank() }
         ?: fallbackTitle?.takeIf { it.isNotBlank() }
         ?: "Queue"
@@ -665,21 +689,35 @@ private fun PlayingFromHeaderText(
     ) {
         val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
         Text(
-            headerLabel,
+            "Playing from",
             color = playerItemContentColor.copy(0.66f),
             fontWeight = FontWeight.Normal,
             style = mergedStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        FadedMarqueeBox {
-            Text(
-                titleText,
-                fontWeight = FontWeight.Bold,
-                style = mergedStyle,
-                maxLines = 1,
-                softWrap = false,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        ) {
+            Icon(
+                painter = painterResource(sourceIcon),
+                contentDescription = sourceKindDescription,
+                tint = playerItemContentColor.copy(alpha = 0.78f),
+                modifier = Modifier.size(16.dp),
             )
+            FadedMarqueeBox(
+                resetKey = titleText,
+                modifier = Modifier.weight(1f, fill = false),
+            ) {
+                Text(
+                    titleText,
+                    fontWeight = FontWeight.Bold,
+                    style = mergedStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -946,7 +984,7 @@ internal fun SongPlayerBar(
         if (scrollProgress != null) {
             Box(Modifier.playerScrollFade { (scrollProgress() - 0.4f) / 0.6f }
                 .then(if (playbackBarVisible) Modifier else Modifier.clearAndSetSemantics {})) {
-                PlayerBarPlaybackContent(session, index)
+                PlayerBarPlaybackContent(session, index, active = playbackBarVisible)
             }
         }
     }

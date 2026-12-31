@@ -5,16 +5,15 @@ import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.ExtensionEventReader
 import dev.brahmkshatriya.echo.models.ExtensionInfo
 import dev.brahmkshatriya.echo.models.FeedItem
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import io.ktor.client.HttpClient
 
 /**
  * Exception thrown when an Echo extension DSL block is missing required declarations or contains
  * invalid configuration (such as missing `feed`, `page`, `load`, `tracks`, or `onComplete`).
  *
- * Collects all configuration errors found during extension instantiation into [errors][dev.brahmkshatriya.echo.dsl.EchoDslException.errors] so authors
- * see every missing declaration at once instead of one per run. May also be thrown at runtime if a
- * parameterized `feed { arg -> ... }` block fails to call [FeedScope.page][dev.brahmkshatriya.echo.dsl.FeedScope.page] for a specific argument.
+ * Collects all configuration errors found during extension instantiation into [errors] so authors
+ * see every missing declaration at once. May also be thrown at runtime if a parameterized
+ * `feed { arg -> ... }` block fails to call [FeedScope.page] for a specific argument.
  *
  * @property extensionId Identifier of the extension that failed DSL validation.
  * @property errors All DSL validation errors detected.
@@ -35,799 +34,649 @@ internal fun formatDslErrors(extensionId: String, errors: List<String>): String 
 }
 
 /**
- * Root configuration DSL receiver passed to [extension][dev.brahmkshatriya.echo.dsl.extension] (with `F = StandardFeedItem`) and extended
- * by native Compose extensions (`F = FeedItem`).
+ * Host services exposed on [EchoScope] and every nested capability DSL scope (`home`, `tracks`,
+ * `auth`, `actions`, `ui`, `player`, `cli`, `settings`, etc.).
  *
- * ### Available inside `extension { ... }`
- * - **Host services:** [http][dev.brahmkshatriya.echo.dsl.EchoScope.http], [settings][dev.brahmkshatriya.echo.dsl.EchoScope.settings], [storage][dev.brahmkshatriya.echo.dsl.EchoScope.storage], [credentials][dev.brahmkshatriya.echo.dsl.EchoScope.credentials], [webView][dev.brahmkshatriya.echo.dsl.EchoScope.webView], [messages][dev.brahmkshatriya.echo.dsl.EchoScope.messages],
- *   [extensions][dev.brahmkshatriya.echo.dsl.EchoScope.extensions], [network][dev.brahmkshatriya.echo.dsl.EchoScope.network], [log][dev.brahmkshatriya.echo.dsl.EchoScope.log], [events][dev.brahmkshatriya.echo.dsl.EchoScope.events], [info][dev.brahmkshatriya.echo.dsl.EchoScope.info], plus optional [packageStorage][dev.brahmkshatriya.echo.dsl.EchoScope.packageStorage] / [packageCredentials][dev.brahmkshatriya.echo.dsl.EchoScope.packageCredentials]
- * - **Lifecycle (optional):** [onStart][dev.brahmkshatriya.echo.dsl.EchoScope.onStart], [onSelected][dev.brahmkshatriya.echo.dsl.EchoScope.onSelected], [onStop][dev.brahmkshatriya.echo.dsl.EchoScope.onStop]
- * - **Feeds (optional):** [home][dev.brahmkshatriya.echo.dsl.EchoScope.home], [library][dev.brahmkshatriya.echo.dsl.EchoScope.library], [search][dev.brahmkshatriya.echo.dsl.EchoScope.search], [feeds][dev.brahmkshatriya.echo.dsl.EchoScope.feeds]
- * - **Media (optional):** [tracks][dev.brahmkshatriya.echo.dsl.EchoScope.tracks], [albums][dev.brahmkshatriya.echo.dsl.EchoScope.albums], [artists][dev.brahmkshatriya.echo.dsl.EchoScope.artists], [playlists][dev.brahmkshatriya.echo.dsl.EchoScope.playlists], [radio][dev.brahmkshatriya.echo.dsl.EchoScope.radio]
- * - **Features (optional):** [auth][dev.brahmkshatriya.echo.dsl.EchoScope.auth], [actions][dev.brahmkshatriya.echo.dsl.EchoScope.actions], [lyrics][dev.brahmkshatriya.echo.dsl.EchoScope.lyrics], [tracker][dev.brahmkshatriya.echo.dsl.EchoScope.tracker], [eventStream][dev.brahmkshatriya.echo.dsl.EchoScope.eventStream]
+ * Inherited by all extension DSL scopes so host services (`http`, `storage`, `packageStorage`,
+ * `accounts`, `messages`, `webView`, `extensions`, `network`, `log`, `events`, `driver`, `files`,
+ * `info`, and `renderCustomFeedItem`) can be called directly inside nested handlers while [EchoDsl]
+ * prevents calling outer registration blocks by mistake.
  *
- * ### Repeated-registration rules
- * - **Accumulate (all run in order):** [onStart][dev.brahmkshatriya.echo.dsl.EchoScope.onStart], [onStop][dev.brahmkshatriya.echo.dsl.EchoScope.onStop], [onSelected][dev.brahmkshatriya.echo.dsl.EchoScope.onSelected], `auth { onAccountChanged }`, `SettingProperty.onChange`.
- * - **Merge:** [actions][dev.brahmkshatriya.echo.dsl.EchoScope.actions], [auth][dev.brahmkshatriya.echo.dsl.EchoScope.auth], [lyrics][dev.brahmkshatriya.echo.dsl.EchoScope.lyrics], [tracker][dev.brahmkshatriya.echo.dsl.EchoScope.tracker], [links][dev.brahmkshatriya.echo.dsl.EchoScope.links], `playlists { editing }` (duplicate custom action / login IDs overwrite; final validation runs after all blocks are applied).
- * - **Overwrite entire feature:** [home][dev.brahmkshatriya.echo.dsl.EchoScope.home], [library][dev.brahmkshatriya.echo.dsl.EchoScope.library], [feeds][dev.brahmkshatriya.echo.dsl.EchoScope.feeds], [tracks][dev.brahmkshatriya.echo.dsl.EchoScope.tracks], [albums][dev.brahmkshatriya.echo.dsl.EchoScope.albums], [artists][dev.brahmkshatriya.echo.dsl.EchoScope.artists], [playlists][dev.brahmkshatriya.echo.dsl.EchoScope.playlists], [radio][dev.brahmkshatriya.echo.dsl.EchoScope.radio], [eventStream][dev.brahmkshatriya.echo.dsl.EchoScope.eventStream] (and [search][dev.brahmkshatriya.echo.dsl.EchoScope.search] replaces its feed while preserving prior `suggestions`).
- *
- * ```kotlin
- * suspend fun loadHome(
- *     tab: Tab?,
- *     cursor: String?,
- * ): FeedPage<StandardFeedItem> {
- *     val song = track("t-1", "Midnight") { artist("a-1", "Nova") }
- *     val shelf = StandardFeedItem.Section(
- *         id = "featured",
- *         title = "Featured",
- *         items = listOf(song),
- *     )
- *     return listOf(shelf).toFeedPage()
- * }
- *
- * @Extension("example")
- * val example = extension {
- *     val limit by settings.slider("limit", "Page Size", 10..50)
- *
- *     onStart { log.info("Started ${info.name} v${info.version}") }
- *
- *     home {
- *         feed {
- *             tabs("discover" to "Discover", "charts" to "Charts")
- *             page(::loadHome)
- *         }
- *     }
- *     tracks {
- *         load { partial ->
- *             val s = Streamable("mp3", quality = 320, label = "MP3")
- *             partial.copy(streamables = listOf(s))
- *         }
- *         stream { track, s ->
- *             val url = "https://cdn.example.com/${track.id}/${s.id}.mp3"
- *             url.toStreamMedia()
- *         }
- *     }
- * }
- * ```
- *
- * @param F Feed item element type ([StandardFeedItem][dev.brahmkshatriya.echo.models.StandardFeedItem] in Wasm extensions, [FeedItem][dev.brahmkshatriya.echo.models.FeedItem] in native Compose extensions).
- * @see extension
- * @see dev.brahmkshatriya.echo.Extension
+ * @see EchoScope
+ * @see EchoStorage
+ * @see EchoAccounts
+ * @see EchoMessages
+ * @see EchoWebView
+ * @see EchoExtensions
+ * @see EchoEventEmitter
+ * @see EchoNativeDriver
+ * @see EchoFiles
  */
-@EchoDsl
-public interface EchoScope<F : FeedItem> {
+public interface EchoServices {
     /** Runtime metadata (extension ID, package ID, version, platform, and runtime tier). */
     public val info: ExtensionInfo
 
     /**
-     * Host-managed Ktor `HttpClient` (in Wasm extensions, restricted by
-     * Gradle `permissions { http(...) }`; native extensions are unrestricted).
+     * Host-managed Ktor [HttpClient] restricted by Gradle `permissions { http(...) }`.
      *
-     * Configured with `expectSuccess = false` (non-2xx responses do not throw; inspect
-     * `response.status.value`) and bounded host-side redirect handling (every redirect hop is
-     * re-checked against `permissions.http` and host-bound/auth headers are stripped across hosts).
+     * Uses `expectSuccess = false` (non-2xx responses do not throw; check `response.status.value`)
+     * with host-side redirect enforcement (`Authorization`/`Cookie` stripped across origins).
      *
-     * Use [credential][dev.brahmkshatriya.echo.dsl.credential] inside request builders to attach
-     * host-bound secret headers registered via [EchoCredentials.bindHttpHeader][dev.brahmkshatriya.echo.dsl.EchoCredentials.bindHttpHeader].
+     * - **Disabling redirects & cookies:** Derive a client with `http.config { followRedirects = false }`
+     *   (or `HttpClient { followRedirects = false }`) to receive raw 3xx responses and inspect
+     *   `Location` or intermediate `Set-Cookie` headers. When `followRedirects = true` (default),
+     *   the host follows up to 10 redirects without a cookie jar (`response.request.url` remains the
+     *   initial URL and intermediate 3xx `Set-Cookie` headers are not forwarded to guest `HttpCookies`).
+     * - **Per-request timeouts:** Install Ktor `HttpTimeout` (`connectTimeoutMillis` and
+     *   `socketTimeoutMillis` clamped `100 ms..120 s`; `requestTimeoutMillis` clamped `100 ms..120 s`
+     *   or `HttpTimeoutConfig.INFINITE_TIMEOUT_MS` for streaming). The Wasm CPU deadline pauses while
+     *   waiting on host HTTP I/O (including streaming chunks), WebSockets, and TCP/UDP sockets.
+     * - **Large transfers & streaming:** Responses up to 1 MiB transfer inline; larger responses,
+     *   SSE (`text/event-stream`), NDJSON, and multi-chunk streams stream transparently (up to 16
+     *   concurrent open streams, 60 s idle timeout per stream). Request bodies over 1 MiB stream in
+     *   512 KiB chunks up to 128 MiB (up to 16 concurrent uploads, staged host-side before send).
+     *   Headers starting with `X-Ktor-Wasi-` are reserved and stripped; HTTP permission failures in
+     *   `.ewasm` surface as `IllegalStateException("Host HTTP request failed")`.
+     * - **WebSockets & raw sockets:** Derive unproxied WebSocket clients via
+     *   `http.config { install(WebSockets) }` and close them in [EchoScope.onStop]
+     *   (`permissions { webSocket(...) }`; `WebSockets` is already provided by the Echo host
+     *   runtime, no extra dependency needed). Raw sockets via Ktor `aSocket` require
+     *   `permissions { tcp(...); udp(...) }` (max 64 open sockets per VM; unsupported on Web/WasmJS).
+     * - **Platform engines:** Uses OkHttp (Android/JVM), Curl (Linux), WinHTTP (Windows), Darwin
+     *   (macOS/iOS), and browser `fetch` (Web, subject to CORS and browser-forbidden headers such as
+     *   `User-Agent`, `Cookie`, `Referer`, and hidden `Set-Cookie`).
      *
-     * To use WebSockets, derive a client with `http.config { install(WebSockets) }` and close that
-     * derived client inside [onStop][dev.brahmkshatriya.echo.dsl.EchoScope.onStop] (in Wasm extensions, declare `permissions { webSocket(...) }`).
-     * For raw TCP/UDP sockets on supported platforms, use Ktor `io.ktor.network.sockets.aSocket`
-     * (in Wasm extensions, declare `permissions { tcp(...); udp(...) }`).
+     * ### Using a custom proxy
+     * To route HTTP or WebSocket requests through an extension-configured proxy (for example from
+     * a user setting), create a dedicated Ktor `HttpClient` with `engine { proxy = ... }` instead
+     * of `http.config { ... }` (which shares the default unproxied engine), and close it in
+     * [EchoScope.onStop]:
+     *
+     * ```kotlin
+     * val proxyClient = HttpClient {
+     *     expectSuccess = false
+     *     install(WebSockets) // optional, for proxied WebSockets
+     *     engine {
+     *         proxy = ProxyBuilder.http(Url("http://user:pass@127.0.0.1:8080"))
+     *         // or: proxy = ProxyBuilder.socks("127.0.0.1", 1080)
+     *     }
+     * }
+     * onStop { proxyClient.close() }
+     * ```
+     *
+     * - **Permissions:** No extra manifest permission is needed for the proxy endpoint itself;
+     *   target hosts (including HTTP redirect hops and WebSockets) are still checked against
+     *   `permissions { http(...) }` / `permissions { webSocket(...) }`.
+     * - **Platform support:** Linux (Curl) and Apple (Darwin) support `http://`, `https://`, and
+     *   `socks5://` (with or without auth); Android/JVM (OkHttp) supports `http://` (with or
+     *   without auth) and unauthenticated `socks5://`; Windows (WinHTTP) supports unauthenticated
+     *   `http://`/`https://` only (no `socks5://` or proxy auth); browser WasmJS throws
+     *   `EchoError.NotSupported`.
+     * - **Media playback:** To also route audio/video playback through a proxy, pass `proxyUrl` on
+     *   [StreamMedia.Http][dev.brahmkshatriya.echo.models.StreamMedia.Http] or
+     *   [String.toStreamMedia][dev.brahmkshatriya.echo.models.toStreamMedia].
      */
     public val http: HttpClient
 
-    /** Declarative preference builder emitting UI schemas automatically on all platforms. */
-    public val settings: SettingsScope
-
-    /** Extension-isolated persistent/cache/temporary storage (Wasm extensions require `permissions { storage() }`). */
+    /** Extension-isolated persistent/cache/temporary storage and SQLite databases (always available). */
     public val storage: EchoStorage
 
-    /** Extension-isolated encrypted credential store (Wasm extensions require `permissions { credentials() }`). */
-    public val credentials: EchoCredentials
+    /** Account manager and OS-encrypted per-account secret store. */
+    public val accounts: EchoAccounts
 
-    /** Snackbar/banner message dispatcher shown inside Echo's host UI. */
+    /** Snackbar/banner notification surface in the host UI. */
     public val messages: EchoMessages
 
-    /** Host WebView task runner (Wasm extensions require `permissions { webView(...) }`). */
+    /** Interactive/hidden WebView runner (requires `permissions { webView(...) }`). */
     public val webView: EchoWebView
 
-    /** Cross-extension lookup and invocation bridge (Wasm extensions require `permissions { extensions(...) }`). */
+    /** Cross-extension discovery and invocation bridge (requires `permissions { extensions(...) }`). */
     public val extensions: EchoExtensions
 
     /** Observable host connectivity snapshot ([NetworkState][dev.brahmkshatriya.echo.models.NetworkState]). */
     public val network: EchoNetwork
 
-    /** Structured host logger tagged with [ExtensionInfo.id][dev.brahmkshatriya.echo.models.ExtensionInfo.id]. */
+    /** Structured host logger tagged with [ExtensionInfo.id]. */
     public val log: EchoLogger
 
     /**
-     * Real-time push-event channel for emitting [ExtensionEvent][dev.brahmkshatriya.echo.models.ExtensionEvent]s to the host.
+     * Real-time push channel for emitting [ExtensionEvent][dev.brahmkshatriya.echo.models.ExtensionEvent]s
+     * during any handler call (see [EchoEventEmitter] for examples).
      *
-     * Use [ExtensionEvent.FeedInvalidated][dev.brahmkshatriya.echo.models.ExtensionEvent.FeedInvalidated] to purge cached feed rows and trigger
-     * live reloads on open screens matching `scope` (`All`, `Home`, `Library`, `Playlist`, `Dynamic`)
-     * and optional `feedId`. For continuous pull-driven streams (for example Wasm extensions pushing
-     * live metadata or remote updates outside a handler call), register [eventStream][dev.brahmkshatriya.echo.dsl.EchoScope.eventStream].
+     * For unsolicited background streams outside handler calls, register [EchoScope.backgroundEvents].
      *
-     * ```kotlin
-     * events.emit(ExtensionEvent.FeedInvalidated(ExtensionEvent.FeedInvalidated.Scope.All))
-     * events.emit(
-     *     ExtensionEvent.FeedInvalidated(
-     *         scope = ExtensionEvent.FeedInvalidated.Scope.Playlist,
-     *         feedId = playlist.id,
-     *     ),
-     * )
-     * ```
+     * @see EchoEventEmitter
+     * @see EchoScope.backgroundEvents
      */
     public val events: EchoEventEmitter
 
-    /** Optional storage shared across extensions in the same package (in Wasm extensions, requires Gradle `sharedPermissions { storage() }`; always provided for native extensions). */
-    public val packageStorage: EchoStorage?
+    /** Shared storage namespace accessible to all extensions bundled in the same package. */
+    public val packageStorage: EchoStorage
 
     /**
-     * Optional encrypted credentials shared across extensions in the same package (in Wasm
-     * extensions, requires Gradle `sharedPermissions { credentials() }`; always provided for
-     * native extensions).
-     *
-     * HTTP headers bound via `packageCredentials.bindHttpHeader(name, ...)` are referenced on
-     * [http][dev.brahmkshatriya.echo.dsl.EchoScope.http] requests using `credential("package:$name")`.
+     * Bridge to this package's bundled platform native driver (`permissions { nativeDriver() }`).
+     * Check [EchoNativeDriver.isAvailable] before calling [EchoNativeDriver.call].
      */
-    public val packageCredentials: EchoCredentials?
+    public val driver: EchoNativeDriver
 
     /**
-     * Registers a hook invoked once when the extension loads (after settings snapshot hydration).
+     * Permission-gated host local file and folder service (`permissions { files() }`).
+     * Check [EchoFiles.capabilities] before invoking platform-specific operations.
+     */
+    public val files: EchoFiles
+
+    /**
+     * Renders a named UI block registered via `ui { block(blockId) { ... } }` into a
+     * [FeedItem.Custom] for any feed page loader (`home`, `library`, `search`, `feeds`, or media feeds).
      *
-     * Use for restoring tokens from [credentials][dev.brahmkshatriya.echo.dsl.EchoScope.credentials], binding HTTP credentials with
-     * [EchoCredentials.bindHttpHeader][dev.brahmkshatriya.echo.dsl.EchoCredentials.bindHttpHeader], or preloading lightweight state.
+     * Returns `null` if [blockId] is unregistered or renders no nodes.
+     *
+     * @see EchoUiScope.block
+     * @see echoUi
+     */
+    public suspend fun renderCustomFeedItem(
+        blockId: String,
+        itemId: String = blockId,
+        payload: String? = null,
+    ): FeedItem.Custom? = null
+}
+
+/**
+ * Root configuration DSL receiver passed to [extension].
+ *
+ * ### Available inside `extension { ... }`
+ * - **Services:** [settings], [http][EchoServices.http], [storage][EchoServices.storage], [packageStorage][EchoServices.packageStorage], [accounts][EchoServices.accounts], [messages][EchoServices.messages],
+ *   [webView][EchoServices.webView], [extensions][EchoServices.extensions], [network][EchoServices.network], [log][EchoServices.log], [events][EchoServices.events], [driver][EchoServices.driver], [files][EchoServices.files], [info][EchoServices.info], [renderCustomFeedItem][EchoServices.renderCustomFeedItem]
+ * - **Lifecycle:** [onStart], [onSelected], [onStop]
+ * - **Feeds & Search:** [home], [library], [search], [feeds]
+ * - **Media:** [tracks], [albums], [artists], [playlists], [radio]
+ * - **Features:** [auth], [actions], [lyrics], [tracker], [links], [images], [backgroundEvents]
+ * - **UI, Player & CLI:** [ui], [player], [cli]
+ *
+ * ### Repeated-registration rules
+ * - **Accumulate (run in order):** [onStart], [onStop], [onSelected], `auth { onAccountChanged }`,
+ *   `settings.onChange`, `SettingProperty.onChange`.
+ * - **Merge:** [actions], [auth], [lyrics], [tracker], [links], [images], [ui], [cli],
+ *   `playlists { editing }` (duplicate IDs overwrite; validation runs after all blocks apply).
+ * - **Overwrite entire feature:** [home], [library], [feeds], [tracks], [albums], [artists],
+ *   [playlists], [radio], [backgroundEvents], [player] ([search] replaces its feed while keeping prior `suggestions`).
+ *
+ * ### Runtime limits & lifecycle
+ * - **Memory & CPU:** 128 MiB linear memory and 128 MiB WasmGC heap per worker VM (semi-space GC,
+ *   so effective live object headroom before collection is ~64 MiB), 45 s per-invocation CPU timeout
+ *   (automatically paused while awaiting host HTTP including streaming chunks, WebSocket, TCP/UDP,
+ *   WebView, native driver, `EchoFiles`, or interactive UI; `backgroundEvents` skips the wall-clock
+ *   timeout while keeping per-step CPU limits), and 3.5 s [onStop] shutdown budget.
+ * - **Bridge & I/O limits:** 16 MiB CBOR frame cap for non-streaming RPC payloads (`storage`, `db`,
+ *   `FeedPage`, `driver.call`, `loadImage`); HTTP responses and uploads over 1 MiB stream
+ *   automatically (up to 128 MiB upload); up to 256 concurrent `SeekableByteStream` handles per
+ *   worker, 64 open sockets, and 56 concurrent async host-call slots per VM (excess calls queue;
+ *   on browser WasmJS each worker serializes RPCs one at a time).
+ * - **Idle hibernation:** Echo hibernates idle `.ewasm` workers after 45 s when the app is in the
+ *   foreground (the currently selected content extension stays awake in foreground), 8 s for
+ *   player-only extensions, and 5 s when the app is backgrounded, unless pinned by active playback,
+ *   WebView, active progress, or [backgroundEvents]. Bundled native drivers hibernate 5 s
+ *   (foreground) / 2 s (background) after their Wasm worker sleeps. Persist state in
+ *   [storage][EchoServices.storage] or [settings] rather than RAM. Extensions with
+ *   `settings.onChange` listeners wake on setting edits, and [onSelected] replays when a selected
+ *   extension wakes from hibernation.
+ * - **Parallelism:** Set [workers] to `2..4` to run independent read handlers across multiple
+ *   isolated VMs in parallel.
+ *
+ * See [extension] for a minimal end-to-end example.
+ *
+ * @see extension
+ * @see dev.brahmkshatriya.echo.Extension
+ * @see EchoServices
+ */
+@EchoDsl
+public interface EchoScope : EchoServices {
+    /** Declarative settings builder rendered natively on all platforms. */
+    public val settings: SettingsScope
+
+    /**
+     * Number of parallel Wasm worker VMs Echo may spin up for this extension (`1..4`, default `1`).
+     *
+     * By default a Wasm extension runs cooperatively inside a single Wasm instance (I/O suspends in
+     * parallel on the host, while CPU work shares one guest VM). Setting `workers = 2..4` lets the
+     * host run independent read, feed, search, metadata, stream, and custom-image calls across
+     * multiple isolated Wasm VMs in true multi-core parallel.
+     *
+     * Only opt in when handlers persist shared state through [storage][EchoServices.storage],
+     * [accounts][EchoServices.accounts], or [settings] rather than mutable in-memory singletons;
+     * [onStart] and [onStop] run on each worker VM as it lazily spawns/stops, while singleton or
+     * mutating hooks ([onSelected], `player`, `backgroundEvents`, `cli`, `auth`, `ui`, `tracker`,
+     * playlist/action mutations, `invokeSettingAction`, `deleteQuickSearch`) stay pinned to worker
+     * 0 and setting/account/network updates broadcast to every active worker.
+     */
+    public var workers: Int
+
+    /**
+     * Runs whenever the extension starts up after settings are hydrated, including after waking
+     * from idle hibernation (and lazily on each secondary worker VM when `workers > 1`). Cold app
+     * launches with cached handshake metadata defer `onStart` until the extension's first RPC
+     * unless `backgroundEvents` is registered. Keep this handler fast and idempotent (avoid
+     * re-running one-time migrations without checking persisted state in [storage][EchoServices.storage]).
+     *
+     * For active-account credentials, prefer `auth { onAccountChanged { account, secrets -> ... } }` or [accounts][EchoServices.accounts].
      *
      * ```kotlin
      * onStart {
-     *     val token = credentials.get("token") ?: return@onStart
-     *     credentials.bindHttpHeader(
-     *         name = "auth",
-     *         headerName = "Authorization",
-     *         headerValue = "Bearer $token",
-     *         allowedHosts = listOf("api.example.com"),
-     *     )
+     *     log.info("Started ${info.name} v${info.version}")
      * }
      * ```
      *
-     * @param block Suspending startup callback.
+     * @see onSelected
+     * @see onStop
      */
     public fun onStart(block: suspend () -> Unit)
 
     /**
-     * Registers a cleanup hook invoked before the extension is unloaded/disposed.
+     * Runs before the extension is unloaded/disposed (close derived clients or handles here).
      *
-     * @param block Suspending shutdown callback.
+     * @see onStart
+     * @see onSelected
      */
     public fun onStop(block: suspend () -> Unit)
 
     /**
-     * Registers a hook invoked each time the user actively selects (or re-selects) this extension in Echo.
+     * Runs whenever the user selects (or re-selects) this extension as the active content source,
+     * whenever the app returns from background to foreground while selected, and on hibernation
+     * wake while selected (requires at least one of [Capability.HomeFeed], [Capability.LibraryFeed],
+     * [Capability.SearchFeed], [Capability.TrackLoad], or [Capability.TrackStream]).
      *
-     * Only extensions advertising at least one content capability ([Capability.HomeFeed][dev.brahmkshatriya.echo.models.Capability.HomeFeed],
-     * [Capability.LibraryFeed][dev.brahmkshatriya.echo.models.Capability.LibraryFeed], [Capability.SearchFeed][dev.brahmkshatriya.echo.models.Capability.SearchFeed],
-     * [Capability.TrackLoad][dev.brahmkshatriya.echo.models.Capability.TrackLoad], or [Capability.TrackStream][dev.brahmkshatriya.echo.models.Capability.TrackStream])
-     * can be selected as the active content source.
-     *
-     * @param block Suspending selection callback.
+     * @see onStart
+     * @see onStop
      */
     public fun onSelected(block: suspend () -> Unit)
 
     /**
-     * Configures the Home feed capability ([Capability.HomeFeed][dev.brahmkshatriya.echo.models.Capability.HomeFeed]).
+     * Configures the Home feed ([Capability.HomeFeed]).
      *
-     * ### Available inside `home { ... }`
-     * - **Required:** [feed][dev.brahmkshatriya.echo.dsl.FeedFeatureScope.feed] (with required [page][dev.brahmkshatriya.echo.dsl.FeedScope.page] and optional [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs])
-     * - **Feed items you can return:** [Section][dev.brahmkshatriya.echo.models.StandardFeedItem.Section], [TrackList][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList],
-     *   [Categories][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories], [Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category],
-     *   [Media][dev.brahmkshatriya.echo.models.StandardFeedItem.Media], [Header][dev.brahmkshatriya.echo.models.StandardFeedItem.Header]
+     * - **Required inside:** [FeedFeatureScope.feed] (`page` required, `tabs` optional)
+     * - **Other feed/page surfaces:** [library], [search], [feeds], plus detail feeds on [tracks], [albums], [artists], and [playlists]
      *
-     * ```kotlin
-     * suspend fun homePage(
-     *     tab: Tab?,
-     *     cursor: String?,
-     * ): FeedPage<StandardFeedItem> {
-     *     val song = track("t-1", "Midnight") { artist("a-1", "Nova") }
-     *     val shelf = StandardFeedItem.Section(
-     *         id = "top",
-     *         title = "Featured",
-     *         items = listOf(song),
-     *     )
-     *     return listOf(shelf).toFeedPage()
-     * }
+     * See [FeedFeatureScope] and [FeedScope] for examples.
      *
-     * home {
-     *     feed {
-     *         tabs("discover" to "Discover", "charts" to "Charts")
-     *         page(::homePage)
-     *     }
-     * }
-     * ```
+     * @see FeedFeatureScope
+     * @see FeedScope
+     * @see library
+     * @see search
+     * @see feeds
+     * @see dev.brahmkshatriya.echo.models.FeedItem
+     * @see dev.brahmkshatriya.echo.models.FeedPage
+     * @see dev.brahmkshatriya.echo.models.FeedButtons
      */
-    public fun home(block: FeedFeatureScope<F>.() -> Unit)
+    public fun home(block: FeedFeatureScope.() -> Unit)
 
     /**
-     * Configures the Library feed capability ([Capability.LibraryFeed][dev.brahmkshatriya.echo.models.Capability.LibraryFeed]).
+     * Configures the Library feed ([Capability.LibraryFeed]).
      *
-     * ### Available inside `library { ... }`
-     * - **Required:** [feed][dev.brahmkshatriya.echo.dsl.FeedFeatureScope.feed] (with required [page][dev.brahmkshatriya.echo.dsl.FeedScope.page] and optional [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs])
-     * - **Feed items you can return:** [Section][dev.brahmkshatriya.echo.models.StandardFeedItem.Section], [TrackList][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList],
-     *   [Categories][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories], [Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category],
-     *   [Media][dev.brahmkshatriya.echo.models.StandardFeedItem.Media], [Header][dev.brahmkshatriya.echo.models.StandardFeedItem.Header]
+     * - **Required inside:** [FeedFeatureScope.feed] (`page` required, `tabs` optional)
+     * - **Other feed/page surfaces:** [home], [search], [feeds], plus detail feeds on [tracks], [albums], [artists], and [playlists]
      *
-     * ```kotlin
-     * suspend fun libraryPage(
-     *     tab: Tab?,
-     *     cursor: String?,
-     * ): FeedPage<StandardFeedItem> {
-     *     val pl = playlist("pl-1", "Favorites") { trackCount = 24L }
-     *     return listOf(StandardFeedItem.Media(pl)).toFeedPage()
-     * }
+     * See [FeedFeatureScope] and [FeedScope] for examples.
      *
-     * library {
-     *     feed {
-     *         tabs("likes" to "Likes", "playlists" to "Playlists")
-     *         page(::libraryPage)
-     *     }
-     * }
-     * ```
+     * @see FeedFeatureScope
+     * @see FeedScope
+     * @see home
+     * @see search
+     * @see feeds
+     * @see dev.brahmkshatriya.echo.models.FeedItem
+     * @see dev.brahmkshatriya.echo.models.FeedButtons
      */
-    public fun library(block: FeedFeatureScope<F>.() -> Unit)
+    public fun library(block: FeedFeatureScope.() -> Unit)
 
     /**
-     * Configures search results ([Capability.SearchFeed][dev.brahmkshatriya.echo.models.Capability.SearchFeed]) and optional autocomplete suggestions
-     * ([Capability.QuickSearch][dev.brahmkshatriya.echo.models.Capability.QuickSearch]).
+     * Configures catalog search ([Capability.SearchFeed]) and optional autocomplete
+     * ([Capability.QuickSearch]).
      *
-     * ### Available inside `search { ... }`
-     * - **Required:** [feed][dev.brahmkshatriya.echo.dsl.SearchFeatureScope.feed] (receives `query`; [page][dev.brahmkshatriya.echo.dsl.FeedScope.page] required, [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs] optional)
-     * - **Optional:** [suggestions][dev.brahmkshatriya.echo.dsl.SearchFeatureScope.suggestions] ([load][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.load] required, [delete][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.delete] optional; returns [QuickSearchItem.Query][dev.brahmkshatriya.echo.models.QuickSearchItem.Query] / [QuickSearchItem.Media][dev.brahmkshatriya.echo.models.QuickSearchItem.Media])
+     * - **Required inside:** [SearchFeatureScope.feed]
+     * - **Optional inside:** [SearchFeatureScope.suggestions]
+     * - **Other feed/page surfaces:** [home], [library], [feeds]
      *
-     * ```kotlin
-     * suspend fun searchPage(q: String, tab: Tab?): FeedPage<StandardFeedItem> {
-     *     val hit = track("t-1", "Match for $q") { artist("a-1", "Nova") }
-     *     return listOf(StandardFeedItem.Media(hit)).toFeedPage()
-     * }
+     * See [SearchFeatureScope] and [SearchSuggestionsScope] for examples.
      *
-     * search {
-     *     suggestions {
-     *         load { q -> listOf(QuickSearchItem.Query("$q remix")) }
-     *         delete { }
-     *     }
-     *     feed { query ->
-     *         tabs("all" to "All", "tracks" to "Tracks")
-     *         page { tab, _ -> searchPage(query, tab) }
-     *     }
-     * }
-     * ```
+     * @see SearchFeatureScope
+     * @see SearchSuggestionsScope
+     * @see dev.brahmkshatriya.echo.models.QuickSearchItem
+     * @see home
+     * @see library
+     * @see feeds
      */
-    public fun search(block: SearchFeatureScope<F>.() -> Unit)
+    public fun search(block: SearchFeatureScope.() -> Unit)
 
     /**
-     * Registers dynamic child feeds opened via [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] links on shelves or categories
-     * ([Capability.DynamicFeeds][dev.brahmkshatriya.echo.models.Capability.DynamicFeeds]).
+     * Resolves dynamic child feeds, "More" shelves, categories, and custom search/sort/filter/play
+     * queries identified by [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] ([Capability.DynamicFeeds]).
      *
-     * ### Available inside `feeds { ... }`
-     * - **Required:** [feed][dev.brahmkshatriya.echo.dsl.DynamicFeedsScope.feed] (receives clicked [FeedRef][dev.brahmkshatriya.echo.models.FeedRef]; [page][dev.brahmkshatriya.echo.dsl.FeedScope.page] required, [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs] optional)
-     * - **Triggered by:** [Section.more][dev.brahmkshatriya.echo.models.StandardFeedItem.Section.more], [TrackList.more][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList.more],
-     *   [Categories.more][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories.more], [Category.feed][dev.brahmkshatriya.echo.models.StandardFeedItem.Category.feed]
+     * - **Required inside:** [DynamicFeedsScope.feed]
+     * - **Other feed/page surfaces:** [home], [library], [search]
      *
-     * ```kotlin
-     * suspend fun sectionPage(
-     *     ref: FeedRef,
-     *     cursor: String?,
-     * ): FeedPage<StandardFeedItem> {
-     *     val song = track("t-1", "Trending Song")
-     *     return listOf(StandardFeedItem.Media(song)).toFeedPage()
-     * }
+     * See [DynamicFeedsScope] for an example.
      *
-     * feeds {
-     *     feed { ref ->
-     *         page { _, cursor -> sectionPage(ref, cursor) }
-     *     }
-     * }
-     * ```
+     * @see DynamicFeedsScope
+     * @see dev.brahmkshatriya.echo.models.FeedRef
+     * @see dev.brahmkshatriya.echo.models.FeedQuery
+     * @see dev.brahmkshatriya.echo.models.FeedButtons
+     * @see home
+     * @see library
+     * @see search
      */
-    public fun feeds(block: DynamicFeedsScope<F>.() -> Unit)
+    public fun feeds(block: DynamicFeedsScope.() -> Unit)
 
     /**
-     * Configures track loading, streaming, chapters, and related track feeds.
+     * Configures track metadata loading, streaming, chapters, and related track feeds.
      *
-     * ### Available inside `tracks { ... }`
-     * - **Required:** [load][dev.brahmkshatriya.echo.dsl.TrackFeatureScope.load] ([Capability.TrackLoad][dev.brahmkshatriya.echo.models.Capability.TrackLoad]): full [Track][dev.brahmkshatriya.echo.models.Track] metadata + [Streamable][dev.brahmkshatriya.echo.models.Streamable]s
-     * - **Optional:**
-     *   - [stream][dev.brahmkshatriya.echo.dsl.TrackFeatureScope.stream] ([Capability.TrackStream][dev.brahmkshatriya.echo.models.Capability.TrackStream]): resolves [Streamable][dev.brahmkshatriya.echo.models.Streamable] to [StreamMedia][dev.brahmkshatriya.echo.models.StreamMedia] ([toStreamMedia][dev.brahmkshatriya.echo.models.toStreamMedia], [Raw][dev.brahmkshatriya.echo.models.StreamMedia.Raw], [Merged][dev.brahmkshatriya.echo.models.StreamMedia.Merged], [Subtitle][dev.brahmkshatriya.echo.models.StreamMedia.Subtitle], [BackgroundVideo][dev.brahmkshatriya.echo.models.StreamMedia.BackgroundVideo])
-     *   - [chapters][dev.brahmkshatriya.echo.dsl.TrackFeatureScope.chapters] ([Capability.TrackChapters][dev.brahmkshatriya.echo.models.Capability.TrackChapters]): timestamped [Chapter][dev.brahmkshatriya.echo.models.Chapter] segments
-     *   - [feed][dev.brahmkshatriya.echo.dsl.TrackFeatureScope.feed] ([Capability.TrackFeed][dev.brahmkshatriya.echo.models.Capability.TrackFeed]): related/up-next feed
+     * - **Required inside:** [TrackFeatureScope.load] ([Capability.TrackLoad])
+     * - **Optional inside:** [TrackFeatureScope.stream] ([Capability.TrackStream]),
+     *   [TrackFeatureScope.chapters] ([Capability.TrackChapters]),
+     *   [TrackFeatureScope.feed] ([Capability.TrackFeed])
      *
-     * ```kotlin
-     * tracks {
-     *     load { partial ->
-     *         track(partial.id, partial.title) {
-     *             durationMs = 215_000L
-     *             artist("a-1", "Nova")
-     *             streamable("mp3", quality = 320, label = "MP3 320k")
-     *         }
-     *     }
-     *     stream { track, s ->
-     *         "https://cdn.example.com/${track.id}/${s.id}.mp3".toStreamMedia()
-     *     }
-     * }
-     * ```
+     * See [TrackFeatureScope] for an example.
+     *
+     * @see TrackFeatureScope
+     * @see dev.brahmkshatriya.echo.models.Track
+     * @see dev.brahmkshatriya.echo.models.Streamable
+     * @see dev.brahmkshatriya.echo.models.StreamMedia
+     * @see albums
+     * @see artists
+     * @see playlists
+     * @see radio
      */
-    public fun tracks(block: TrackFeatureScope<F>.() -> Unit)
+    public fun tracks(block: TrackFeatureScope.() -> Unit)
 
     /**
-     * Registers track capabilities using a class-based [TrackHandler][dev.brahmkshatriya.echo.dsl.TrackHandler].
+     * Configures album detail loading, paginated track lists, and optional related feeds.
      *
-     * Only capabilities whose corresponding interfaces ([TrackStreamHandler][dev.brahmkshatriya.echo.dsl.TrackStreamHandler],
-     * [TrackChaptersHandler][dev.brahmkshatriya.echo.dsl.TrackChaptersHandler], [TrackFeedHandler][dev.brahmkshatriya.echo.dsl.TrackFeedHandler]) are implemented by [handler] are advertised.
+     * - **Required inside:** [AlbumFeatureScope.load] ([Capability.AlbumLoad]),
+     *   [AlbumFeatureScope.tracks] ([Capability.AlbumTracks])
+     * - **Optional inside:** [AlbumFeatureScope.feed] ([Capability.AlbumFeed])
+     *
+     * See [AlbumFeatureScope] for an example.
+     *
+     * @see AlbumFeatureScope
+     * @see dev.brahmkshatriya.echo.models.Album
+     * @see tracks
+     * @see artists
+     * @see playlists
+     * @see radio
      */
-    public fun tracks(handler: TrackHandler)
-
-    /**
-     * Configures album detail loading, album track lists, and optional related shelves.
-     *
-     * ### Available inside `albums { ... }`
-     * - **Required:**
-     *   - [load][dev.brahmkshatriya.echo.dsl.AlbumFeatureScope.load] ([Capability.AlbumLoad][dev.brahmkshatriya.echo.models.Capability.AlbumLoad]): full [Album][dev.brahmkshatriya.echo.models.Album] metadata
-     *   - [tracks][dev.brahmkshatriya.echo.dsl.AlbumFeatureScope.tracks] ([Capability.AlbumTracks][dev.brahmkshatriya.echo.models.Capability.AlbumTracks]): cursor-paginated [Track][dev.brahmkshatriya.echo.models.Track] list
-     * - **Optional:**
-     *   - [feed][dev.brahmkshatriya.echo.dsl.AlbumFeatureScope.feed] ([Capability.AlbumFeed][dev.brahmkshatriya.echo.models.Capability.AlbumFeed]): related shelves beneath the album page
-     *
-     * ```kotlin
-     * albums {
-     *     load { partial ->
-     *         album(partial.id, partial.title) {
-     *             artist("a-1", "Nova")
-     *             coverUrl("https://cdn.example.com/album.jpg")
-     *             trackCount = 10L
-     *         }
-     *     }
-     *     tracks { album, cursor ->
-     *         val song = track("t-1", "Intro") { albumOrderNumber = 1 }
-     *         listOf(song).toFeedPage()
-     *     }
-     * }
-     * ```
-     */
-    public fun albums(block: AlbumFeatureScope<F>.() -> Unit)
-
-    /**
-     * Registers album capabilities using a class-based [AlbumHandler][dev.brahmkshatriya.echo.dsl.AlbumHandler].
-     *
-     * Advertises [Capability.AlbumFeed][dev.brahmkshatriya.echo.models.Capability.AlbumFeed] only if [handler] also implements [AlbumFeedHandler][dev.brahmkshatriya.echo.dsl.AlbumFeedHandler].
-     */
-    public fun albums(handler: AlbumHandler)
+    public fun albums(block: AlbumFeatureScope.() -> Unit)
 
     /**
      * Configures artist profiles and artist discography/feed shelves.
      *
-     * ### Available inside `artists { ... }`
-     * - **Required:**
-     *   - [load][dev.brahmkshatriya.echo.dsl.ArtistFeatureScope.load] ([Capability.ArtistLoad][dev.brahmkshatriya.echo.models.Capability.ArtistLoad]): full [Artist][dev.brahmkshatriya.echo.models.Artist] profile
-     *   - [feed][dev.brahmkshatriya.echo.dsl.ArtistFeatureScope.feed] ([Capability.ArtistFeed][dev.brahmkshatriya.echo.models.Capability.ArtistFeed]): discography/feed shelves ([page][dev.brahmkshatriya.echo.dsl.FeedScope.page] required, [tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs] optional)
+     * - **Required inside:** [ArtistFeatureScope.load] ([Capability.ArtistLoad]),
+     *   [ArtistFeatureScope.feed] ([Capability.ArtistFeed])
      *
-     * ```kotlin
-     * suspend fun artistPage(
-     *     artist: Artist,
-     *     tab: Tab?,
-     * ): FeedPage<StandardFeedItem> {
-     *     val release = album("al-1", "Night Drive")
-     *     val shelf = StandardFeedItem.Section(
-     *         id = "albums",
-     *         title = "Albums",
-     *         items = listOf(release),
-     *     )
-     *     return listOf(shelf).toFeedPage()
-     * }
+     * See [ArtistFeatureScope] for an example.
      *
-     * artists {
-     *     load { partial ->
-     *         artist(partial.id, partial.name) {
-     *             bio = "Electronic producer."
-     *             coverUrl("https://cdn.example.com/avatar.jpg")
-     *             actions(ItemAction.Follow, ItemAction.Share)
-     *         }
-     *     }
-     *     feed { artist ->
-     *         tabs("tracks" to "Tracks", "albums" to "Albums")
-     *         page { tab, _ -> artistPage(artist, tab) }
-     *     }
-     * }
-     * ```
+     * @see ArtistFeatureScope
+     * @see dev.brahmkshatriya.echo.models.Artist
+     * @see tracks
+     * @see albums
+     * @see playlists
+     * @see radio
      */
-    public fun artists(block: ArtistFeatureScope<F>.() -> Unit)
-
-    /** Registers artist capabilities using a class-based [ArtistHandler][dev.brahmkshatriya.echo.dsl.ArtistHandler]. */
-    public fun artists(handler: ArtistHandler<F>)
+    public fun artists(block: ArtistFeatureScope.() -> Unit)
 
     /**
-     * Configures playlist loading, track lists, optional related shelves, and playlist editing.
+     * Configures playlist loading, track lists, optional related feeds, and playlist editing.
      *
-     * ### Available inside `playlists { ... }`
-     * - **Required:**
-     *   - [load][dev.brahmkshatriya.echo.dsl.PlaylistFeatureScope.load] ([Capability.PlaylistLoad][dev.brahmkshatriya.echo.models.Capability.PlaylistLoad]): full [Playlist][dev.brahmkshatriya.echo.models.Playlist] metadata
-     *   - [tracks][dev.brahmkshatriya.echo.dsl.PlaylistFeatureScope.tracks] ([Capability.PlaylistTracks][dev.brahmkshatriya.echo.models.Capability.PlaylistTracks]): cursor-paginated [Track][dev.brahmkshatriya.echo.models.Track] list
-     * - **Optional:**
-     *   - [feed][dev.brahmkshatriya.echo.dsl.PlaylistFeatureScope.feed] ([Capability.PlaylistFeed][dev.brahmkshatriya.echo.models.Capability.PlaylistFeed]): related/recommended shelves
-     *   - [editing][dev.brahmkshatriya.echo.dsl.PlaylistFeatureScope.editing] ([PlaylistEditScope][dev.brahmkshatriya.echo.dsl.PlaylistEditScope]): [create][dev.brahmkshatriya.echo.dsl.PlaylistEditScope.create], [delete][dev.brahmkshatriya.echo.dsl.PlaylistEditScope.delete], [editMetadata][dev.brahmkshatriya.echo.dsl.PlaylistEditScope.editMetadata], [addTracks][dev.brahmkshatriya.echo.dsl.PlaylistEditScope.addTracks], [removeTracks][dev.brahmkshatriya.echo.dsl.PlaylistEditScope.removeTracks], [moveTrack][dev.brahmkshatriya.echo.dsl.PlaylistEditScope.moveTrack], [editCover][dev.brahmkshatriya.echo.dsl.PlaylistEditScope.editCover], [editPrivacy][dev.brahmkshatriya.echo.dsl.PlaylistEditScope.editPrivacy]
+     * - **Required inside:** [PlaylistFeatureScope.load] ([Capability.PlaylistLoad]),
+     *   [PlaylistFeatureScope.tracks] ([Capability.PlaylistTracks])
+     * - **Optional inside:** [PlaylistFeatureScope.feed] ([Capability.PlaylistFeed]),
+     *   [PlaylistFeatureScope.editing] ([PlaylistEditScope])
      *
-     * ```kotlin
-     * playlists {
-     *     load { partial ->
-     *         playlist(partial.id, partial.title) {
-     *             description = "Chill beats"
-     *             author("u-1", "Curator")
-     *             isEditable = true
-     *         }
-     *     }
-     *     tracks { playlist, cursor ->
-     *         val song = track("t-1", "Midnight")
-     *         listOf(song).toFeedPage()
-     *     }
-     * }
-     * ```
+     * See [PlaylistFeatureScope] and [PlaylistEditScope] for examples.
+     *
+     * @see PlaylistFeatureScope
+     * @see PlaylistEditScope
+     * @see dev.brahmkshatriya.echo.models.Playlist
+     * @see tracks
+     * @see albums
+     * @see artists
+     * @see radio
      */
-    public fun playlists(block: PlaylistFeatureScope<F>.() -> Unit)
+    public fun playlists(block: PlaylistFeatureScope.() -> Unit)
 
     /**
-     * Registers playlist capabilities using a class-based [PlaylistHandler][dev.brahmkshatriya.echo.dsl.PlaylistHandler].
+     * Configures dynamic radio generation and radio track pagination ([Capability.Radio]).
      *
-     * Advertises [Capability.PlaylistFeed][dev.brahmkshatriya.echo.models.Capability.PlaylistFeed] only if [handler] also implements [PlaylistFeedHandler][dev.brahmkshatriya.echo.dsl.PlaylistFeedHandler].
-     */
-    public fun playlists(handler: PlaylistHandler)
-
-    /**
-     * Configures dynamic radio generation and radio track pagination ([Capability.Radio][dev.brahmkshatriya.echo.models.Capability.Radio]).
+     * - **Required inside:** [RadioFeatureScope.from], [RadioFeatureScope.tracks]
      *
-     * ### Available inside `radio { ... }`
-     * - **Required:**
-     *   - [from][dev.brahmkshatriya.echo.dsl.RadioFeatureScope.from]: builds a [Radio][dev.brahmkshatriya.echo.models.Radio] seeded from a [MediaItem][dev.brahmkshatriya.echo.models.MediaItem]
-     *   - [tracks][dev.brahmkshatriya.echo.dsl.RadioFeatureScope.tracks]: cursor-paginated [Track][dev.brahmkshatriya.echo.models.Track] list for the station
+     * See [RadioFeatureScope] for an example.
      *
-     * ```kotlin
-     * radio {
-     *     from { item, _ ->
-     *         radio("radio:${item.id}", "${item.title} Radio") {
-     *             extra("seed", item.id)
-     *         }
-     *     }
-     *     tracks { station, cursor ->
-     *         val song = track("t-2", "Up Next")
-     *         listOf(song).toFeedPage()
-     *     }
-     * }
-     * ```
+     * @see RadioFeatureScope
+     * @see dev.brahmkshatriya.echo.models.Radio
+     * @see dev.brahmkshatriya.echo.models.Actionable
+     * @see tracks
+     * @see albums
+     * @see artists
+     * @see playlists
      */
     public fun radio(block: RadioFeatureScope.() -> Unit)
 
-    /** Registers radio capabilities using a class-based [RadioHandler][dev.brahmkshatriya.echo.dsl.RadioHandler]. */
-    public fun radio(handler: RadioHandler)
-
     /**
-     * Configures user library, social, share, and custom item actions.
+     * Configures user library, social, share, and custom overflow-menu actions.
      *
-     * ### Available inside `actions { ... }` (all optional)
-     * - [like][dev.brahmkshatriya.echo.dsl.ActionsFeatureScope.like]: favorite toggle ([Capability.Like][dev.brahmkshatriya.echo.models.Capability.Like])
-     * - [save][dev.brahmkshatriya.echo.dsl.ActionsFeatureScope.save]: library save toggle ([Capability.Save][dev.brahmkshatriya.echo.models.Capability.Save])
-     * - [follow][dev.brahmkshatriya.echo.dsl.ActionsFeatureScope.follow]: follow/subscribe + optional [count][dev.brahmkshatriya.echo.dsl.FollowActionScope.count] ([Capability.Follow][dev.brahmkshatriya.echo.models.Capability.Follow])
-     * - [hide][dev.brahmkshatriya.echo.dsl.ActionsFeatureScope.hide]: hide/dislike toggle ([Capability.Hide][dev.brahmkshatriya.echo.models.Capability.Hide])
-     * - [share][dev.brahmkshatriya.echo.dsl.ActionsFeatureScope.share]: shareable web URL ([Capability.Share][dev.brahmkshatriya.echo.models.Capability.Share])
-     * - [custom][dev.brahmkshatriya.echo.dsl.ActionsFeatureScope.custom]: custom menu actions on [ActionTarget][dev.brahmkshatriya.echo.models.ActionTarget] surfaces ([Capability.CustomActions][dev.brahmkshatriya.echo.models.Capability.CustomActions])
+     * - **Optional inside:** [ActionsFeatureScope.like], [ActionsFeatureScope.save],
+     *   [ActionsFeatureScope.follow], [ActionsFeatureScope.hide], [ActionsFeatureScope.share],
+     *   [ActionsFeatureScope.custom]
      *
-     * ```kotlin
-     * actions {
-     *     like {
-     *         check { item -> item.id in likedIds }
-     *         set { item, liked -> setRemoteLike(item.id, liked) }
-     *     }
-     *     share { item -> "https://example.com/${item.id}" }
-     * }
-     * ```
+     * See [ActionsFeatureScope] and [FollowActionScope] for examples.
+     *
+     * @see ActionsFeatureScope
+     * @see ToggleActionScope
+     * @see FollowActionScope
+     * @see dev.brahmkshatriya.echo.models.ItemAction
+     * @see dev.brahmkshatriya.echo.models.ActionTarget
      */
     public fun actions(block: ActionsFeatureScope.() -> Unit)
 
     /**
-     * Configures user authentication and active-account lifecycle ([Capability.Auth][dev.brahmkshatriya.echo.models.Capability.Auth]).
+     * Configures user sign-in methods ([Capability.Auth]) and active-account lifecycle hooks.
      *
-     * ### Available inside `auth { ... }`
-     * - **Sign-in methods** (register one or more):
-     *   - [webLogin][dev.brahmkshatriya.echo.dsl.AuthFeatureScope.webLogin]: interactive browser/WebView login (`onComplete` required)
-     *   - [formLogin][dev.brahmkshatriya.echo.dsl.AuthFeatureScope.formLogin]: native input form login (`onSubmit` required)
-     *   - [oauthLogin][dev.brahmkshatriya.echo.dsl.AuthFeatureScope.oauthLogin]: OAuth 2.0 / PKCE redirect login (`onCallback` required)
-     * - **Optional lifecycle:**
-     *   - [onAccountChanged][dev.brahmkshatriya.echo.dsl.AuthFeatureScope.onAccountChanged]: called on startup, sign-in, switch, and sign-out (`null`)
+     * - **Sign-in methods:** [AuthFeatureScope.webLogin], [AuthFeatureScope.formLogin],
+     *   [AuthFeatureScope.customLogin]
+     * - **Lifecycle:** [AuthFeatureScope.onAccountChanged]
      *
-     * ```kotlin
-     * auth {
-     *     onAccountChanged { account ->
-     *         if (account == null) credentials.remove("token")
-     *     }
-     *     formLogin("token", "API Token") {
-     *         field("token", "Token", FormField.FieldType.Password)
-     *         onSubmit { values ->
-     *             val token = values.getValue("token")
-     *             credentials.put("token", token)
-     *             AuthResult(Account("u-1", "User"))
-     *         }
-     *     }
-     * }
-     * ```
+     * See [AuthFeatureScope], [WebLoginScope], [FormLoginScope], and [CustomLoginScope] for examples.
+     *
+     * @see AuthFeatureScope
+     * @see WebLoginScope
+     * @see FormLoginScope
+     * @see CustomLoginScope
+     * @see EchoAccounts
      */
     public fun auth(block: AuthFeatureScope.() -> Unit)
 
     /**
      * Configures track-matched lyrics, manual lyrics search, and optional content loading.
      *
-     * ### Available inside `lyrics { ... }`
-     * - **Lookup (register at least one):**
-     *   - [forTrack][dev.brahmkshatriya.echo.dsl.LyricsFeatureScope.forTrack]: match lyrics for a playing [Track][dev.brahmkshatriya.echo.models.Track] ([Capability.LyricsForTrack][dev.brahmkshatriya.echo.models.Capability.LyricsForTrack])
-     *   - [search][dev.brahmkshatriya.echo.dsl.LyricsFeatureScope.search]: manual free-text lyrics search ([Capability.LyricsSearch][dev.brahmkshatriya.echo.models.Capability.LyricsSearch])
-     * - **Optional:**
-     *   - [load][dev.brahmkshatriya.echo.dsl.LyricsFeatureScope.load]: resolves [Lyrics.Simple][dev.brahmkshatriya.echo.models.Lyrics.Simple], [Lyrics.Line][dev.brahmkshatriya.echo.models.Lyrics.Line], or [Lyrics.Word][dev.brahmkshatriya.echo.models.Lyrics.Word] content when candidates return `content = null`
+     * - **Lookup (at least one required):** [LyricsFeatureScope.forTrack] ([Capability.LyricsForTrack]),
+     *   [LyricsFeatureScope.search] ([Capability.LyricsSearch])
+     * - **Optional:** [LyricsFeatureScope.load]
      *
-     * ```kotlin
-     * lyrics {
-     *     forTrack { track, _ ->
-     *         val hit = Lyrics(id = "l-1", title = track.title)
-     *         listOf(hit).toFeedPage()
-     *     }
-     *     load { lyrics ->
-     *         val line = Lyrics.LineLyric(0L, 4_000L, "First line")
-     *         lyrics.copy(content = Lyrics.Line(listOf(line)))
-     *     }
-     * }
-     * ```
+     * See [LyricsFeatureScope] and [Lyrics][dev.brahmkshatriya.echo.models.Lyrics] for examples.
+     *
+     * @see LyricsFeatureScope
+     * @see dev.brahmkshatriya.echo.models.Lyrics
      */
     public fun lyrics(block: LyricsFeatureScope.() -> Unit)
 
     /**
-     * Registers lyrics capabilities using a class-based [LyricsHandler][dev.brahmkshatriya.echo.dsl.LyricsHandler].
+     * Configures playback state tracking ([Capability.Tracker]) and listen scrobbling
+     * ([Capability.TrackerMark]).
      *
-     * [handler] must implement at least one of [LyricsForTrackHandler][dev.brahmkshatriya.echo.dsl.LyricsForTrackHandler] or
-     * [LyricsSearchHandler][dev.brahmkshatriya.echo.dsl.LyricsSearchHandler] (passing a bare [LyricsHandler][dev.brahmkshatriya.echo.dsl.LyricsHandler] or
-     * [LyricsLoadHandler][dev.brahmkshatriya.echo.dsl.LyricsLoadHandler]-only class throws [EchoDslException][dev.brahmkshatriya.echo.dsl.EchoDslException]).
-     */
-    public fun lyrics(handler: LyricsHandler)
-
-    /**
-     * Configures playback state tracking and scrobble mark hooks.
+     * - **Handlers (at least one required):** [TrackerFeatureScope.onTrackChanged],
+     *   [TrackerFeatureScope.onPlayingChanged], [TrackerFeatureScope.onSeek],
+     *   [TrackerFeatureScope.onProgress], [TrackerFeatureScope.mark]
+     * - **Optional:** [TrackerFeatureScope.scope]
      *
-     * ### Available inside `tracker { ... }`
-     * - **Handlers (register at least one):**
-     *   - [onTrackChanged][dev.brahmkshatriya.echo.dsl.TrackerFeatureScope.onTrackChanged]: active track changed ([Capability.Tracker][dev.brahmkshatriya.echo.models.Capability.Tracker])
-     *   - [onPlayingChanged][dev.brahmkshatriya.echo.dsl.TrackerFeatureScope.onPlayingChanged]: paused/resumed ([Capability.Tracker][dev.brahmkshatriya.echo.models.Capability.Tracker])
-     *   - [mark][dev.brahmkshatriya.echo.dsl.TrackerFeatureScope.mark]: scrobble once playback position reaches [thresholdMs][dev.brahmkshatriya.echo.dsl.TrackerMarkScope.thresholdMs] ([Capability.TrackerMark][dev.brahmkshatriya.echo.models.Capability.TrackerMark])
-     * - **Optional:**
-     *   - [scope][dev.brahmkshatriya.echo.dsl.TrackerFeatureScope.scope]: [OwnExtension][dev.brahmkshatriya.echo.models.TrackerScope.OwnExtension] (default) or [AllExtensions][dev.brahmkshatriya.echo.models.TrackerScope.AllExtensions]
+     * See [TrackerFeatureScope] for an example.
      *
-     * ```kotlin
-     * tracker {
-     *     scope = TrackerScope.AllExtensions
-     *     mark {
-     *         thresholdMs { d ->
-     *             ((d.durationMs ?: 0L) / 2L).coerceAtLeast(30_000L)
-     *         }
-     *         handle { d -> api.scrobble(d.track) }
-     *     }
-     * }
-     * ```
+     * @see TrackerFeatureScope
+     * @see TrackerMarkScope
+     * @see dev.brahmkshatriya.echo.models.TrackerScope
+     * @see dev.brahmkshatriya.echo.models.TrackPlaybackDetails
      */
     public fun tracker(block: TrackerFeatureScope.() -> Unit)
 
     /**
-     * Registers playback tracking capabilities using a class-based [TrackerHandler][dev.brahmkshatriya.echo.dsl.TrackerHandler].
+     * Registers a persistent pull-driven [ExtensionEventReader] factory ([Capability.BackgroundEvents])
+     * consumed by Echo as a live `Flow<ExtensionEvent>`.
      *
-     * [handler] must implement at least one of [TrackerPlaybackHandler][dev.brahmkshatriya.echo.dsl.TrackerPlaybackHandler] or
-     * [TrackerMarkHandler][dev.brahmkshatriya.echo.dsl.TrackerMarkHandler] (passing a bare [TrackerHandler][dev.brahmkshatriya.echo.dsl.TrackerHandler] throws [EchoDslException][dev.brahmkshatriya.echo.dsl.EchoDslException]).
+     * Disables idle hibernation once started; use [events][EchoServices.events] instead for events triggered inside
+     * normal handler calls. See [ExtensionEventReader] for an example.
+     *
+     * @param open Suspending factory opening an [ExtensionEventReader] whenever the host subscribes.
+     * @see ExtensionEventReader
+     * @see EchoServices.events
+     * @see dev.brahmkshatriya.echo.models.ExtensionEvent
      */
-    public fun tracker(handler: TrackerHandler)
+    public fun backgroundEvents(open: suspend () -> ExtensionEventReader)
 
     /**
-     * Registers a streaming [ExtensionEventReader][dev.brahmkshatriya.echo.models.ExtensionEventReader] factory ([Capability.EventStream][dev.brahmkshatriya.echo.models.Capability.EventStream]) consumed by
-     * Echo hosts as a live `Flow<ExtensionEvent>`.
+     * Configures external URL / custom-scheme deep-link resolution ([Capability.DeepLink]).
      *
-     * - **Events you can yield:** [FeedInvalidated][dev.brahmkshatriya.echo.models.ExtensionEvent.FeedInvalidated],
-     *   [AuthStateChanged][dev.brahmkshatriya.echo.models.ExtensionEvent.AuthStateChanged], [Progress][dev.brahmkshatriya.echo.models.ExtensionEvent.Progress],
-     *   [LiveMetadata][dev.brahmkshatriya.echo.models.ExtensionEvent.LiveMetadata], [Custom][dev.brahmkshatriya.echo.models.ExtensionEvent.Custom]
+     * Pair with `links { https(...); custom(...) }` in `build.gradle.kts`. See [LinksFeatureScope]
+     * for an example.
      *
-     * ```kotlin
-     * eventStream {
-     *     object : ExtensionEventReader {
-     *         override suspend fun next(): ExtensionEvent? {
-     *             val now = api.awaitNextUpdate() ?: return null
-     *             return ExtensionEvent.LiveMetadata(title = now.title)
-     *         }
-     *         override suspend fun close() = api.disconnect()
-     *     }
-     * }
-     * ```
-     *
-     * @param open Suspending factory opening an [ExtensionEventReader][dev.brahmkshatriya.echo.models.ExtensionEventReader] whenever the host subscribes.
-     */
-    public fun eventStream(open: suspend () -> ExtensionEventReader)
-
-    /**
-     * Configures external link / deep-link resolution ([Capability.DeepLink][dev.brahmkshatriya.echo.models.Capability.DeepLink]).
-     *
-     * Pair with `links { https(...); custom(...) }` in `build.gradle.kts` so the host knows which
-     * protocols and domains should route to this extension.
+     * @see LinksFeatureScope
+     * @see dev.brahmkshatriya.echo.models.DeepLinkTarget
      */
     public fun links(block: LinksFeatureScope.() -> Unit)
 
     /**
-     * Registers deep-link resolution ([Capability.DeepLink][dev.brahmkshatriya.echo.models.Capability.DeepLink]) using a class-based [LinkHandler].
+     * Configures lazy custom image resolution ([Capability.CustomImage]) for
+     * [ImageSource.Custom][dev.brahmkshatriya.echo.models.ImageSource.Custom] references.
+     *
+     * See [ImagesFeatureScope] for an example.
+     *
+     * @see ImagesFeatureScope
+     * @see dev.brahmkshatriya.echo.models.ImageSource.Custom
      */
-    public fun links(handler: LinkHandler)
+    public fun images(block: ImagesFeatureScope.() -> Unit)
+
+    /**
+     * Registers reusable Material3 declarative UI feed blocks and standalone screens.
+     *
+     * For inline settings UI use [SettingsScope.custom]; for custom login UI use
+     * [AuthFeatureScope.customLogin]. See [EchoUiScope] for an example.
+     *
+     * @see EchoUiScope
+     * @see echoUi
+     * @see EchoServices.renderCustomFeedItem
+     * @see SettingsScope.custom
+     * @see AuthFeatureScope.customLogin
+     */
+    public fun ui(block: EchoUiScope.() -> Unit)
+
+    /**
+     * Registers a cross-platform playback engine ([Capability.PlayerEngine]), optionally backed by
+     * a bundled platform native driver via [driver][EchoServices.driver].
+     *
+     * See [EchoPlayerEngineScope] for an example.
+     *
+     * @see EchoPlayerEngineScope
+     * @see EchoServices.driver
+     * @see dev.brahmkshatriya.echo.models.EchoPlayerDeckCreated
+     */
+    public fun player(id: String, name: String, block: EchoPlayerEngineScope.() -> Unit)
+
+    /**
+     * Registers interactive CLI subcommands ([Capability.Cli]) invoked via
+     * `echoapp --cli ext <extension-id> <command>`.
+     *
+     * See [CliFeatureScope] for an example.
+     *
+     * @see CliFeatureScope
+     * @see CliCommandBuilderScope
+     * @see CliExecutionScope
+     */
+    public fun cli(block: CliFeatureScope.() -> Unit)
 }
 
-/** Common marker interface implemented by [ExtensionDefinition] and [ComposeExtensionDefinition]. */
-public sealed interface EchoExtensionBlueprint
-
 /**
- * Reusable blueprint describing a standard (Wasm-compatible) Echo extension built with [extension][dev.brahmkshatriya.echo.dsl.extension].
+ * Reusable blueprint describing an Echo extension built with [extension].
  *
- * Host runtimes and Wasm guest entrypoints call [instantiate][dev.brahmkshatriya.echo.dsl.ExtensionDefinition.instantiate] with injected [EchoHostServices][dev.brahmkshatriya.echo.dsl.EchoHostServices]
- * to produce a live [EchoRuntimeInstance][dev.brahmkshatriya.echo.dsl.EchoRuntimeInstance]`<StandardFeedItem>`. In unit/integration tests, use
- * `myExtension.test(start = true) { ... }` from `dev.brahmkshatriya.echo:test`.
+ * Host runtimes and Wasm entrypoints call [instantiate] with [EchoHostServices] to create a live
+ * [EchoRuntimeInstance]. In tests, use `myExtension.test(start = true) { ... }` from
+ * `dev.brahmkshatriya.echo:test`.
  *
  * @see extension
  * @see dev.brahmkshatriya.echo.Extension
  */
 public class ExtensionDefinition internal constructor(
-    internal val configure: EchoScope<StandardFeedItem>.() -> Unit,
-) : EchoExtensionBlueprint {
+    internal val configure: EchoScope.() -> Unit,
+) {
     /**
      * Binds this extension definition to [services], evaluates settings/capabilities, and returns
-     * an isolated [EchoRuntimeInstance][dev.brahmkshatriya.echo.dsl.EchoRuntimeInstance]`<StandardFeedItem>`.
-     *
-     * @param services Host service implementations providing HTTP, storage, credentials, UI, and logs.
-     * @return Instantiated [EchoRuntimeInstance][dev.brahmkshatriya.echo.dsl.EchoRuntimeInstance] ready for `start()`.
+     * an isolated [EchoRuntimeInstance].
      */
-    public fun instantiate(services: EchoHostServices): EchoRuntimeInstance<StandardFeedItem> =
+    public fun instantiate(services: EchoHostServices): EchoRuntimeInstance =
         EchoRuntimeInstance.create(
             services = services,
             configure = configure,
-            validateFeedItem = { item ->
-                item as? StandardFeedItem
-                    ?: error("Standard extension feed returned non-StandardFeedItem: ${item::class.simpleName}")
-            },
         )
 }
 
 /**
- * Entry-point builder creating an [ExtensionDefinition][dev.brahmkshatriya.echo.dsl.ExtensionDefinition] for a cross-platform Echo extension.
+ * Entry-point builder creating an [ExtensionDefinition] for a cross-platform Echo extension.
  *
- * Annotate the resulting top-level property or zero-argument function with
- * [dev.brahmkshatriya.echo.Extension] so Echo's Gradle plugins include it automatically in the
- * packaged `.ewasm` or native extension bundle.
- *
- * ### Available inside `extension { ... }` ([EchoScope][dev.brahmkshatriya.echo.dsl.EchoScope])
- * - **Feeds:** [home][dev.brahmkshatriya.echo.dsl.EchoScope.home], [library][dev.brahmkshatriya.echo.dsl.EchoScope.library], [search][dev.brahmkshatriya.echo.dsl.EchoScope.search], [feeds][dev.brahmkshatriya.echo.dsl.EchoScope.feeds]
- * - **Media:** [tracks][dev.brahmkshatriya.echo.dsl.EchoScope.tracks], [albums][dev.brahmkshatriya.echo.dsl.EchoScope.albums], [artists][dev.brahmkshatriya.echo.dsl.EchoScope.artists], [playlists][dev.brahmkshatriya.echo.dsl.EchoScope.playlists], [radio][dev.brahmkshatriya.echo.dsl.EchoScope.radio]
- * - **Features:** [auth][dev.brahmkshatriya.echo.dsl.EchoScope.auth], [actions][dev.brahmkshatriya.echo.dsl.EchoScope.actions], [lyrics][dev.brahmkshatriya.echo.dsl.EchoScope.lyrics], [tracker][dev.brahmkshatriya.echo.dsl.EchoScope.tracker], [eventStream][dev.brahmkshatriya.echo.dsl.EchoScope.eventStream]
- * - **Lifecycle:** [onStart][dev.brahmkshatriya.echo.dsl.EchoScope.onStart], [onSelected][dev.brahmkshatriya.echo.dsl.EchoScope.onSelected], [onStop][dev.brahmkshatriya.echo.dsl.EchoScope.onStop]
- * - **Services:** [http][dev.brahmkshatriya.echo.dsl.EchoScope.http], [settings][dev.brahmkshatriya.echo.dsl.EchoScope.settings], [storage][dev.brahmkshatriya.echo.dsl.EchoScope.storage], [credentials][dev.brahmkshatriya.echo.dsl.EchoScope.credentials], [webView][dev.brahmkshatriya.echo.dsl.EchoScope.webView], [messages][dev.brahmkshatriya.echo.dsl.EchoScope.messages], [extensions][dev.brahmkshatriya.echo.dsl.EchoScope.extensions], [network][dev.brahmkshatriya.echo.dsl.EchoScope.network], [log][dev.brahmkshatriya.echo.dsl.EchoScope.log], [events][dev.brahmkshatriya.echo.dsl.EchoScope.events]
+ * Annotate a top-level `val`/`var` or zero-arg `fun` with [Extension][dev.brahmkshatriya.echo.Extension]
+ * so `dev.brahmkshatriya.echo.wasm` bundles it into the `.ewasm` package.
  *
  * ```kotlin
- * suspend fun loadHome(
- *     tab: Tab?,
- *     cursor: String?,
- * ): FeedPage<StandardFeedItem> {
- *     val item = track("t-1", "Hello Echo") {
- *         artist("a-1", "Nova")
- *         coverUrl("https://cdn.example.com/cover.jpg")
- *     }
- *     val shelf = StandardFeedItem.Section(
- *         id = "featured",
- *         title = "Featured",
- *         items = listOf(item),
- *     )
- *     return listOf(shelf).toFeedPage()
- * }
- *
  * @Extension("demo")
  * val demoExtension = extension {
+ *     val limit by settings.slider("limit", "Page Size", 10..50)
+ *     onStart { log.info("Started ${info.name} v${info.version} (limit=${limit.value})") }
+ *
  *     home {
  *         feed {
  *             tabs("discover" to "Discover", "charts" to "Charts")
- *             page(::loadHome)
+ *             page { tab, _ ->
+ *                 val song = track("t-1", "Hello Echo") { artist("a-1", "Nova") }
+ *                 val shelf = listOf(song).toSection(
+ *                     id = tab?.id ?: "discover",
+ *                     title = tab?.title ?: "Discover",
+ *                 )
+ *                 listOf(shelf).toFeedPage()
+ *             }
  *         }
  *     }
  *     tracks {
  *         load { partial ->
- *             val s = Streamable("mp3", quality = 320, label = "MP3")
- *             partial.copy(streamables = listOf(s))
+ *             partial.copy(streamables = listOf(Streamable("mp3", quality = 320, label = "MP3")))
  *         }
  *         stream { track, s ->
- *             val url = "https://cdn.example.com/${track.id}/${s.id}.mp3"
- *             url.toStreamMedia()
+ *             "https://cdn.example.com/${track.id}/${s.id}.mp3".toStreamMedia()
  *         }
  *     }
  * }
  * ```
  *
- * @param block Configuration lambda executed on [EchoScope][dev.brahmkshatriya.echo.dsl.EchoScope]`<StandardFeedItem>` whenever the extension is instantiated.
- * @return A reusable [ExtensionDefinition][dev.brahmkshatriya.echo.dsl.ExtensionDefinition].
+ * @param block Configuration lambda executed on [EchoScope] whenever the extension is instantiated.
+ * @return A reusable [ExtensionDefinition].
+ * @see EchoScope
+ * @see dev.brahmkshatriya.echo.Extension
  */
-public fun extension(block: EchoScope<StandardFeedItem>.() -> Unit): ExtensionDefinition =
+public fun extension(block: EchoScope.() -> Unit): ExtensionDefinition =
     ExtensionDefinition(block)
 
 /**
- * Reusable blueprint describing a native Compose-capable Echo extension built with
- * [composeExtension][dev.brahmkshatriya.echo.dsl.composeExtension].
- */
-public class ComposeExtensionDefinition internal constructor(
-    internal val configure: EchoScope<FeedItem>.() -> Unit,
-) : EchoExtensionBlueprint {
-    /**
-     * Binds this native Compose extension definition to [services], evaluates settings/capabilities,
-     * and returns an isolated [EchoRuntimeInstance][dev.brahmkshatriya.echo.dsl.EchoRuntimeInstance]`<FeedItem>`.
-     */
-    public fun instantiate(services: EchoHostServices): EchoRuntimeInstance<FeedItem> =
-        EchoRuntimeInstance.create(
-            services = services,
-            configure = configure,
-            extraCapabilities = setOf(Capability.ComposeFeed),
-        )
-}
-
-/**
- * Entry-point builder creating a [ComposeExtensionDefinition][dev.brahmkshatriya.echo.dsl.ComposeExtensionDefinition]
- * for a native Echo extension whose feeds may emit inline Compose items alongside
- * [StandardFeedItem][dev.brahmkshatriya.echo.models.StandardFeedItem].
- */
-public fun composeExtension(block: EchoScope<FeedItem>.() -> Unit): ComposeExtensionDefinition =
-    ComposeExtensionDefinition(block)
-
-/**
- * Instantiates an [EchoRuntimeInstance][dev.brahmkshatriya.echo.dsl.EchoRuntimeInstance] parameterized on any [FeedItem][dev.brahmkshatriya.echo.models.FeedItem] subtype [F].
+ * Registry of all [ExtensionDefinition]s compiled into a Wasm extension module.
  *
- * Primarily used by Echo's native Compose extension DSL (`nativeExtension { ... }`) to bind
- * [EchoScope][dev.brahmkshatriya.echo.dsl.EchoScope]`<FeedItem>` directly without duplicating feed capabilities.
- */
-public fun <F : FeedItem> instantiateEchoRuntime(
-    services: EchoHostServices,
-    extraCapabilities: Set<Capability> = emptySet(),
-    configure: EchoScope<F>.() -> Unit,
-): EchoRuntimeInstance<F> = EchoRuntimeInstance.create(services, configure, extraCapabilities)
-
-/**
- * Registry of all [ExtensionDefinition][dev.brahmkshatriya.echo.dsl.ExtensionDefinition]s compiled into a native library or Wasm module.
- *
- * Echo's Gradle plugins generate a `GeneratedEchoBundle` implementation from every `@Extension`
- * declaration at build time; tests or custom harnesses may also construct an [EchoBundle][dev.brahmkshatriya.echo.dsl.EchoBundle] directly.
+ * Echo's Gradle plugin generates a `GeneratedEchoBundle` implementation from every `@Extension`
+ * declaration at build time; tests or custom harnesses may also construct an [EchoBundle] directly.
  */
 public interface EchoBundle {
     /** Returns the set of declared extension IDs contained in this bundle. */
     public fun registeredIds(): Set<String>
 
-    /** Returns the [ExtensionDefinition][dev.brahmkshatriya.echo.dsl.ExtensionDefinition] for extension [id], or `null` if unknown or native-only. */
+    /** Returns the [ExtensionDefinition] for extension [id], or `null` if unknown. */
     public fun create(id: String): ExtensionDefinition? = null
-
-    /**
-     * Instantiates the runtime for extension [id] against [services], supporting both standard
-     * [ExtensionDefinition][dev.brahmkshatriya.echo.dsl.ExtensionDefinition] and native
-     * [ComposeExtensionDefinition][dev.brahmkshatriya.echo.dsl.ComposeExtensionDefinition] entries.
-     */
-    public fun createRuntime(id: String, services: EchoHostServices): EchoRuntimeInstance<FeedItem>? =
-        create(id)?.instantiate(services)
 }
-
-/** Internal bridge used by generated [EchoBundle][dev.brahmkshatriya.echo.dsl.EchoBundle] implementations. */
-public fun echoBundleDefinition(definition: EchoExtensionBlueprint): ExtensionDefinition? =
-    definition as? ExtensionDefinition
-
-/** Internal overload bridge used by generated [EchoBundle][dev.brahmkshatriya.echo.dsl.EchoBundle] implementations. */
-public fun echoBundleInstantiate(
-    definition: ExtensionDefinition,
-    services: EchoHostServices,
-): EchoRuntimeInstance<FeedItem> = definition.instantiate(services)
-
-/** Internal overload bridge used by generated [EchoBundle][dev.brahmkshatriya.echo.dsl.EchoBundle] implementations. */
-public fun echoBundleInstantiate(
-    definition: ComposeExtensionDefinition,
-    services: EchoHostServices,
-): EchoRuntimeInstance<FeedItem> = definition.instantiate(services)

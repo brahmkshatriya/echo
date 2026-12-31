@@ -42,7 +42,11 @@ internal suspend fun hydrateMediaItemFromHandle(
     return when (item) {
         is Track -> if (Capability.TrackLoad in caps) {
             handle.loadTrack(item).let { loaded ->
-                if (loaded.startMs == null && item.startMs != null) loaded.copy(startMs = item.startMs) else loaded
+                if (loaded.playedDurationMs == null && item.playedDurationMs != null) {
+                    loaded.copy(playedDurationMs = item.playedDurationMs)
+                } else {
+                    loaded
+                }
             }
         } else {
             item

@@ -2,18 +2,19 @@
 kotlin = "2.5.0"
 agp = "9.5.3"
 compose = "1.14.0-alpha01"
-composeNative = "1.14.0-alpha03"
+composeNative = "1.14.0-alpha04"
 androidxLifecycle = "2.11.0"
 landscapist = "2.13.7"
-kmplayer = "0.2.10"
-wasmtime = "0.4.7"
-webview = "0.3.8"
+kmplayer = "0.2.13"
+nanowasm = "0.1.1"
+webview = "0.3.10"
 kmpstorage = "0.2.0"
-runtimeLoader = "0.2.5"
 ktor = "3.6.3"
 kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.13.0"
 kotlinxIo = "0.9.3"
+kotlinxDatetime = "0.9.1"
+kotlinxDatetimeZoneinfo = "2026f-spi.0.9.1"
 
 #noinspection UnusedVersionCatalogEntry
 compileSdk = "37.2"
@@ -25,15 +26,14 @@ kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", v
 kotlin-serialization-plugin = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }
 
 kmplayer-core = { module = "dev.brahmkshatriya.kmplayer:kmplayer", version.ref = "kmplayer" }
-kmplayer-compose = { module = "dev.brahmkshatriya.kmplayer:kmplayer-compose", version.ref = "kmplayer" }
 
 kmedia-notification = { module = "dev.brahmkshatriya.kmedianotification:lib", version = "0.1.5" }
 kaudio-output = { module = "dev.brahmkshatriya.kaudiooutput:lib", version = "0.1.2" }
 
-wasmtime-lib = { module = "dev.brahmkshatriya.wasmtime:lib", version.ref = "wasmtime" }
-wasmtime-worker = { module = "dev.brahmkshatriya.wasmtime:worker", version.ref = "wasmtime" }
-wasmtime-guest-runtime = { module = "dev.brahmkshatriya.wasmtime:guest-runtime", version.ref = "wasmtime" }
-wasmtime-gradle-plugin = { module = "dev.brahmkshatriya.wasmtime:wasmtime-kmp-gradle-plugin", version.ref = "wasmtime" }
+nanowasm-lib = { module = "dev.brahmkshatriya.nanowasm:lib", version.ref = "nanowasm" }
+nanowasm-worker = { module = "dev.brahmkshatriya.nanowasm:worker", version.ref = "nanowasm" }
+nanowasm-guest-runtime = { module = "dev.brahmkshatriya.nanowasm:guest-runtime", version.ref = "nanowasm" }
+nanowasm-gradle-plugin = { module = "dev.brahmkshatriya.nanowasm:nanowasm-kmp-gradle-plugin", version.ref = "nanowasm" }
 
 webview-core = { module = "dev.brahmkshatriya.webview:webview-core", version.ref = "webview" }
 webview-compose = { module = "dev.brahmkshatriya.webview:webview-compose", version.ref = "webview" }
@@ -44,13 +44,13 @@ kmpstorage-db = { module = "dev.brahmkshatriya.kmpstorage:db", version.ref = "km
 knetworkquality = { module = "dev.brahmkshatriya.knetworkquality:lib", version = "0.1.0" }
 link-opener = { module = "dev.brahmkshatriya.linkopener:lib", version = "0.2.0" }
 
-runtime-loader = { module = "dev.brahmkshatriya.runtimeloader:runtime-loader", version.ref = "runtimeLoader" }
-runtime-loader-gradle-plugin = { module = "dev.brahmkshatriya.runtimeloader:runtime-loader-gradle-plugin", version.ref = "runtimeLoader" }
-
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinxSerialization" }
 kotlinx-serialization-cbor = { module = "org.jetbrains.kotlinx:kotlinx-serialization-cbor", version.ref = "kotlinxSerialization" }
 kotlinx-io-core = { module = "org.jetbrains.kotlinx:kotlinx-io-core", version.ref = "kotlinxIo" }
+kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinxDatetime" }
+kotlinx-datetime-zoneinfo = { module = "org.jetbrains.kotlinx:kotlinx-datetime-zoneinfo", version.ref = "kotlinxDatetimeZoneinfo" }
 
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-http = { module = "io.ktor:ktor-http", version.ref = "ktor" }
@@ -90,7 +90,9 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version = "1.13.1" }
 compose-native-desktop = { module = "dev.brahmkshatriya.compose.desktop:desktop-native", version.ref = "composeNative" }
+ktui = { module = "dev.brahmkshatriya.ktui:lib", version = "0.1.0" }
 skiko-ganesh = { module = "org.jetbrains.skiko:skiko-ganesh", version = "0.158.0" }
+zstd-jni = { module = "com.github.luben:zstd-jni", version = "1.5.7-2" }
 
 [bundles]
 compose = ["compose-runtime", "compose-foundation", "compose-components-resources", "ui", "compose-material3"]
@@ -99,7 +101,6 @@ parsing = ["kotlinx-serialization-json"]
 lifecycle = ["androidx-lifecycle-viewmodelCompose", "androidx-lifecycle-runtimeCompose"]
 ktor-client = ["ktor-client-core", "ktor-http", "ktor-utils", "ktor-io"]
 playback = ["kaudio-output", "kmedia-notification"]
-kmplayer = ["kmplayer-core", "kmplayer-compose"]
 webview = ["webview-core", "webview-compose"]
 
 
@@ -113,8 +114,5 @@ composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "k
 
 androidKMPLibrary = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
 androidApplication = { id = "com.android.application", version.ref = "agp" }
-kotlinAndroid = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 
 composeNative = { id = "dev.brahmkshatriya.compose", version.ref = "composeNative" }
-wasmtimeHost = { id = "dev.brahmkshatriya.wasmtime.host", version.ref = "wasmtime" }
-runtimeLoaderHost = { id = "dev.brahmkshatriya.runtime-loader.host", version.ref = "runtimeLoader" }

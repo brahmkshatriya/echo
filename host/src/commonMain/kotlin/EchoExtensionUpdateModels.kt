@@ -2,10 +2,34 @@ package dev.brahmkshatriya.echo.host
 
 import dev.brahmkshatriya.echo.manifest.EchoAdultContent
 import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlin.io.encoding.Base64
 
+/**
+ * Serializes a [ByteArray] as a compact Base64 string instead of a JSON integer array.
+ */
+public object Base64ByteArraySerializer : KSerializer<ByteArray> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("dev.brahmkshatriya.echo.host.Base64ByteArray", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: ByteArray) {
+        encoder.encodeString(Base64.Default.encode(value))
+    }
+
+    override fun deserialize(decoder: Decoder): ByteArray =
+        Base64.Default.decode(decoder.decodeString())
+}
+
+@Serializable
 public enum class EchoUpdateProvider(public val label: String) {
     GitHub("GitHub"),
     GitLab("GitLab"),
@@ -30,6 +54,7 @@ public sealed interface EchoUpdateSource {
     ) : EchoUpdateSource
 }
 
+@Serializable
 public data class EchoAvailableUpdate(
     public val packageId: String,
     public val currentVersion: String,
@@ -55,6 +80,7 @@ public data class EchoInstallablePackage(
  * Resolved installable extension entry discovered from an Extension Store JSON, a GitHub/GitLab
  * repository release, a direct package URL, a `.zip` bundle, or local files.
  */
+@Serializable
 public data class EchoResolvedExtensionCandidate(
     public val id: String,
     public val packageId: String,
@@ -64,6 +90,7 @@ public data class EchoResolvedExtensionCandidate(
     public val versionCode: Int? = null,
     public val runtime: EchoRuntimeKind = EchoRuntimeKind.Wasm,
     public val iconUrl: String? = null,
+    @Serializable(with = Base64ByteArraySerializer::class)
     public val iconBytes: ByteArray? = null,
     public val author: String? = null,
     public val category: String? = null,
@@ -75,7 +102,10 @@ public data class EchoResolvedExtensionCandidate(
     public val fileName: String,
     public val expectedSha256: String? = null,
     public val repoOrUpdateUrl: String? = null,
+    @Transient
     public val localBytes: ByteArray? = null,
+    public val stagedPackageId: String? = null,
+    public val requiresNativeDriver: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || (
@@ -99,7 +129,9 @@ public data class EchoResolvedExtensionCandidate(
                 fileName == other.fileName &&
                 expectedSha256 == other.expectedSha256 &&
                 repoOrUpdateUrl == other.repoOrUpdateUrl &&
-                localBytes.contentEquals(other.localBytes)
+                localBytes.contentEquals(other.localBytes) &&
+                stagedPackageId == other.stagedPackageId &&
+                requiresNativeDriver == other.requiresNativeDriver
             )
 
     override fun hashCode(): Int {
@@ -113,10 +145,13 @@ public data class EchoResolvedExtensionCandidate(
         result = 31 * result + storeUrl.hashCode()
         result = 31 * result + (iconBytes?.contentHashCode() ?: 0)
         result = 31 * result + (localBytes?.contentHashCode() ?: 0)
+        result = 31 * result + stagedPackageId.hashCode()
+        result = 31 * result + requiresNativeDriver.hashCode()
         return result
     }
 }
 
+@Serializable
 public data class EchoResolvedStore(
     public val storeUrl: String,
     public val name: String,
@@ -125,8 +160,11 @@ public data class EchoResolvedStore(
     public val entries: List<EchoResolvedExtensionCandidate> = emptyList(),
 )
 
+@Serializable
 public sealed interface EchoResolvedSource {
+    @Serializable
     public data class Store(public val store: EchoResolvedStore) : EchoResolvedSource
+    @Serializable
     public data class Packages(public val candidates: List<EchoResolvedExtensionCandidate>) : EchoResolvedSource
 }
 

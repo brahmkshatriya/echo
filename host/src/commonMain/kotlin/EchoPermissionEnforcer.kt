@@ -2,7 +2,6 @@ package dev.brahmkshatriya.echo.host
 
 import dev.brahmkshatriya.echo.manifest.EchoCrossExtensionPermission
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
-import dev.brahmkshatriya.echo.manifest.EchoSharedPermissions
 import dev.brahmkshatriya.echo.sandbox.EchoSandboxPermissions
 
 public object EchoPermissionEnforcer {
@@ -138,20 +137,12 @@ public object EchoPermissionEnforcer {
         EchoSandboxPermissions.checkUdpBind(extensionId, effective.permissions, localHost, localPort, effective.deniedUdp)
     }
 
-    public fun checkStorage(extensionId: String, permissions: EchoExtensionPermissions) {
-        EchoSandboxPermissions.checkStorage(extensionId, permissions)
+    public fun checkNativeDriver(extensionId: String, permissions: EchoExtensionPermissions) {
+        EchoSandboxPermissions.checkNativeDriver(extensionId, permissions)
     }
 
-    public fun checkCredentials(extensionId: String, permissions: EchoExtensionPermissions) {
-        EchoSandboxPermissions.checkCredentials(extensionId, permissions)
-    }
-
-    public fun checkSharedStorage(extensionId: String, shared: EchoSharedPermissions) {
-        EchoSandboxPermissions.checkSharedStorage(extensionId, shared)
-    }
-
-    public fun checkSharedCredentials(extensionId: String, shared: EchoSharedPermissions) {
-        EchoSandboxPermissions.checkSharedCredentials(extensionId, shared)
+    public fun checkFiles(extensionId: String, permissions: EchoExtensionPermissions) {
+        EchoSandboxPermissions.checkFiles(extensionId, permissions)
     }
 
     public fun checkCrossExtension(
@@ -188,13 +179,12 @@ public object EchoPermissionEnforcer {
         EchoSandboxPermissions.isEndpointPatternCoveredBy(candidate, declaredPatterns)
 
     /**
-     * Resolves [declared] + [declaredShared] permissions narrowed by [policy].
+     * Resolves [declared] permissions narrowed by [policy].
      * Never grants permissions that were not already declared in the manifest, and preserves
      * explicit deny rules so they override wildcard allow rules (`*`, `*.example.com`).
      */
     public fun resolve(
         declared: EchoExtensionPermissions,
-        declaredShared: EchoSharedPermissions = EchoSharedPermissions(),
         policy: EchoExtensionPermissionPolicy = EchoExtensionPermissionPolicy.Default,
     ): EchoEffectivePermissions {
         val [crossPerm, deniedIds] = resolveCrossExtension(declared.extensions, policy.extensions)
@@ -231,17 +221,13 @@ public object EchoPermissionEnforcer {
         return EchoEffectivePermissions(
             permissions = EchoExtensionPermissions(
                 http = httpAllowed,
-                storage = declared.storage && policy.storage,
-                credentials = declared.credentials && policy.credentials,
                 webView = webViewAllowed,
                 extensions = crossPerm,
                 webSocket = webSocketAllowed,
                 tcp = tcpAllowed,
                 udp = udpAllowed,
-            ),
-            shared = EchoSharedPermissions(
-                storage = declaredShared.storage && policy.sharedStorage,
-                credentials = declaredShared.credentials && policy.sharedCredentials,
+                nativeDriver = declared.nativeDriver && policy.nativeDriver,
+                files = declared.files && policy.files,
             ),
             deniedExtensionIds = deniedIds,
             deniedHttp = httpDenied,

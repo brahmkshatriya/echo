@@ -39,6 +39,10 @@ internal object FilmGrain {
             }
         }.also { bitmap = it }
     }
+
+    suspend fun clear() = lock.withLock {
+        bitmap = null
+    }
 }
 
 @Composable

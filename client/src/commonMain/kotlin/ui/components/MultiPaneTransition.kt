@@ -926,13 +926,6 @@ internal fun <T : Any> MultiPaneAnimatedHost(
     val containerWidthPxState = remember { mutableIntStateOf(0) }
     val hasContainerWidth by remember { derivedStateOf { containerWidthPxState.intValue > 0 } }
     val settledWidthDeltaPx = LocalMultiPaneSettledWidthDeltaPx.current
-    val animationTracker = LocalMultiPaneAnimationTracker.current
-    SideEffect {
-        animationTracker?.isAnimating = state.isAnimating
-    }
-    DisposableEffect(animationTracker) {
-        onDispose { animationTracker?.isAnimating = false }
-    }
 
     LaunchedEffect(entryKeys) {
         val targetWeights = Snapshot.withoutReadObservation { resizeState.weightsFor(entries) }

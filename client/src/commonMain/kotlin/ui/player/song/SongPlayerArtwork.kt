@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
 import dev.brahmkshatriya.echo.app.ui.player.artwork.MAX_PLAYER_ARTWORK_SIZE
 import dev.brahmkshatriya.echo.app.ui.player.artwork.PlayerArtwork
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The hero publishes these together during measurement, including on prefetched song pages. */
@@ -51,17 +50,9 @@ internal class SongPlayerArtworkGeometry {
     var chromeCollapseProgress by mutableStateOf<State<Float>?>(null)
     var desktopChromeProgress by mutableStateOf<State<Float>?>(null)
     var expandedArtworkBounds by mutableStateOf<(() -> Rect?)?>(null)
-    var coverAnimating by mutableStateOf<(() -> Boolean)?>(null)
 
     fun coverWidthWithin(maxWidth: Int): Int =
         (hero?.cover?.width?.roundToInt() ?: maxWidth).coerceIn(0, maxWidth)
-
-    fun artworkInMotion(): Boolean {
-        val chromeProgress = chromeCollapseProgress?.value ?: 0f
-        val desktopProgress = desktopChromeProgress?.value ?: 0f
-        return chromeProgress in 0.001f..0.999f || desktopProgress in 0.001f..0.999f ||
-            coverAnimating?.invoke() == true
-    }
 
     fun desktopCoverOffsetY(): Float =
         (hero?.desktopFocusOffsetY ?: 0f) * (desktopChromeProgress?.value ?: 0f).coerceIn(0f, 1f)
@@ -166,19 +157,10 @@ internal fun SongPlayerArtwork(
             }
         }
     }
-    val coverTarget = if (compact) 1f else 0f
-    val coverAnimating = remember(positionProgress, sizeProgress, coverTarget) {
-        {
-            abs(positionProgress.value - coverTarget) > 0.001f ||
-                    abs(sizeProgress.value - coverTarget) > 0.001f
-        }
-    }
-    DisposableEffect(geometry, expandedFrame, coverAnimating) {
+    DisposableEffect(geometry, expandedFrame) {
         geometry.expandedArtworkBounds = expandedFrame
-        geometry.coverAnimating = coverAnimating
         onDispose {
             geometry.expandedArtworkBounds = null
-            geometry.coverAnimating = null
         }
     }
     val frame = remember(geometry, sheet, expandedFrame, shareMiniPlayer) {

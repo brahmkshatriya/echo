@@ -1,10 +1,10 @@
 package dev.brahmkshatriya.echo.host
 
-import dev.brahmkshatriya.echo.manifest.EchoArtifactEntry
+import dev.brahmkshatriya.echo.manifest.EchoDriverArtifact
 import dev.brahmkshatriya.echo.manifest.EchoManifest
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
-import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import dev.brahmkshatriya.echo.manifest.validateSafeExtensionIdentifier
+import dev.brahmkshatriya.echo.models.PlatformKind
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.request
@@ -58,14 +58,28 @@ public data class EchoPackageArchive(
         return entries[clean]
     }
 
-    public fun platformArtifact(vararg platformKeys: String): Pair<EchoArtifactEntry, ByteArray>? {
+    public fun driverArtifact(platformKeys: Iterable<String>): Pair<String, EchoDriverArtifact>? {
         for (key in platformKeys) {
-            val artifact = manifest.artifacts.platforms[key] ?: continue
+            val artifact = manifest.artifacts.drivers[key] ?: continue
             val clean = normalizeArchiveEntryPath(artifact.path) ?: continue
-            val bytes = entries[clean] ?: continue
-            return artifact to bytes
+            if (clean in entries) {
+                return key to artifact
+            }
         }
         return null
+    }
+
+    public fun driverFiles(artifact: EchoDriverArtifact): Map<String, ByteArray>? {
+        val mainClean = normalizeArchiveEntryPath(artifact.path) ?: return null
+        val mainBytes = entries[mainClean] ?: return null
+        val out = linkedMapOf<String, ByteArray>()
+        out[mainClean] = mainBytes
+        for (extraPath in artifact.extraFiles.keys) {
+            val clean = normalizeArchiveEntryPath(extraPath) ?: return null
+            val bytes = entries[clean] ?: return null
+            out[clean] = bytes
+        }
+        return out
     }
 
     override fun equals(other: Any?): Boolean =
@@ -85,74 +99,203 @@ public data class EchoPackageArchive(
     }
 }
 
+/**
+ * Returns the primary driver platform key for the current host OS/architecture, used by
+ * [EchoPackageReader.read] to skip inflating and hashing drivers for unrelated platforms.
+ */
+public fun currentPlatformDriverKey(): String? =
+    currentDriverPlatformKeys().firstOrNull()
+        ?: if (currentHostPlatform() == PlatformKind.IOS) "ios" else null
+
 public object EchoPackageReader {
     private val json = Json { ignoreUnknownKeys = true }
 
-    public fun read(zipBytes: ByteArray, verifyChecksums: Boolean = true): EchoPackageArchive {
-        val entries = readZipArchiveEntries(zipBytes)
-        val manifestBytes = entries["manifest.json"]
+    public fun read(
+        zipBytes: ByteArray,
+        verifyChecksums: Boolean = true,
+        extractDrivers: Boolean = true,
+        platformDriverKey: String? = currentPlatformDriverKey(),
+    ): EchoPackageArchive {
+        val cdEntries = parseZipCentralDirectory(zipBytes)
+        val cdByPath = linkedMapOf<String, ZipCentralEntry>()
+        for (cdEntry in cdEntries) {
+            cdByPath[cdEntry.normalizedPath] = cdEntry
+        }
+        val manifestCd = cdByPath["manifest.json"]
             ?: error("Invalid Echo package: missing manifest.json")
+        val manifestBytes = extractZipCentralEntry(zipBytes, manifestCd, MAX_ZIP_TOTAL_BYTES)
+        val manifest = decodeAndValidateManifest(manifestBytes)
+
+        val wasmEntry = manifest.artifacts.wasm
+            ?: error("Invalid Wasm Echo package: manifest.artifacts.wasm is missing")
+        val wasmPath = normalizeArchiveEntryPath(wasmEntry.path)
+            ?: error("Invalid Wasm artifact path '${wasmEntry.path}'")
+
+        val selectedDrivers = selectDriversForRead(manifest.artifacts.drivers, extractDrivers, platformDriverKey)
+        val selectedDriverPaths = collectDriverPaths(selectedDrivers)
+        val skippedDriverPaths = collectDriverPaths(manifest.artifacts.drivers) - selectedDriverPaths
+        val restrictDriverPrefix = !extractDrivers || platformDriverKey != null
+
+        val entries = linkedMapOf<String, ByteArray>()
+        entries["manifest.json"] = manifestBytes
+        var totalUncompressedBytes = manifestBytes.size.toLong()
+        for ([path, cdEntry] in cdByPath) {
+            if (path == "manifest.json") continue
+            if (shouldSkipEntry(path, wasmPath, skippedDriverPaths, selectedDriverPaths, restrictDriverPrefix)) {
+                continue
+            }
+            val remainingBudget = MAX_ZIP_TOTAL_BYTES - totalUncompressedBytes
+            val extracted = extractZipCentralEntry(zipBytes, cdEntry, remainingBudget)
+            totalUncompressedBytes += extracted.size.toLong()
+            entries[path] = extracted
+        }
+
+        val wasmBytes = entries[wasmPath]
+            ?: error("Invalid Echo package: missing artifact '$wasmPath'")
+        if (verifyChecksums) {
+            val actual = sha256Hex(wasmBytes)
+            if (!actual.equals(wasmEntry.sha256, ignoreCase = true)) {
+                throw EchoPackageIntegrityException(
+                    "SHA-256 checksum mismatch for '$wasmPath': expected ${wasmEntry.sha256}, got $actual",
+                )
+            }
+            verifyDriverArtifacts(selectedDrivers, entries)
+        }
+        return EchoPackageArchive(manifest = manifest, wasmBytes = wasmBytes, entries = entries)
+    }
+
+    /**
+     * Reads an Echo package archive without inflating or hashing any native driver binaries.
+     */
+    public fun readWasmOnly(
+        zipBytes: ByteArray,
+        verifyChecksums: Boolean = true,
+    ): EchoPackageArchive = read(
+        zipBytes = zipBytes,
+        verifyChecksums = verifyChecksums,
+        extractDrivers = false,
+    )
+
+    /**
+     * Reads and inflates only a single archive entry at [entryPath] without inflating any other
+     * files in [zipBytes]. Returns `null` if [entryPath] is invalid or absent.
+     */
+    public fun readEntryBytes(zipBytes: ByteArray, entryPath: String): ByteArray? {
+        val cleanPath = normalizeArchiveEntryPath(entryPath) ?: return null
+        val cdEntries = parseZipCentralDirectory(zipBytes)
+        val match = cdEntries.lastOrNull { it.normalizedPath == cleanPath } ?: return null
+        return extractZipCentralEntry(zipBytes, match, MAX_ZIP_TOTAL_BYTES)
+    }
+
+    /**
+     * Reads and validates only `manifest.json` from [zipBytes] without inflating Wasm or driver
+     * artifacts.
+     */
+    public fun readManifest(zipBytes: ByteArray): EchoManifest {
+        val manifestBytes = readEntryBytes(zipBytes, "manifest.json")
+            ?: error("Invalid Echo package: missing manifest.json")
+        return decodeAndValidateManifest(manifestBytes)
+    }
+
+    private fun decodeAndValidateManifest(manifestBytes: ByteArray): EchoManifest {
         val manifest = json.decodeFromString<EchoManifest>(manifestBytes.decodeToString())
         validateSafeExtensionIdentifier(manifest.packageId, "packageId")
         manifest.extensions.forEach { ext ->
             validateSafeExtensionIdentifier(ext.id, "extensionId")
         }
-        val wasmBytes = if (manifest.runtime == EchoRuntimeKind.Wasm) {
-            val wasmEntry = manifest.artifacts.wasm
-                ?: error("Invalid Wasm Echo package: manifest.artifacts.wasm is missing")
-            val wasmPath = normalizeArchiveEntryPath(wasmEntry.path)
-                ?: error("Invalid Wasm artifact path '${wasmEntry.path}'")
-            val bytes = entries[wasmPath]
-                ?: error("Invalid Echo package: missing artifact '$wasmPath'")
-            if (verifyChecksums) {
-                val actual = sha256Hex(bytes)
-                if (!actual.equals(wasmEntry.sha256, ignoreCase = true)) {
-                    throw EchoPackageIntegrityException(
-                        "SHA-256 checksum mismatch for '$wasmPath': expected ${wasmEntry.sha256}, got $actual",
-                    )
-                }
-            }
-            bytes
-        } else {
-            if (verifyChecksums) {
-                verifyPlatformArtifacts(manifest.artifacts.platforms, entries)
-            }
-            null
-        }
-        return EchoPackageArchive(manifest = manifest, wasmBytes = wasmBytes, entries = entries)
+        return manifest
     }
 
-    private fun verifyPlatformArtifacts(
-        platforms: Map<String, EchoArtifactEntry>,
+    private fun selectDriversForRead(
+        drivers: Map<String, EchoDriverArtifact>,
+        extractDrivers: Boolean,
+        platformDriverKey: String?,
+    ): Map<String, EchoDriverArtifact> {
+        if (!extractDrivers || drivers.isEmpty()) return emptyMap()
+        if (platformDriverKey == null) return drivers
+        val candidateKeys = resolveCandidateDriverKeys(platformDriverKey)
+        val matchedKey = candidateKeys.firstOrNull { it in drivers } ?: return emptyMap()
+        return mapOf(matchedKey to drivers.getValue(matchedKey))
+    }
+
+    private fun resolveCandidateDriverKeys(platformDriverKey: String): List<String> {
+        if (platformDriverKey == currentPlatformDriverKey()) {
+            val hostKeys = currentDriverPlatformKeys()
+            if (hostKeys.isNotEmpty()) return hostKeys
+        }
+        val base = platformDriverKey.substringBefore('-')
+        return if (base != platformDriverKey && base.isNotEmpty()) {
+            listOf(platformDriverKey, base)
+        } else {
+            listOf(platformDriverKey)
+        }
+    }
+
+    private fun collectDriverPaths(drivers: Map<String, EchoDriverArtifact>): Set<String> {
+        if (drivers.isEmpty()) return emptySet()
+        val out = linkedSetOf<String>()
+        for (driver in drivers.values) {
+            normalizeArchiveEntryPath(driver.path)?.let { out += it }
+            for (extraPath in driver.extraFiles.keys) {
+                normalizeArchiveEntryPath(extraPath)?.let { out += it }
+            }
+        }
+        return out
+    }
+
+    private fun shouldSkipEntry(
+        path: String,
+        wasmPath: String,
+        skippedDriverPaths: Set<String>,
+        selectedDriverPaths: Set<String>,
+        restrictDriverPrefix: Boolean,
+    ): Boolean {
+        if (path == wasmPath || path in selectedDriverPaths) return false
+        return path in skippedDriverPaths || (restrictDriverPrefix && path.startsWith("artifacts/drivers/"))
+    }
+
+    private fun verifyDriverArtifacts(
+        drivers: Map<String, EchoDriverArtifact>,
         entries: Map<String, ByteArray>,
     ) {
-        for ([platformKey, artifact] in platforms) {
-            val cleanPath = normalizeArchiveEntryPath(artifact.path)
-                ?: error("Invalid native artifact path '${artifact.path}' for platform '$platformKey'")
-            val bytes = entries[cleanPath]
-                ?: error("Invalid Echo package: missing native artifact '$cleanPath' for platform '$platformKey'")
-            val actual = sha256Hex(bytes)
-            if (!actual.equals(artifact.sha256, ignoreCase = true)) {
-                throw EchoPackageIntegrityException(
-                    "SHA-256 checksum mismatch for '$cleanPath': expected ${artifact.sha256}, got $actual",
-                )
+        for ([platformKey, driver] in drivers) {
+            verifyDriverEntry(platformKey, driver.path, driver.sha256, entries)
+            for ([extraPath, extraSha] in driver.extraFiles) {
+                verifyDriverEntry(platformKey, extraPath, extraSha, entries)
             }
+        }
+    }
+
+    private fun verifyDriverEntry(
+        platformKey: String,
+        rawPath: String,
+        expectedSha256: String,
+        entries: Map<String, ByteArray>,
+    ) {
+        val cleanPath = normalizeArchiveEntryPath(rawPath)
+            ?: error("Invalid driver artifact path '$rawPath' for platform '$platformKey'")
+        val bytes = entries[cleanPath]
+            ?: error("Invalid Echo package: missing driver artifact '$cleanPath' for platform '$platformKey'")
+        val actual = sha256Hex(bytes)
+        if (!actual.equals(expectedSha256, ignoreCase = true)) {
+            throw EchoPackageIntegrityException(
+                "SHA-256 checksum mismatch for driver '$cleanPath': expected $expectedSha256, got $actual",
+            )
         }
     }
 
     /**
-     * Reads [bytes] either directly as a single Echo package archive or as a `.zip` bundle
-     * containing one or more Echo extension packages, filtering/deduplicating compatible native
-     * variants according to [preferredNativeFormats] and [hostAbiVersion].
+     * Reads [bytes] either directly as a single `.ewasm` package archive or as a `.zip` bundle
+     * containing one or more `.ewasm` extension packages.
      */
     public fun inspectPackageOrZip(
         fileName: String,
         bytes: ByteArray,
         verifyChecksums: Boolean = true,
-        preferredNativeFormats: List<EchoPackageFormat> = emptyList(),
-        hostAbiVersion: String = ECHO_NATIVE_ABI_VERSION,
+        extractDrivers: Boolean = true,
+        platformDriverKey: String? = currentPlatformDriverKey(),
     ): List<ExtractedEchoPackage> {
-        val direct = readOrNullPreservingIntegrity(bytes, verifyChecksums)
+        val direct = readOrNullPreservingIntegrity(bytes, verifyChecksums, extractDrivers, platformDriverKey)
         if (direct != null) {
             return listOf(ExtractedEchoPackage(fileName = fileName, bytes = bytes, archive = direct))
         }
@@ -161,7 +304,10 @@ public object EchoPackageReader {
             error("Not a valid Echo extension package or ZIP bundle: $fileName")
         }
 
-        val bundleEntries = readZipArchiveEntries(bytes)
+        val bundleEntries = readZipArchiveEntries(bytes) { entryPath ->
+            !entryPath.startsWith("__MACOSX/", ignoreCase = true) &&
+                !entryPath.substringAfterLast('/').startsWith("._")
+        }
         val extracted = mutableListOf<ExtractedEchoPackage>()
         for ([entryPath, entryBytes] in bundleEntries) {
             val candidate = inspectBundleEntry(
@@ -169,8 +315,8 @@ public object EchoPackageReader {
                 entryBytes = entryBytes,
                 fallbackFileName = fileName,
                 verifyChecksums = verifyChecksums,
-                preferredNativeFormats = preferredNativeFormats,
-                hostAbiVersion = hostAbiVersion,
+                extractDrivers = extractDrivers,
+                platformDriverKey = platformDriverKey,
             )
             if (candidate != null) {
                 extracted += candidate
@@ -179,24 +325,16 @@ public object EchoPackageReader {
         if (extracted.isEmpty()) {
             error("No compatible Echo extension packages found in '$fileName'")
         }
-        if (extracted.size == 1) return extracted
-
-        val allowedOrder = (preferredNativeFormats + EchoPackageFormat.Wasm).distinct()
-        return extracted
-            .groupBy { it.archive.manifest.packageId }
-            .values
-            .mapNotNull { candidates ->
-                candidates.minByOrNull { pkg ->
-                    val fmt = EchoPackageFormat.fromFileName(pkg.fileName)
-                        ?: if (pkg.archive.manifest.runtime == EchoRuntimeKind.Wasm) EchoPackageFormat.Wasm else null
-                    val idx = fmt?.let { allowedOrder.indexOf(it) } ?: -1
-                    if (idx >= 0) idx else Int.MAX_VALUE
-                }
-            }
+        return extracted.distinctBy { it.archive.manifest.packageId }
     }
 
-    private fun readOrNullPreservingIntegrity(bytes: ByteArray, verifyChecksums: Boolean): EchoPackageArchive? = try {
-        read(bytes, verifyChecksums)
+    private fun readOrNullPreservingIntegrity(
+        bytes: ByteArray,
+        verifyChecksums: Boolean,
+        extractDrivers: Boolean,
+        platformDriverKey: String?,
+    ): EchoPackageArchive? = try {
+        read(bytes, verifyChecksums, extractDrivers, platformDriverKey)
     } catch (integrity: EchoPackageIntegrityException) {
         throw integrity
     } catch (_: Throwable) {
@@ -208,27 +346,21 @@ public object EchoPackageReader {
         entryBytes: ByteArray,
         fallbackFileName: String,
         verifyChecksums: Boolean,
-        preferredNativeFormats: List<EchoPackageFormat>,
-        hostAbiVersion: String,
+        extractDrivers: Boolean,
+        platformDriverKey: String?,
     ): ExtractedEchoPackage? {
         if (entryPath.startsWith("__MACOSX/", ignoreCase = true)) return null
         val entryName = entryPath.substringAfterLast('/')
         if (entryName.startsWith("._")) return null
         val hasEchoExt = EchoPackageFormat.fromFileName(entryName) != null
-        val isNestedZip = entryName.endsWith(".zip", ignoreCase = true)
-        if (!hasEchoExt && !isNestedZip && !isZipArchiveBytes(entryBytes)) return null
         if (!hasEchoExt && !isZipArchiveBytes(entryBytes)) return null
 
-        val archive = readOrNullPreservingIntegrity(entryBytes, verifyChecksums) ?: return null
-        if (archive.manifest.runtime == EchoRuntimeKind.Native) {
-            val fmt = EchoPackageFormat.fromFileName(entryName)
-            if (preferredNativeFormats.isNotEmpty() && fmt != null && fmt !in preferredNativeFormats) {
-                return null
-            }
-            if (checkAbiCompatibility(archive.manifest, hostAbiVersion) is AbiCompatibilityResult.Incompatible) {
-                return null
-            }
-        }
+        val archive = readOrNullPreservingIntegrity(
+            bytes = entryBytes,
+            verifyChecksums = verifyChecksums,
+            extractDrivers = extractDrivers,
+            platformDriverKey = platformDriverKey,
+        ) ?: return null
         return ExtractedEchoPackage(
             fileName = entryName.ifBlank { fallbackFileName },
             bytes = entryBytes,
@@ -398,7 +530,7 @@ private val CRC32_TABLE: IntArray = IntArray(256) { i ->
     crc
 }
 
-internal fun crc32(data: ByteArray): Long {
+internal fun crc32PureKotlin(data: ByteArray): Long {
     var crc = -1 // 0xffffffff
     for (byte in data) {
         val index = (crc xor (byte.toInt() and 0xff)) and 0xff
@@ -407,13 +539,25 @@ internal fun crc32(data: ByteArray): Long {
     return (crc xor -1).toLong() and 0xffffffffL
 }
 
-internal fun parseZipEntriesPureKotlin(zip: ByteArray): Map<String, ByteArray> {
-    fun u16(pos: Int): Int = (zip[pos].toInt() and 0xff) or ((zip[pos + 1].toInt() and 0xff) shl 8)
-    fun u32(pos: Int): Long = (zip[pos].toLong() and 0xffL) or
-        ((zip[pos + 1].toLong() and 0xffL) shl 8) or
-        ((zip[pos + 2].toLong() and 0xffL) shl 16) or
-        ((zip[pos + 3].toLong() and 0xffL) shl 24)
+internal data class ZipCentralEntry(
+    val rawName: String,
+    val normalizedPath: String,
+    val method: Int,
+    val expectedCrc: Long,
+    val compressedSize: Long,
+    val uncompressedSize: Long,
+    val localOffset: Long,
+)
 
+private fun zipU16(zip: ByteArray, pos: Int): Int =
+    (zip[pos].toInt() and 0xff) or ((zip[pos + 1].toInt() and 0xff) shl 8)
+
+private fun zipU32(zip: ByteArray, pos: Int): Long = (zip[pos].toLong() and 0xffL) or
+    ((zip[pos + 1].toLong() and 0xffL) shl 8) or
+    ((zip[pos + 2].toLong() and 0xffL) shl 16) or
+    ((zip[pos + 3].toLong() and 0xffL) shl 24)
+
+internal fun parseZipCentralDirectory(zip: ByteArray): List<ZipCentralEntry> {
     val zipSize = zip.size.toLong()
     require(zipSize >= 22L) { "ZIP archive too small" }
     val minEocd = maxOf(0, zip.size - 65_557)
@@ -422,7 +566,7 @@ internal fun parseZipEntriesPureKotlin(zip: ByteArray): Map<String, ByteArray> {
     while (cursor >= minEocd) {
         val isSig = zip[cursor] == 0x50.toByte() && zip[cursor + 1] == 0x4b.toByte() &&
             zip[cursor + 2] == 0x05.toByte() && zip[cursor + 3] == 0x06.toByte()
-        if (isSig && u16(cursor + 20) == zip.size - (cursor + 22)) {
+        if (isSig && zipU16(zip, cursor + 20) == zip.size - (cursor + 22)) {
             eocdOffset = cursor
             break
         }
@@ -430,30 +574,28 @@ internal fun parseZipEntriesPureKotlin(zip: ByteArray): Map<String, ByteArray> {
     }
     require(eocdOffset >= 0) { "ZIP end-of-central-directory signature not found" }
 
-    val entryCount = u16(eocdOffset + 10)
+    val entryCount = zipU16(zip, eocdOffset + 10)
     require(entryCount <= MAX_ZIP_ENTRIES) {
         "ZIP archive exceeds maximum entry count ($MAX_ZIP_ENTRIES)"
     }
-    val cdOffsetLong = u32(eocdOffset + 16)
+    val cdOffsetLong = zipU32(zip, eocdOffset + 16)
     require(cdOffsetLong in 0L..zipSize) { "Corrupt ZIP central directory offset: $cdOffsetLong" }
 
-    val entries = linkedMapOf<String, ByteArray>()
+    val out = ArrayList<ZipCentralEntry>(entryCount)
     var cdPosLong = cdOffsetLong
-    var totalUncompressedBytes = 0L
-
     repeat(entryCount) {
         require(cdPosLong + 46L <= zipSize) { "Corrupt ZIP central directory header" }
         val cdPos = cdPosLong.toInt()
-        require(u32(cdPos) == 0x02014b50L) { "Corrupt ZIP central directory signature" }
+        require(zipU32(zip, cdPos) == 0x02014b50L) { "Corrupt ZIP central directory signature" }
 
-        val method = u16(cdPos + 10)
-        val expectedCrc = u32(cdPos + 16)
-        val compressedSizeLong = u32(cdPos + 20)
-        val uncompressedSizeLong = u32(cdPos + 24)
-        val nameLen = u16(cdPos + 28)
-        val extraLen = u16(cdPos + 30)
-        val commentLen = u16(cdPos + 32)
-        val localOffsetLong = u32(cdPos + 42)
+        val method = zipU16(zip, cdPos + 10)
+        val expectedCrc = zipU32(zip, cdPos + 16)
+        val compressedSizeLong = zipU32(zip, cdPos + 20)
+        val uncompressedSizeLong = zipU32(zip, cdPos + 24)
+        val nameLen = zipU16(zip, cdPos + 28)
+        val extraLen = zipU16(zip, cdPos + 30)
+        val commentLen = zipU16(zip, cdPos + 32)
+        val localOffsetLong = zipU32(zip, cdPos + 42)
 
         val nextCdPosLong = cdPosLong + 46L + nameLen.toLong() + extraLen.toLong() + commentLen.toLong()
         require(nextCdPosLong <= zipSize) { "Corrupt ZIP central directory entry bounds" }
@@ -462,54 +604,89 @@ internal fun parseZipEntriesPureKotlin(zip: ByteArray): Map<String, ByteArray> {
 
         if (rawName.endsWith('/')) return@repeat
         val normalized = normalizeArchiveEntryPath(rawName) ?: return@repeat
+        out += ZipCentralEntry(
+            rawName = rawName,
+            normalizedPath = normalized,
+            method = method,
+            expectedCrc = expectedCrc,
+            compressedSize = compressedSizeLong,
+            uncompressedSize = uncompressedSizeLong,
+            localOffset = localOffsetLong,
+        )
+    }
+    return out
+}
 
-        require(uncompressedSizeLong <= MAX_ZIP_ENTRY_BYTES) {
-            "ZIP entry '$normalized' exceeds maximum uncompressed size ($MAX_ZIP_ENTRY_BYTES bytes)"
-        }
-        val remainingBudget = MAX_ZIP_TOTAL_BYTES - totalUncompressedBytes
-        require(uncompressedSizeLong <= remainingBudget) {
-            "ZIP archive exceeds maximum total uncompressed size ($MAX_ZIP_TOTAL_BYTES bytes)"
-        }
+internal fun extractZipCentralEntry(
+    zip: ByteArray,
+    entry: ZipCentralEntry,
+    remainingBudget: Long,
+): ByteArray {
+    val zipSize = zip.size.toLong()
+    require(entry.uncompressedSize <= MAX_ZIP_ENTRY_BYTES) {
+        "ZIP entry '${entry.normalizedPath}' exceeds maximum uncompressed size ($MAX_ZIP_ENTRY_BYTES bytes)"
+    }
+    require(entry.uncompressedSize <= remainingBudget) {
+        "ZIP archive exceeds maximum total uncompressed size ($MAX_ZIP_TOTAL_BYTES bytes)"
+    }
+    require(entry.localOffset in 0L..zipSize && entry.localOffset + 30L <= zipSize) {
+        "Corrupt ZIP local header offset for ${entry.rawName}"
+    }
+    val localOffset = entry.localOffset.toInt()
+    require(zipU32(zip, localOffset) == 0x04034b50L) { "Corrupt ZIP local header for ${entry.rawName}" }
+    val localNameLen = zipU16(zip, localOffset + 26)
+    val localExtraLen = zipU16(zip, localOffset + 28)
+    val dataStartLong = entry.localOffset + 30L + localNameLen.toLong() + localExtraLen.toLong()
+    val dataEndLong = dataStartLong + entry.compressedSize
+    require(dataStartLong in 0L..zipSize && dataEndLong in dataStartLong..zipSize) {
+        "ZIP entry ${entry.rawName} exceeds archive size"
+    }
+    val dataStart = dataStartLong.toInt()
+    val dataEnd = dataEndLong.toInt()
 
-        require(localOffsetLong in 0L..zipSize && localOffsetLong + 30L <= zipSize) {
-            "Corrupt ZIP local header offset for $rawName"
-        }
-        val localOffset = localOffsetLong.toInt()
-        require(u32(localOffset) == 0x04034b50L) { "Corrupt ZIP local header for $rawName" }
-        val localNameLen = u16(localOffset + 26)
-        val localExtraLen = u16(localOffset + 28)
-        val dataStartLong = localOffsetLong + 30L + localNameLen.toLong() + localExtraLen.toLong()
-        val dataEndLong = dataStartLong + compressedSizeLong
-        require(dataStartLong in 0L..zipSize && dataEndLong in dataStartLong..zipSize) {
-            "ZIP entry $rawName exceeds archive size"
-        }
-        val dataStart = dataStartLong.toInt()
-        val dataEnd = dataEndLong.toInt()
-
-        val maxAllowedForEntry = minOf(MAX_ZIP_ENTRY_BYTES, remainingBudget)
-        val extracted = when (method) {
-            0 -> {
-                require(compressedSizeLong == uncompressedSizeLong) {
-                    "Corrupt stored ZIP entry '$normalized': compressed != uncompressed size"
-                }
-                zip.copyOfRange(dataStart, dataEnd)
+    val maxAllowedForEntry = minOf(MAX_ZIP_ENTRY_BYTES, remainingBudget)
+    val extracted = when (entry.method) {
+        0 -> {
+            require(entry.compressedSize == entry.uncompressedSize) {
+                "Corrupt stored ZIP entry '${entry.normalizedPath}': compressed != uncompressed size"
             }
-            8 -> inflateRawDeflate(zip, dataStart, dataEnd, uncompressedSizeLong, maxAllowedForEntry)
-            else -> error("Unsupported ZIP compression method $method for $rawName")
+            zip.copyOfRange(dataStart, dataEnd)
         }
-        if (extracted.size.toLong() != uncompressedSizeLong) {
-            throw EchoPackageIntegrityException(
-                "ZIP entry '$normalized' size mismatch: expected $uncompressedSizeLong, got ${extracted.size}",
-            )
-        }
-        val actualCrc = crc32(extracted)
-        if (actualCrc != expectedCrc) {
-            throw EchoPackageIntegrityException(
-                "ZIP entry '$normalized' CRC-32 mismatch: expected $expectedCrc, got $actualCrc",
-            )
-        }
+        8 -> inflateRawDeflatePlatform(zip, dataStart, dataEnd, entry.uncompressedSize, maxAllowedForEntry)
+        93 -> decompressZstdPureKotlin(zip, dataStart, dataEnd, entry.uncompressedSize, maxAllowedForEntry)
+        else -> error("Unsupported ZIP compression method ${entry.method} for ${entry.rawName}")
+    }
+    if (extracted.size.toLong() != entry.uncompressedSize) {
+        throw EchoPackageIntegrityException(
+            "ZIP entry '${entry.normalizedPath}' size mismatch: expected ${entry.uncompressedSize}, got ${extracted.size}",
+        )
+    }
+    val actualCrc = crc32Platform(extracted)
+    if (actualCrc != entry.expectedCrc) {
+        throw EchoPackageIntegrityException(
+            "ZIP entry '${entry.normalizedPath}' CRC-32 mismatch: expected ${entry.expectedCrc}, got $actualCrc",
+        )
+    }
+    return extracted
+}
+
+internal fun readZipArchiveEntries(
+    zip: ByteArray,
+    entryFilter: ((String) -> Boolean)? = null,
+): Map<String, ByteArray> {
+    val cdEntries = parseZipCentralDirectory(zip)
+    val cdByPath = linkedMapOf<String, ZipCentralEntry>()
+    for (cdEntry in cdEntries) {
+        cdByPath[cdEntry.normalizedPath] = cdEntry
+    }
+    val entries = linkedMapOf<String, ByteArray>()
+    var totalUncompressedBytes = 0L
+    for ([path, cdEntry] in cdByPath) {
+        if (entryFilter != null && !entryFilter(path)) continue
+        val remainingBudget = MAX_ZIP_TOTAL_BYTES - totalUncompressedBytes
+        val extracted = extractZipCentralEntry(zip, cdEntry, remainingBudget)
         totalUncompressedBytes += extracted.size.toLong()
-        entries[normalized] = extracted
+        entries[path] = extracted
     }
     return entries
 }
@@ -671,7 +848,7 @@ private fun decodeDynamicHuffmanTrees(reader: BitReader): Pair<HuffmanTree, Huff
     return HuffmanTree(combined.copyOfRange(0, hlit)) to HuffmanTree(combined.copyOfRange(hlit, combined.size))
 }
 
-private fun inflateRawDeflate(
+internal fun inflateRawDeflatePureKotlin(
     src: ByteArray,
     start: Int,
     end: Int,

@@ -18,6 +18,8 @@ import dev.brahmkshatriya.echo.app.storage.CrashLogKind
 import dev.brahmkshatriya.echo.app.storage.FeedCacheKey
 import dev.brahmkshatriya.echo.app.storage.FeedCacheScope
 import dev.brahmkshatriya.echo.app.storage.storageKind
+import dev.brahmkshatriya.echo.app.ui.SavedFeedControls
+import dev.brahmkshatriya.echo.app.ui.UiSessionStore
 import dev.brahmkshatriya.echo.app.ui.feed.FeedCacheBinding
 import dev.brahmkshatriya.echo.app.ui.feed.FeedController
 import dev.brahmkshatriya.echo.app.ui.feed.FeedDataSource
@@ -41,13 +43,13 @@ import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.extractTracks
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private val MediaTracksDefaultButtons = FeedButtons(
@@ -86,15 +88,25 @@ internal data class MediaUiState(
     val supportsShare: Boolean = false,
     val hasTracksSection: Boolean = false,
     val hasRelatedSection: Boolean = false,
-)
+    val isStartingPlay: Boolean = false,
+    val isStartingShuffle: Boolean = false,
+) {
+    val isStartingPlayback: Boolean
+        get() = isStartingPlay || isStartingShuffle
+}
 
 internal class MediaViewModel(
     private val extensionComponent: ExtensionComponent,
     private val extensionId: String,
     initialItem: MediaItem,
     private val initiallyLoaded: Boolean,
+    private val uiSessionStore: UiSessionStore? = null,
 ) : ViewModel() {
+    private val tracksControlsKey = "media-tracks:$extensionId:${initialItem.storageKind()}:${initialItem.id}"
+    private val relatedControlsKey = "media-related:$extensionId:${initialItem.storageKind()}:${initialItem.id}"
     private var pageState by mutableStateOf(MediaUiState(item = initialItem))
+    private var playbackJob: Job? = null
+    private var playbackGeneration: Long = 0L
     private val actionsController = MediaActionsController(
         extensionComponent = extensionComponent,
         extensionId = extensionId,
@@ -146,6 +158,31 @@ internal class MediaViewModel(
         load(forceReloadItem = !initiallyLoaded, isRefresh = false)
         observeExtensionReadiness()
         observeAccountInvalidations()
+        observeChildControlsPersistence()
+    }
+
+    private fun observeChildControlsPersistence() {
+        val store = uiSessionStore ?: return
+        viewModelScope.launch {
+            snapshotFlow {
+                val tracks = if (tracksController.state.isInitialLoading && tracksController.state.rawItems.isEmpty()) {
+                    null
+                } else {
+                    tracksController.exportControls()
+                }
+                val related = if (relatedController.state.isInitialLoading && relatedController.state.rawItems.isEmpty()) {
+                    null
+                } else {
+                    relatedController.exportControls()
+                }
+                tracks to related
+            }
+                .distinctUntilChanged()
+                .collect { pair ->
+                    pair.first?.let { store.updateFeedControls(tracksControlsKey, it) }
+                    pair.second?.let { store.updateFeedControls(relatedControlsKey, it) }
+                }
+        }
     }
 
     private fun observeExtensionReadiness() {
@@ -200,14 +237,13 @@ internal class MediaViewModel(
                 val current = pageState.item
                 val isFullInvalidation = signal.scope == ExtensionEvent.FeedInvalidated.Scope.All
                 val affectsMedia = isFullInvalidation ||
-                    (signal.scope == ExtensionEvent.FeedInvalidated.Scope.Playlist &&
-                        current is Playlist &&
+                    (signal.scope == ExtensionEvent.FeedInvalidated.Scope.MediaItem &&
                         (signal.feedId == null || signal.feedId == current.id))
                 if (!affectsMedia) return
                 load(
                     forceReloadItem = true,
                     isRefresh = false,
-                    bypassDetailsCache = isFullInvalidation,
+                    bypassDetailsCache = true,
                     resetActionStates = isFullInvalidation,
                 )
             }
@@ -230,11 +266,7 @@ internal class MediaViewModel(
         if (handle == null) {
             boundHandle = null
             if (extensionComponent.isDiscovering) {
-                pageState = pageState.copy(
-                    isLoadingDetails = true,
-                    isRefreshing = false,
-                    detailsError = null,
-                )
+                preloadMediaFromCache(pageState.item, gen)
             } else {
                 pageState = pageState.copy(
                     isLoadingDetails = false,
@@ -307,7 +339,7 @@ internal class MediaViewModel(
             null
         }
         if (cached != null && gen == actionsController.generation) {
-            val cachedItem = applyRequestedStartMs(cached.item, item)
+            val cachedItem = applyRequestedPlayedDurationMs(cached.item, item)
             pageState = applyCapabilityFlags(pageState, cachedItem, handle.capabilities).copy(
                 item = cachedItem,
                 isLoadingDetails = false,
@@ -318,19 +350,14 @@ internal class MediaViewModel(
         }
 
         val targetForLoad = cached?.item ?: item
-        val canonicalForLoad =
-            if (targetForLoad is Track && targetForLoad.startMs != null) {
-                targetForLoad.copy(startMs = null)
-            } else {
-                targetForLoad
-            }
         return try {
-            val fresh = hydrateMediaItemFromHandle(handle, canonicalForLoad)
+            val fresh = hydrateMediaItemFromHandle(handle, targetForLoad)
+            val resolved = applyRequestedPlayedDurationMs(fresh, item)
             viewModelScope.launch {
                 runCatchingNonCancellation { cacheRepo.saveMediaDetails(extensionId, accountId, fresh) }
                 runCatchingNonCancellation { extensionComponent.database.history.upsertMediaItem(extensionId, fresh) }
             }
-            applyRequestedStartMs(fresh, item)
+            resolved
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -339,13 +366,17 @@ internal class MediaViewModel(
             if (gen == actionsController.generation && cached == null) {
                 pageState = pageState.copy(detailsError = classified)
             }
-            applyRequestedStartMs(targetForLoad, item)
+            applyRequestedPlayedDurationMs(targetForLoad, item)
         }
     }
 
-    private fun applyRequestedStartMs(resolved: MediaItem, requested: MediaItem): MediaItem {
-        val requestedStartMs = (requested as? Track)?.startMs ?: return resolved
-        return if (resolved is Track) resolved.copy(startMs = requestedStartMs) else resolved
+    private fun applyRequestedPlayedDurationMs(resolved: MediaItem, requested: MediaItem): MediaItem {
+        val requestedPlayedMs = (requested as? Track)?.playedDurationMs ?: return resolved
+        return if (resolved is Track && resolved.playedDurationMs == null) {
+            resolved.copy(playedDurationMs = requestedPlayedMs)
+        } else {
+            resolved
+        }
     }
 
     private fun bindChildFeeds(
@@ -357,6 +388,8 @@ internal class MediaViewModel(
         val mediaFeedId = "${item.storageKind()}:${item.id}"
         val tracksCache = mediaCacheBinding(FeedCacheScope.MediaTracks, mediaFeedId)
         val relatedCache = mediaCacheBinding(FeedCacheScope.MediaRelated, mediaFeedId)
+        val savedTracksControls = uiSessionStore?.feedControls(tracksControlsKey)
+        val savedRelatedControls = uiSessionStore?.feedControls(relatedControlsKey)
         when (item) {
             is Track -> {
                 val contextItems = buildTrackContextFeedItems(item)
@@ -366,7 +399,7 @@ internal class MediaViewModel(
                     tracksController.clear()
                 }
                 if (Capability.TrackFeed in caps) {
-                    bindOrRefresh(relatedController, TrackFeedDataSource(handle, item), relatedCache, isRefresh)
+                    bindOrRefresh(relatedController, TrackFeedDataSource(handle, item), relatedCache, isRefresh, savedRelatedControls)
                 } else {
                     relatedController.clear()
                 }
@@ -376,9 +409,9 @@ internal class MediaViewModel(
                     val tracksSource = HandleFeedDataSource(
                         handle = handle,
                         defaultButtons = MediaTracksDefaultButtons,
-                        pageLoader = { _, cursor -> loadAlbumTracks(item, cursor).mapItems { StandardFeedItem.Media(it) } },
+                        pageLoader = { _, cursor -> loadAlbumTracks(item, cursor).mapItems { FeedItem.Media(it) } },
                     )
-                    bindOrRefresh(tracksController, tracksSource, tracksCache, isRefresh)
+                    bindOrRefresh(tracksController, tracksSource, tracksCache, isRefresh, savedTracksControls)
                 } else {
                     tracksController.clear()
                 }
@@ -389,7 +422,7 @@ internal class MediaViewModel(
                         tabsLoader = { loadAlbumFeedTabs(item) },
                         pageLoader = { tab, cursor -> loadAlbumFeed(item, tab, cursor) },
                     )
-                    bindOrRefresh(relatedController, relatedSource, relatedCache, isRefresh)
+                    bindOrRefresh(relatedController, relatedSource, relatedCache, isRefresh, savedRelatedControls)
                 } else {
                     relatedController.clear()
                 }
@@ -399,9 +432,9 @@ internal class MediaViewModel(
                     val tracksSource = HandleFeedDataSource(
                         handle = handle,
                         defaultButtons = MediaTracksDefaultButtons,
-                        pageLoader = { _, cursor -> loadPlaylistTracks(item, cursor).mapItems { StandardFeedItem.Media(it) } },
+                        pageLoader = { _, cursor -> loadPlaylistTracks(item, cursor).mapItems { FeedItem.Media(it) } },
                     )
-                    bindOrRefresh(tracksController, tracksSource, tracksCache, isRefresh)
+                    bindOrRefresh(tracksController, tracksSource, tracksCache, isRefresh, savedTracksControls)
                 } else {
                     tracksController.clear()
                 }
@@ -412,7 +445,7 @@ internal class MediaViewModel(
                         tabsLoader = { loadPlaylistFeedTabs(item) },
                         pageLoader = { tab, cursor -> loadPlaylistFeed(item, tab, cursor) },
                     )
-                    bindOrRefresh(relatedController, relatedSource, relatedCache, isRefresh)
+                    bindOrRefresh(relatedController, relatedSource, relatedCache, isRefresh, savedRelatedControls)
                 } else {
                     relatedController.clear()
                 }
@@ -426,7 +459,7 @@ internal class MediaViewModel(
                         tabsLoader = { loadArtistFeedTabs(item) },
                         pageLoader = { tab, cursor -> loadArtistFeed(item, tab, cursor) },
                     )
-                    bindOrRefresh(relatedController, relatedSource, relatedCache, isRefresh)
+                    bindOrRefresh(relatedController, relatedSource, relatedCache, isRefresh, savedRelatedControls)
                 } else {
                     relatedController.clear()
                 }
@@ -436,13 +469,43 @@ internal class MediaViewModel(
                     val tracksSource = HandleFeedDataSource(
                         handle = handle,
                         defaultButtons = MediaTracksDefaultButtons,
-                        pageLoader = { _, cursor -> loadRadioTracks(item, cursor).mapItems { StandardFeedItem.Media(it) } },
+                        pageLoader = { _, cursor -> loadRadioTracks(item, cursor).mapItems { FeedItem.Media(it) } },
                     )
-                    bindOrRefresh(tracksController, tracksSource, tracksCache, isRefresh)
+                    bindOrRefresh(tracksController, tracksSource, tracksCache, isRefresh, savedTracksControls)
                 } else {
                     tracksController.clear()
                 }
                 relatedController.clear()
+            }
+        }
+    }
+
+    private fun preloadMediaFromCache(item: MediaItem, gen: Long) {
+        val mediaFeedId = "${item.storageKind()}:${item.id}"
+        val tracksCache = mediaCacheBinding(FeedCacheScope.MediaTracks, mediaFeedId)
+        val relatedCache = mediaCacheBinding(FeedCacheScope.MediaRelated, mediaFeedId)
+        val savedTracksControls = uiSessionStore?.feedControls(tracksControlsKey)
+        val savedRelatedControls = uiSessionStore?.feedControls(relatedControlsKey)
+        if (item is Album || item is Playlist || item is Radio) {
+            tracksController.preloadFromCache(MediaTracksDefaultButtons, tracksCache, initialControls = savedTracksControls)
+        }
+        if (item !is Radio) {
+            relatedController.preloadFromCache(MediaRelatedDefaultButtons, relatedCache, initialControls = savedRelatedControls)
+        }
+        loadJob = viewModelScope.launch {
+            val accountId = extensionComponent.get(extensionId)?.activeAccountId
+            val cached = runCatchingNonCancellation {
+                extensionComponent.database.feedCache.readMediaDetails(extensionId, accountId, item.storageKind(), item.id)
+            }.getOrNull()
+            if (cached != null && gen == actionsController.generation) {
+                pageState = pageState.copy(
+                    item = applyRequestedPlayedDurationMs(cached.item, item),
+                    isLoadingDetails = false,
+                    isRefreshing = false,
+                    detailsError = null,
+                    hasTracksSection = item is Album || item is Playlist || item is Radio,
+                    hasRelatedSection = item !is Radio,
+                )
             }
         }
     }
@@ -462,11 +525,17 @@ internal class MediaViewModel(
         dataSource: FeedDataSource,
         cache: FeedCacheBinding,
         isRefresh: Boolean,
+        initialControls: SavedFeedControls? = null,
     ) {
         if (isRefresh) {
             controller.refreshWithSource(dataSource, cache)
         } else {
-            controller.bind(dataSource, cache = cache)
+            controller.bind(
+                dataSource = dataSource,
+                preferredTabId = initialControls?.selectedTabId,
+                cache = cache,
+                initialControls = initialControls,
+            )
         }
     }
 
@@ -551,7 +620,12 @@ internal class MediaViewModel(
         val mediaSource = QueueSource.Media(extensionId = extensionId, item = item)
         val customTracks = tracksController.state.buttons.customTracks
         if (customTracks != null) {
-            viewModelScope.launch {
+            launchPrimaryPlaybackJob(
+                shuffle = shuffle,
+                item = item,
+                onError = onError,
+                retry = { playPrimary(playbackBridge, shuffle, onError) },
+            ) {
                 playbackBridge.playFeedTracks(
                     extensionId = extensionId,
                     feed = customTracks,
@@ -559,11 +633,7 @@ internal class MediaViewModel(
                     shuffle = shuffle,
                     activeQuery = tracksController.state.activeCustomQuery,
                     source = mediaSource,
-                ).onFailure { err ->
-                    onError(err, "Could not play '${item.title}'") {
-                        playPrimary(playbackBridge, shuffle, onError)
-                    }
-                }
+                )
             }
             return
         }
@@ -583,13 +653,13 @@ internal class MediaViewModel(
             )
             return
         }
-        viewModelScope.launch {
+        launchPrimaryPlaybackJob(
+            shuffle = shuffle,
+            item = item,
+            onError = onError,
+            retry = { playPrimary(playbackBridge, shuffle, onError) },
+        ) {
             playbackBridge.playMediaItem(extensionId, item, shuffle = shuffle)
-                .onFailure { err ->
-                    onError(err, "Could not play '${item.title}'") {
-                        playPrimary(playbackBridge, shuffle, onError)
-                    }
-                }
         }
     }
 
@@ -601,17 +671,49 @@ internal class MediaViewModel(
         onError: (Throwable, String, (() -> Unit)?) -> Unit,
     ) {
         val seed = tracksController.createTrackPaginationSeed()
-        viewModelScope.launch {
+        launchPrimaryPlaybackJob(
+            shuffle = shuffle,
+            item = item,
+            onError = onError,
+            retry = { playPrimary(playbackBridge, shuffle, onError) },
+        ) {
             playbackBridge.playSeededTracks(
                 extensionId = extensionId,
                 seed = seed,
                 queueTitle = item.title,
                 shuffle = shuffle,
                 source = mediaSource,
-            ).onFailure { err ->
-                onError(err, "Could not play '${item.title}'") {
-                    playPrimary(playbackBridge, shuffle, onError)
+            )
+        }
+    }
+
+    private fun launchPrimaryPlaybackJob(
+        shuffle: Boolean,
+        item: MediaItem,
+        onError: (Throwable, String, (() -> Unit)?) -> Unit,
+        retry: () -> Unit,
+        action: suspend () -> Result<Unit>,
+    ) {
+        playbackJob?.cancel()
+        val gen = ++playbackGeneration
+        pageState = pageState.copy(
+            isStartingPlay = !shuffle,
+            isStartingShuffle = shuffle,
+        )
+        playbackJob = viewModelScope.launch {
+            val err = try {
+                action().exceptionOrNull()
+            } finally {
+                if (playbackGeneration == gen) {
+                    playbackJob = null
+                    pageState = pageState.copy(
+                        isStartingPlay = false,
+                        isStartingShuffle = false,
+                    )
                 }
+            }
+            if (err != null && playbackGeneration == gen) {
+                onError(err, "Could not play '${item.title}'", retry)
             }
         }
     }
@@ -655,15 +757,15 @@ internal fun applyCapabilityFlags(
 
 internal fun buildTrackContextFeedItems(track: Track): List<FeedItem> = buildList {
     track.album?.let { album ->
-        add(StandardFeedItem.Header(id = "track-album-hdr", title = "Album"))
-        add(StandardFeedItem.Media(album))
+        add(FeedItem.Header(id = "track-album-hdr", title = "Album"))
+        add(FeedItem.Media(album))
     }
     if (track.artists.isNotEmpty()) {
         add(
-            StandardFeedItem.Section(
+            FeedItem.Section(
                 id = "track-artists",
                 title = if (track.artists.size == 1) "Artist" else "Artists",
-                layout = StandardFeedItem.Layout.Horizontal,
+                layout = FeedItem.Layout.Horizontal,
                 items = track.artists,
             )
         )

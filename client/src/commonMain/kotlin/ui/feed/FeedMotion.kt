@@ -271,6 +271,7 @@ internal fun AnimatedFeedTabsBar(
         modifier = modifier,
     ) {
         if (displayTabs.isEmpty()) return@AnimatedVisibility
+        val displayTabsKey = remember(displayTabs) { displayTabs.map { it.id to it.title } }
         AnimatedContent(
             targetState = displayTabs,
             contentKey = { list -> list.map { it.id to it.title } },
@@ -281,8 +282,9 @@ internal fun AnimatedFeedTabsBar(
             },
             label = "FeedTabsContent",
         ) { animatedTabs ->
-            val isCurrent = animatedTabs === displayTabs
-            val slotSelectedRef = remember(animatedTabs) { RetainedSelectedIdRef(displaySelectedTabId) }
+            val animatedTabsKey = remember(animatedTabs) { animatedTabs.map { it.id to it.title } }
+            val isCurrent = animatedTabsKey == displayTabsKey
+            val slotSelectedRef = remember(animatedTabsKey) { RetainedSelectedIdRef(displaySelectedTabId) }
             val effectiveSelectedId = if (isCurrent) displaySelectedTabId else slotSelectedRef.value
             SideEffect {
                 if (isCurrent) {

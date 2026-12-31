@@ -426,6 +426,12 @@ fun TimelineWithVolume(
     }
 }
 
+internal fun timelineTimestampMinWidth(durationMs: Float): Dp = when {
+    durationMs >= 3_600_000f -> 76.dp
+    durationMs >= 600_000f -> 60.dp
+    else -> 52.dp
+}
+
 @Composable
 internal fun TimelineElapsedLabel(
     timeLabels: State<Pair<String, String>>,
@@ -435,7 +441,9 @@ internal fun TimelineElapsedLabel(
 ) {
     Text(
         text = timeLabels.value.first,
-        style = style,
+        style = style.copy(fontFeatureSettings = "tnum"),
+        maxLines = 1,
+        softWrap = false,
         modifier = modifier,
         textAlign = textAlign,
     )
@@ -470,6 +478,7 @@ fun Timeline(
     modifier: Modifier = Modifier,
 ) {
     val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
+    val timestampMinWidth = timelineTimestampMinWidth(timelineState.durationMs)
 
     var showRemainingTime by remember { mutableStateOf(false) }
     val timeLabels = rememberTimelineLabels(timelineState, showRemainingTime)
@@ -477,7 +486,7 @@ fun Timeline(
         TimelineElapsedLabel(
             timeLabels = timeLabels,
             style = mergedStyle,
-            modifier = Modifier.widthIn(min = 40.dp).padding(8.dp, 4.dp),
+            modifier = Modifier.widthIn(min = timestampMinWidth).padding(8.dp, 4.dp),
         )
 
         PlayerSlider(
@@ -494,7 +503,7 @@ fun Timeline(
             style = mergedStyle,
             showLiveIndicator = timelineState.showLiveIndicator,
             onClick = { showRemainingTime = !showRemainingTime },
-            modifier = Modifier.widthIn(min = 40.dp),
+            modifier = Modifier.widthIn(min = timestampMinWidth),
         )
     }
 }
@@ -507,6 +516,7 @@ fun PlayerSlider(
     onSeekPreview: (Float) -> Unit,
     onSeekCommit: () -> Unit,
     onSeekCancel: () -> Unit,
+    segmentGaps: List<Float> = emptyList(),
 ) {
     val rangeMS = remember(timelineState.durationMs) { 0f..timelineState.durationMs }
     val interactionSource = remember(timelineState) { MutableInteractionSource() }
@@ -526,6 +536,7 @@ fun PlayerSlider(
         onValueChangeFinished = onSeekCommit,
         modifier = modifier.pointerHoverIcon(PointerIcon.Hand),
         interactionSource = interactionSource,
+        segmentGaps = segmentGaps,
         squiggleAmplitude = if (isPlaying && wavyTimeline) 0.66f else 0f,
         squiggleWavelength = 40.dp,
         waveSpeed = 40.dp,

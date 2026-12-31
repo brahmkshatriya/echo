@@ -6,27 +6,36 @@ import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.AiGenerated
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
+import dev.brahmkshatriya.echo.models.CategoryColor
+import dev.brahmkshatriya.echo.models.CategoryImage
 import dev.brahmkshatriya.echo.models.CustomActionSpec
 import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedFilter
 import dev.brahmkshatriya.echo.models.FeedFilterGroup
 import dev.brahmkshatriya.echo.models.FeedFilterOption
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedQuery
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.FeedSearch
 import dev.brahmkshatriya.echo.models.FeedSort
 import dev.brahmkshatriya.echo.models.FeedSortOption
 import dev.brahmkshatriya.echo.models.ItemAction
+import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
-import dev.brahmkshatriya.echo.models.StandardFeedItem
+import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.album
 import dev.brahmkshatriya.echo.models.artist
+import dev.brahmkshatriya.echo.models.extractTracks
 import dev.brahmkshatriya.echo.models.playlist
 import dev.brahmkshatriya.echo.models.radio
+import dev.brahmkshatriya.echo.models.toFeedItem
 import dev.brahmkshatriya.echo.models.toImageSource
+import dev.brahmkshatriya.echo.models.toMediaFeedPage
+import dev.brahmkshatriya.echo.models.toSection
+import dev.brahmkshatriya.echo.models.toTrackList
 import dev.brahmkshatriya.echo.models.track
 import dev.brahmkshatriya.echo.protocol.EchoCbor
 import dev.brahmkshatriya.echo.protocol.EchoWireRequest
@@ -181,12 +190,12 @@ class EchoMediaModelsTest {
             actions = setOf(ItemAction.Play, ItemAction.Radio, ItemAction.Save, ItemAction.Share),
             extras = mapOf("permalink_url" to "https://example.com/genres/electronic"),
         )
-        val category = StandardFeedItem.Category(
+        val category = FeedItem.Category(
             id = "cat:electronic",
             title = "Electronic",
             subtitle = "Top tracks & mixes",
-            image = "https://cdn.example.com/electronic.jpg".toImageSource(),
-            backgroundColor = "#3B82F6",
+            image = CategoryImage.Angled("https://cdn.example.com/electronic.jpg".toImageSource()),
+            backgroundColor = CategoryColor.Custom("#3B82F6"),
             feed = feedRef,
             actions = setOf(ItemAction.Play, ItemAction.Follow, ItemAction.Share),
             extras = mapOf("slug" to "electronic"),
@@ -238,5 +247,125 @@ class EchoMediaModelsTest {
         )
         val decodedSpec = EchoCbor.decodeFromByteArray<CustomActionSpec>(EchoCbor.encodeToByteArray(spec))
         assertEquals(spec, decodedSpec)
+    }
+
+    @Test
+    fun feedItemConversionHelpersPreserveFieldsAndTypes() {
+        val song = track("tr-1", "Midnight")
+        val record = album("al-1", "After Hours")
+        val moreRef = FeedRef("more:featured", title = "All Featured")
+        val extras = mapOf("source" to "home")
+
+        val mediaEntry = song.toFeedItem()
+        assertEquals(FeedItem.Media(song), mediaEntry)
+
+        val section = listOf(song, record).toSection(
+            id = "featured",
+            title = "Featured",
+            subtitle = "Curated",
+            layout = FeedItem.Layout.Grid,
+            more = moreRef,
+            extras = extras,
+        )
+        assertEquals(
+            FeedItem.Section(
+                id = "featured",
+                title = "Featured",
+                subtitle = "Curated",
+                layout = FeedItem.Layout.Grid,
+                items = listOf(song, record),
+                more = moreRef,
+                extras = extras,
+            ),
+            section,
+        )
+
+        val trackList = listOf(song).toTrackList(
+            id = "top_tracks",
+            title = "Top Tracks",
+            subtitle = "This week",
+            layout = FeedItem.Layout.Horizontal,
+            more = moreRef,
+            extras = extras,
+        )
+        assertEquals(
+            FeedItem.TrackList(
+                id = "top_tracks",
+                title = "Top Tracks",
+                subtitle = "This week",
+                layout = FeedItem.Layout.Horizontal,
+                tracks = listOf(song),
+                more = moreRef,
+                extras = extras,
+            ),
+            trackList,
+        )
+
+        val tabs = listOf(Tab("all", "All"))
+        val page = listOf(song, record).toMediaFeedPage(
+            nextCursor = "cursor-2",
+            tabs = tabs,
+            buttons = FeedButtons.None,
+        )
+        assertEquals(listOf(FeedItem.Media(song), FeedItem.Media(record)), page.items)
+        assertEquals("cursor-2", page.nextCursor)
+        assertEquals(tabs, page.tabs)
+        assertEquals(FeedButtons.None, page.buttons)
+        assertEquals(listOf(song), page.items.extractTracks())
+    }
+
+    @Test
+    fun lyricsSourceRoundTripsOverJsonAndCborWithBackwardsCompatDefault() {
+        val withSource = Lyrics(
+            id = "lyr-1",
+            title = "The Housebuilding Song",
+            subtitle = "David Ferguson • Synced",
+            content = Lyrics.Line(listOf(Lyrics.LineLyric(31_009L, 36_719L, "Well, let me have a rule"))),
+            extras = mapOf("isrc" to "USLS52073101"),
+            source = "Musixmatch",
+        )
+        val decodedJson = json.decodeFromString<Lyrics>(json.encodeToString(withSource))
+        assertEquals(withSource, decodedJson)
+        assertEquals("Musixmatch", decodedJson.source)
+
+        val decodedCbor = EchoCbor.decodeFromByteArray<Lyrics>(EchoCbor.encodeToByteArray(withSource))
+        assertEquals(withSource, decodedCbor)
+
+        val legacy = json.decodeFromString<Lyrics>("""{"id":"legacy","title":"Old Lyrics"}""")
+        assertNull(legacy.source)
+    }
+
+    @Test
+    fun categoryColorAndImageRoundTripOverJsonAndCbor() {
+        val cover = "https://cdn.example.com/cat.jpg".toImageSource()
+        val categories = listOf(
+            FeedItem.Category(id = "none", title = "Plain"),
+            FeedItem.Category(
+                id = "auto-start",
+                title = "Auto Start",
+                image = CategoryImage.Start(cover),
+                backgroundColor = CategoryColor.Auto,
+            ),
+            FeedItem.Category(
+                id = "custom-angled",
+                title = "Custom Angled",
+                image = CategoryImage.Angled(cover),
+                backgroundColor = CategoryColor.Custom("#3B82F6"),
+            ),
+        )
+        assertEquals(CategoryColor.None, categories.first().backgroundColor)
+        assertNull(categories.first().image)
+
+        categories.forEach { category ->
+            val decodedJson = json.decodeFromString<FeedItem.Category>(json.encodeToString(category))
+            assertEquals(category, decodedJson)
+            val decodedCbor = EchoCbor.decodeFromByteArray<FeedItem.Category>(EchoCbor.encodeToByteArray(category))
+            assertEquals(category, decodedCbor)
+        }
+
+        val legacyHex = json.decodeFromString<FeedItem.Category>(
+            """{"id":"legacy","title":"Legacy","backgroundColor":"#10B981"}""",
+        )
+        assertEquals(CategoryColor.Custom("#10B981"), legacyHex.backgroundColor)
     }
 }

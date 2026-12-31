@@ -1,5 +1,6 @@
 package dev.brahmkshatriya.echo.manifest
 
+import dev.brahmkshatriya.echo.protocol.ECHO_BRIDGE_PROTOCOL_VERSION
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -7,7 +8,7 @@ private val RFC3986_SCHEME_REGEX = Regex("^[a-z][a-z0-9+.-]{0,63}$")
 
 /**
  * Validates that a package or extension identifier is non-blank and safe for storage namespaces,
- * credential vault scopes, and file paths.
+ * encrypted account vault scopes, and file paths.
  */
 public fun validateSafeExtensionIdentifier(id: String, label: String = "identifier"): String {
     val trimmed = id.trim()
@@ -29,10 +30,6 @@ public enum class EchoRuntimeKind {
     /** Cross-platform sandboxed Kotlin/Wasm-WASI package (`.ewasm`). */
     @SerialName("wasm")
     Wasm,
-
-    /** Native platform package compiled against Echo's exact SDK/Compose ABI (`.edll`, `.eso`, `.edylib`, `.edex`, `.eapk`, `.emjs`). */
-    @SerialName("native")
-    Native,
 }
 
 /**
@@ -58,19 +55,12 @@ public enum class EchoAdultContent {
 }
 
 /**
- * Package archive container format encoding the target runtime/platform in its file extension.
+ * Package archive container format for Echo extensions.
  *
- * Every format uses a standard ZIP container containing `manifest.json`, `assets/`, and
- * `artifacts/...`:
- * - [Wasm][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.Wasm] -> `.ewasm`
- * - [Windows][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.Windows] -> `.edll`
- * - [Linux][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.Linux] -> `.eso`
- * - [MacOS][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.MacOS] -> `.edylib`
- * - [AndroidDex][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.AndroidDex] -> `.edex`
- * - [AndroidApk][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.AndroidApk] -> `.eapk` (Android archive bundling Android resources)
- * - [Web][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.Web] -> `.emjs`
+ * Uses a standard ZIP container (`.ewasm`) containing `manifest.json`, `assets/`, and
+ * `artifacts/extension.wasm` (plus optional per-platform drivers under `artifacts/drivers/`).
  *
- * Archive filenames follow `<id>-<version>.<ext>` where `<id>` is the single declared extension ID
+ * Archive filenames follow `<id>-<version>.ewasm` where `<id>` is the single declared extension ID
  * for single-extension packages or `packageId` for multi-extension packages.
  */
 @Serializable
@@ -80,65 +70,18 @@ public enum class EchoPackageFormat(
 ) {
     /** Cross-platform sandboxed Kotlin/Wasm-WASI package archive (`.ewasm`). */
     @SerialName("ewasm")
-    Wasm("ewasm", EchoRuntimeKind.Wasm),
-
-    /** Native Windows x64 package archive (`.edll`). */
-    @SerialName("edll")
-    Windows("edll", EchoRuntimeKind.Native),
-
-    /** Native Linux package archive (`.eso`). */
-    @SerialName("eso")
-    Linux("eso", EchoRuntimeKind.Native),
-
-    /** Native macOS package archive (`.edylib`). */
-    @SerialName("edylib")
-    MacOS("edylib", EchoRuntimeKind.Native),
-
-    /** Native Android DEX-only package archive (`.edex`). */
-    @SerialName("edex")
-    AndroidDex("edex", EchoRuntimeKind.Native),
-
-    /** Native Android package archive with bundled Android resources (`.eapk`). */
-    @SerialName("eapk")
-    AndroidApk("eapk", EchoRuntimeKind.Native),
-
-    /** Native Web (`wasmJs`) package archive (`.emjs`). */
-    @SerialName("emjs")
-    Web("emjs", EchoRuntimeKind.Native);
+    Wasm("ewasm", EchoRuntimeKind.Wasm);
 
     /** Dotted file extension including the leading dot (e.g., `".ewasm"`). */
     public val dotExtension: String
         get() = ".$fileExtension"
 
     public companion object {
-        /** All recognized Echo package archive file extensions without leading dots. */
-        public val allFileExtensions: Set<String> = entries.mapTo(linkedSetOf()) { it.fileExtension }
-
         /** Matches [fileName]'s dotted file extension (e.g., `"myext-1.0.0.ewasm"` or `".ewasm"`) to its [EchoPackageFormat][dev.brahmkshatriya.echo.manifest.EchoPackageFormat], or `null` if unknown. */
         public fun fromFileName(fileName: String): EchoPackageFormat? {
             val ext = fileName.substringAfterLast('.', "").lowercase()
             if (ext.isEmpty()) return null
             return entries.firstOrNull { it.fileExtension == ext }
-        }
-
-        /**
-         * Resolves the native [EchoPackageFormat][dev.brahmkshatriya.echo.manifest.EchoPackageFormat] for a target identifier (e.g., `"windows"`,
-         * `"mingwX64"`, `"linux"`, `"linuxX64"`, `"macos"`, `"macosArm64"`, `"android"`, `"web"`,
-         * `"wasmJs"`), selecting [AndroidApk][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.AndroidApk] over [AndroidDex][dev.brahmkshatriya.echo.manifest.EchoPackageFormat.AndroidDex] for `"android"` when
-         * [hasAndroidResources] is `true`.
-         */
-        public fun forNativeTarget(
-            target: String,
-            hasAndroidResources: Boolean = false,
-        ): EchoPackageFormat? = when (target.trim().lowercase()) {
-            "windows", "mingwx64", "win64", "edll", "dll" -> Windows
-            "linux", "linuxx64", "linuxarm64", "eso", "so" -> Linux
-            "macos", "macosarm64", "macosx64", "darwin", "edylib", "dylib" -> MacOS
-            "android-apk", "eapk", "apk" -> AndroidApk
-            "android-dex", "edex", "dex" -> AndroidDex
-            "android" -> if (hasAndroidResources) AndroidApk else AndroidDex
-            "web", "wasmjs", "wasm-js", "js", "emjs", "mjs" -> Web
-            else -> null
         }
 
         /**
@@ -150,7 +93,7 @@ public enum class EchoPackageFormat(
             packageId: String,
             extensionIds: List<String>,
             version: String,
-            format: EchoPackageFormat,
+            format: EchoPackageFormat = Wasm,
         ): String {
             val base = extensionIds.singleOrNull()?.takeIf(String::isNotBlank)
                 ?: packageId.takeIf(String::isNotBlank)
@@ -173,19 +116,6 @@ public data class EchoAuthor(
 )
 
 /**
- * Shared storage/credential namespace opt-in across all Wasm extensions bundled in the same
- * package (unused by native extensions).
- *
- * @property storage When `true`, enables shared package-wide storage (`packageStorage`).
- * @property credentials When `true`, enables shared package-wide credentials (`packageCredentials`).
- */
-@Serializable
-public data class EchoSharedPermissions(
-    public val storage: Boolean = false,
-    public val credentials: Boolean = false,
-)
-
-/**
  * Hash and optional signature record for a binary payload inside an Echo package archive.
  *
  * @property path Archive-relative path (e.g., `"artifacts/extension.wasm"`).
@@ -200,15 +130,55 @@ public data class EchoArtifactEntry(
 )
 
 /**
+ * Platform native driver execution kind bundled optionally inside a universal `.ewasm` archive.
+ */
+@Serializable
+public enum class EchoDriverKind {
+    /** Barebones Android DEX/APK archive loaded via `DexClassLoader` (with optional bundled JNI `.so`s). */
+    @SerialName("android-dex")
+    AndroidDex,
+
+    /** Standalone desktop helper binary spawned lazily by the host as a child process over loopback IPC. */
+    @SerialName("desktop-process")
+    DesktopProcess,
+
+    /** Thin Web ES module (`.mjs`) dynamically imported by the browser host. */
+    @SerialName("web-js")
+    WebJs,
+}
+
+/**
+ * Platform-specific native driver payload co-located inside a universal `.ewasm` package archive.
+ *
+ * @property kind Execution mechanism for this driver payload.
+ * @property path Archive-relative entry path (executable, `.dex`/`.apk`, or `.mjs`).
+ * @property sha256 Hex-encoded SHA-256 digest of [path].
+ * @property entryClass Optional Android driver class name implementing `EchoAndroidDriver` (required for [EchoDriverKind.AndroidDex]).
+ * @property args Optional extra command-line arguments appended when spawning [EchoDriverKind.DesktopProcess].
+ * @property extraFiles Optional additional archive-relative files extracted alongside [path], mapped to their hex SHA-256 digests.
+ * @property signature Optional cryptographic signature verified by the host installer.
+ */
+@Serializable
+public data class EchoDriverArtifact(
+    public val kind: EchoDriverKind,
+    public val path: String,
+    public val sha256: String,
+    public val entryClass: String? = null,
+    public val args: List<String> = emptyList(),
+    public val extraFiles: Map<String, String> = emptyMap(),
+    public val signature: String? = null,
+)
+
+/**
  * Binary artifact locations referenced from [EchoManifest.artifacts][dev.brahmkshatriya.echo.manifest.EchoManifest.artifacts].
  *
- * @property wasm Primary Wasm module artifact when `runtime == EchoRuntimeKind.Wasm`.
- * @property platforms Per-target native binary artifacts keyed by platform ID when `runtime == EchoRuntimeKind.Native`.
+ * @property wasm Primary Wasm module artifact.
+ * @property drivers Optional per-platform thin native driver payloads co-located inside a universal `.ewasm` package (keyed by `"linux-x64"`, `"windows-x64"`, `"macos-arm64"`, `"android"`, `"web"`, etc.).
  */
 @Serializable
 public data class EchoArtifacts(
     public val wasm: EchoArtifactEntry? = null,
-    public val platforms: Map<String, EchoArtifactEntry> = emptyMap(),
+    public val drivers: Map<String, EchoDriverArtifact> = emptyMap(),
 )
 
 /**
@@ -224,30 +194,29 @@ public data class EchoCrossExtensionPermission(
 )
 
 /**
- * Sandbox capability permissions enforced host-side for a single declared Wasm extension
- * (native extensions do not declare or enforce sandbox permissions).
+ * Sandbox capability permissions enforced host-side for a single declared Wasm extension.
  *
  * Normally generated automatically by `dev.brahmkshatriya.echo.wasm` from `permissions { ... }`.
  *
- * @property http Allowed HTTP/HTTPS host patterns (exact hosts, wildcard subdomains like `"*.cdn.example.com"`, or `"*"`).
- * @property storage Whether access to `EchoStorage` is permitted.
- * @property credentials Whether access to `EchoCredentials` is permitted.
+ * @property http Allowed HTTP/HTTPS target host patterns (exact hosts, wildcard subdomains like `"*.cdn.example.com"`, or `"*"`). Also enforced for requests sent through an extension-configured Ktor proxy (the proxy endpoint itself requires no manifest entry).
  * @property webView Allowed WebView host patterns.
  * @property extensions Cross-extension communication policy ([EchoCrossExtensionPermission][dev.brahmkshatriya.echo.manifest.EchoCrossExtensionPermission]).
- * @property webSocket Allowed WebSocket (`ws://`/`wss://`) host patterns (exact hosts, `"*.domain"`, or `"*"`).
+ * @property webSocket Allowed WebSocket (`ws://`/`wss://`) target host patterns (exact hosts, `"*.domain"`, or `"*"`). Also enforced when connecting through an extension-configured Ktor proxy.
  * @property tcp Allowed raw TCP endpoint patterns (`"host:port"`, `"host:*"`, `"*.domain:port"`, `"host:8000-8999"`, `"*:port"`, or `"*"`).
  * @property udp Allowed raw UDP endpoint patterns (`"host:port"`, `"host:*"`, `"*.domain:port"`, `"host:5000-5999"`, `"*:port"`, or `"*"`).
+ * @property nativeDriver Whether this extension may launch and invoke its own bundled platform native driver (`artifacts.drivers`).
+ * @property files Whether this extension may access user-selected local files and folders via `EchoFiles`.
  */
 @Serializable
 public data class EchoExtensionPermissions(
     public val http: List<String> = emptyList(),
-    public val storage: Boolean = false,
-    public val credentials: Boolean = false,
     public val webView: List<String> = emptyList(),
     public val extensions: EchoCrossExtensionPermission = EchoCrossExtensionPermission(),
     public val webSocket: List<String> = emptyList(),
     public val tcp: List<String> = emptyList(),
     public val udp: List<String> = emptyList(),
+    public val nativeDriver: Boolean = false,
+    public val files: Boolean = false,
 )
 
 /**
@@ -388,7 +357,7 @@ public fun canonicalizeLinkRules(rules: Iterable<EchoLinkRule>): List<EchoLinkRu
  * @property description Short description shown in Echo's extension manager.
  * @property icon Optional archive-relative icon path (e.g., `"assets/icon.png"`).
  * @property tags Search/category tags shown in extension catalogs.
- * @property permissions Host-enforced sandbox permissions for Wasm extensions ([EchoExtensionPermissions][dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions]); unused by native extensions.
+ * @property permissions Host-enforced sandbox permissions for this extension ([EchoExtensionPermissions][dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions]).
  * @property adultContent Whether this extension can contain 18+ / adult content (`"no"`, `"maybe"`, or `"yes"`; defaults to [EchoAdultContent.No][dev.brahmkshatriya.echo.manifest.EchoAdultContent.No]).
  * @property links Declared URL/protocol rules ([EchoLinkRule][dev.brahmkshatriya.echo.manifest.EchoLinkRule]) supported by this extension.
  */
@@ -405,8 +374,7 @@ public data class EchoExtensionEntry(
 )
 
 /**
- * Root `manifest.json` model stored inside every Echo package archive (`.ewasm`, `.edll`, `.eso`,
- * `.edylib`, `.edex`, `.eapk`, or `.emjs`).
+ * Root `manifest.json` model stored inside every Echo package archive (`.ewasm`).
  *
  * Typically, generated automatically by Echo's `generateEchoManifest` Gradle task from the project's
  * `echoExtensionRepo { ... }` DSL configuration.
@@ -415,16 +383,15 @@ public data class EchoExtensionEntry(
  * @property packageId Unique reverse-DNS package identifier.
  * @property version Human-readable package version string (e.g., `"1.0.0"`).
  * @property versionCode Monotonically increasing integer version code for update comparison.
- * @property runtime Execution runtime kind ([EchoRuntimeKind][dev.brahmkshatriya.echo.manifest.EchoRuntimeKind]).
- * @property protocolVersion Bridge protocol version ([dev.brahmkshatriya.echo.protocol.ECHO_BRIDGE_PROTOCOL_VERSION], currently `1`).
+ * @property runtime Execution runtime kind ([EchoRuntimeKind.Wasm][dev.brahmkshatriya.echo.manifest.EchoRuntimeKind.Wasm]).
+ * @property protocolVersion Bridge protocol version ([dev.brahmkshatriya.echo.protocol.ECHO_BRIDGE_PROTOCOL_VERSION], currently `2`).
  * @property minEchoVersion Minimum compatible Echo host version (defaults to `"0.0.1"`).
  * @property sdkVersion Echo SDK version this package was built against (if recorded).
- * @property abiVersion Optional native ABI stamp (required when `runtime == EchoRuntimeKind.Native`).
+ * @property runtimeId Optional deterministic SHA-256 fingerprint of the shared Wasm runtime pack (`runtime.tsv` + runtime `.wasm` modules) this `.ewasm` binary links against. Used by Echo to load the matching cached or cloud-hosted runtime pack across SDK updates.
  * @property authors Package authors listed in Echo's info sheet.
  * @property repoUrl Optional source repository URL.
  * @property updateUrl Optional remote update/catalog URL.
  * @property license Optional SPDX license identifier or URL.
- * @property sharedPermissions Package-wide shared storage/credentials policy for Wasm extensions ([EchoSharedPermissions][dev.brahmkshatriya.echo.manifest.EchoSharedPermissions]); unused by native extensions.
  * @property artifacts Package binary artifacts and SHA-256 digests ([EchoArtifacts][dev.brahmkshatriya.echo.manifest.EchoArtifacts]).
  * @property extensions All extensions bundled inside this archive ([EchoExtensionEntry][dev.brahmkshatriya.echo.manifest.EchoExtensionEntry]).
  */
@@ -434,79 +401,24 @@ public data class EchoManifest(
     public val packageId: String,
     public val version: String,
     public val versionCode: Int,
-    public val runtime: EchoRuntimeKind,
-    public val protocolVersion: Int = 1,
+    public val runtime: EchoRuntimeKind = EchoRuntimeKind.Wasm,
+    public val protocolVersion: Int = ECHO_BRIDGE_PROTOCOL_VERSION,
     public val minEchoVersion: String = "0.0.1",
     public val sdkVersion: String? = null,
-    public val abiVersion: String? = null,
+    public val runtimeId: String? = null,
     public val authors: List<EchoAuthor> = emptyList(),
     public val repoUrl: String? = null,
     public val updateUrl: String? = null,
     public val license: String? = null,
-    public val sharedPermissions: EchoSharedPermissions = EchoSharedPermissions(),
     public val artifacts: EchoArtifacts = EchoArtifacts(),
     public val extensions: List<EchoExtensionEntry> = emptyList(),
 )
 
 /**
- * Platform-specific archive download descriptor used inside an [EchoCatalogPackage][dev.brahmkshatriya.echo.manifest.EchoCatalogPackage].
- *
- * @property url Download URL for the native package archive (`.edll`, `.eso`, `.edylib`, `.edex`, `.eapk`, or `.emjs`).
- * @property sha256 Hex SHA-256 checksum verified prior to installation.
- * @property signature Optional cryptographic signature.
- */
-@Serializable
-public data class EchoCatalogDownload(
-    public val url: String,
-    public val sha256: String,
-    public val signature: String? = null,
-)
-
-/**
- * Single repository catalog entry describing an installable Echo package (`.ewasm` or native `.edll`/`.eso`/`.edylib`/`.edex`/`.eapk`/`.emjs`).
- *
- * @property packageId Reverse-DNS package identifier matching [EchoManifest.packageId][dev.brahmkshatriya.echo.manifest.EchoManifest.packageId].
- * @property runtime Execution tier of the package.
- * @property version Display version string.
- * @property versionCode Integer version used for update checks.
- * @property abiVersion Native ABI stamp when [runtime][dev.brahmkshatriya.echo.manifest.EchoCatalogPackage.runtime] is [EchoRuntimeKind.Native][dev.brahmkshatriya.echo.manifest.EchoRuntimeKind.Native].
- * @property downloadUrl Primary download URL (for universal `.ewasm` archives).
- * @property sha256 Hex SHA-256 digest of [downloadUrl][dev.brahmkshatriya.echo.manifest.EchoCatalogPackage.downloadUrl].
- * @property downloads Optional platform-keyed download entries for native multi-target packages.
- * @property manifest Full embedded [EchoManifest][dev.brahmkshatriya.echo.manifest.EchoManifest] preview for catalog listings.
- */
-@Serializable
-public data class EchoCatalogPackage(
-    public val packageId: String,
-    public val runtime: EchoRuntimeKind,
-    public val version: String,
-    public val versionCode: Int,
-    public val abiVersion: String? = null,
-    public val downloadUrl: String? = null,
-    public val sha256: String? = null,
-    public val downloads: Map<String, EchoCatalogDownload> = emptyMap(),
-    public val manifest: EchoManifest,
-)
-
-/**
- * Extension repository catalog (`catalog.json`) listing installable Echo extension packages.
- *
- * @property schemaVersion Catalog schema version (`1`).
- * @property name Human-readable repository display name.
- * @property packages Packages offered by this repository.
- */
-@Serializable
-public data class EchoCatalog(
-    public val schemaVersion: Int = 1,
-    public val name: String,
-    public val packages: List<EchoCatalogPackage> = emptyList(),
-)
-
-/**
  * Lightweight extension entry inside a simple [EchoExtensionStore] JSON document.
  *
- * Unlike [EchoCatalogPackage], this format does not require embedding a full [EchoManifest] so
- * community extension stores can be authored and updated by hand or CI using a minimal JSON schema.
+ * Used for store listings and update checks; the package's bundled [EchoManifest] remains the
+ * source of truth once installed.
  *
  * @property id Unique extension identifier.
  * @property packageId Optional package identifier; falls back to [id] when omitted.
@@ -514,15 +426,13 @@ public data class EchoCatalog(
  * @property version Version string advertised by the store and used for store update checks.
  * @property versionCode Optional monotonically increasing integer version code.
  * @property description Short description of the extension.
- * @property runtime Optional target runtime kind (`wasm` when omitted).
- * @property abiVersion Optional native ABI stamp when [runtime] is [EchoRuntimeKind.Native].
+ * @property runtime Optional target runtime kind (`wasm`).
  * @property icon Optional icon URL.
  * @property author Optional author or maintainer display name.
  * @property category Optional category (`"content"`, `"tracker"`, `"lyrics"`, or `"others"`).
  * @property tags Optional search/category tags.
  * @property adultContent Whether this extension can contain 18+ / adult content (`"no"`, `"maybe"`, or `"yes"`; defaults to [EchoAdultContent.No][dev.brahmkshatriya.echo.manifest.EchoAdultContent.No]).
- * @property downloadUrl Direct package archive URL (e.g., `.ewasm` or platform archive).
- * @property downloads Optional platform-keyed package download URLs (e.g., `"linux"`, `"android"`).
+ * @property downloadUrl Direct `.ewasm` package archive URL.
  * @property sha256 Optional hex SHA-256 digest of [downloadUrl].
  * @property repoUrl Optional source repository URL.
  * @property updateUrl Optional release/update URL fallback when [downloadUrl] is omitted.
@@ -536,13 +446,11 @@ public data class EchoStoreExtension(
     public val versionCode: Int? = null,
     public val description: String? = null,
     public val runtime: EchoRuntimeKind = EchoRuntimeKind.Wasm,
-    public val abiVersion: String? = null,
     public val icon: String? = null,
     public val author: String? = null,
     public val category: String? = null,
     public val tags: List<String> = emptyList(),
     public val downloadUrl: String? = null,
-    public val downloads: Map<String, String> = emptyMap(),
     public val sha256: String? = null,
     public val repoUrl: String? = null,
     public val updateUrl: String? = null,

@@ -130,6 +130,7 @@ private class ExtensionSourceScanner(
     private val pendingAnnotations = mutableListOf<ParsedAnnotation>()
     private val pendingModifiers = linkedSetOf<String>()
     private val results = mutableListOf<ScannedExtensionDeclaration>()
+    private val constStringValues: Map<String, String> = collectTopLevelStringConstants(tokens)
 
     fun scan(): List<ScannedExtensionDeclaration> {
         while (index < tokens.size) {
@@ -630,15 +631,91 @@ private class ExtensionSourceScanner(
         if (expr.isEmpty()) {
             throw GradleException("@Extension id in $filePath must be a string literal")
         }
-        val literal = expr.singleOrNull() as? Token.StringLiteral
-            ?: throw GradleException(
-                "@Extension id in $filePath must be a constant string literal, found '${expr.joinToString("") { it.describe() }}'",
-            )
-        if (literal.hasInterpolation) {
-            throw GradleException("@Extension id in $filePath cannot use string interpolation")
+        val single = expr.singleOrNull()
+        if (single is Token.StringLiteral) {
+            if (single.hasInterpolation) {
+                throw GradleException("@Extension id in $filePath cannot use string interpolation")
+            }
+            return single.value.ifBlank { defaultName }
         }
-        return literal.value.ifBlank { defaultName }
+        if (single is Token.Ident) {
+            val resolved = constStringValues[single.name]
+            if (resolved != null) {
+                return resolved.ifBlank { defaultName }
+            }
+        }
+        throw GradleException(
+            "@Extension id in $filePath must be a constant string literal or top-level const val in the same file, " +
+                "found '${expr.joinToString("") { it.describe() }}'",
+        )
     }
+}
+
+private fun collectTopLevelStringConstants(tokens: List<Token>): Map<String, String> {
+    val result = linkedMapOf<String, String>()
+    var i = 0
+    var depth = 0
+    var sawConst = false
+    while (i < tokens.size) {
+        val tok = tokens[i]
+        when {
+            tok == Token.Symbol('{') -> {
+                depth++
+                sawConst = false
+                i++
+            }
+            tok == Token.Symbol('}') -> {
+                if (depth > 0) depth--
+                sawConst = false
+                i++
+            }
+            depth > 0 -> i++
+            tok === Token.Newline || tok == Token.Symbol(';') -> {
+                i++
+            }
+            tok is Token.Ident && !tok.isBackticked && tok.name == "const" -> {
+                sawConst = true
+                i++
+            }
+            tok is Token.Ident && !tok.isBackticked && tok.name == "val" && sawConst -> {
+                sawConst = false
+                i = parseTopLevelConstString(tokens, i + 1, result)
+            }
+            tok is Token.Ident && !tok.isBackticked && tok.name in EchoExtensionScanner.DECLARATION_MODIFIERS -> {
+                i++
+            }
+            else -> {
+                sawConst = false
+                i++
+            }
+        }
+    }
+    return result
+}
+
+private fun parseTopLevelConstString(
+    tokens: List<Token>,
+    startIndex: Int,
+    out: MutableMap<String, String>,
+): Int {
+    var i = startIndex
+    while (i < tokens.size && tokens[i] === Token.Newline) i++
+    val nameTok = tokens.getOrNull(i) as? Token.Ident ?: return i + 1
+    i++
+    while (i < tokens.size && tokens[i] != Token.Symbol('=') && tokens[i] != Token.Symbol('{') && tokens[i] != Token.Symbol(';')) {
+        i++
+    }
+    if (tokens.getOrNull(i) != Token.Symbol('=')) return i
+    i++
+    while (i < tokens.size && tokens[i] === Token.Newline) i++
+    val lit = tokens.getOrNull(i) as? Token.StringLiteral
+    if (lit != null && !lit.hasInterpolation) {
+        val afterLit = tokens.getOrNull(i + 1)
+        if (afterLit == null || afterLit === Token.Newline || afterLit == Token.Symbol(';')) {
+            out[nameTok.name] = lit.value
+        }
+    }
+    return i + 1
 }
 
 private data class ParsedAnnotation(

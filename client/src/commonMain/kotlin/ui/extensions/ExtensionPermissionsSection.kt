@@ -258,7 +258,6 @@ private fun PermissionsCollapsibleCard(
     onOpenAddPattern: (PermissionPatternCategory) -> Unit,
 ) {
     val declared = extension.entry.permissions
-    val declaredShared = extension.manifest.sharedPermissions
     val policy = extension.permissionPolicy
     val installedWasmIds = remember(otherWasmExtensions) {
         otherWasmExtensions.mapTo(hashSetOf()) { it.id }
@@ -267,11 +266,9 @@ private fun PermissionsCollapsibleCard(
         it.declaredPatterns(declared).isNotEmpty()
     }
     val totalCount = patternCategories.size +
-        (if (declared.storage) 1 else 0) +
-        (if (declared.credentials) 1 else 0) +
-        (if (declared.extensions.enabled) 1 else 0) +
-        (if (declaredShared.storage) 1 else 0) +
-        (if (declaredShared.credentials) 1 else 0)
+        (if (declared.files) 1 else 0) +
+        (if (declared.nativeDriver) 1 else 0) +
+        (if (declared.extensions.enabled) 1 else 0)
     val crossBlocked = declared.extensions.enabled && (
         !policy.extensions.enabled ||
             isCrossExtensionNoneAllowed(declared.extensions.ids, policy.extensions, installedWasmIds)
@@ -279,11 +276,9 @@ private fun PermissionsCollapsibleCard(
     val blockedCount = patternCategories.count { category ->
         isPatternCategoryBlocked(category, category.declaredPatterns(declared), category.policyOf(policy))
     } +
-        (if (declared.storage && !policy.storage) 1 else 0) +
-        (if (declared.credentials && !policy.credentials) 1 else 0) +
-        (if (crossBlocked) 1 else 0) +
-        (if (declaredShared.storage && !policy.sharedStorage) 1 else 0) +
-        (if (declaredShared.credentials && !policy.sharedCredentials) 1 else 0)
+        (if (declared.files && !policy.files) 1 else 0) +
+        (if (declared.nativeDriver && !policy.nativeDriver) 1 else 0) +
+        (if (crossBlocked) 1 else 0)
     val isCustomized = !policy.isDefault
     val summaryText = when {
         totalCount == 0 -> "No permissions requested"
@@ -350,7 +345,6 @@ private fun PermissionsExpandedContent(
     onOpenAddPattern: (PermissionPatternCategory) -> Unit,
 ) {
     val declared = extension.entry.permissions
-    val declaredShared = extension.manifest.sharedPermissions
     val policy = extension.permissionPolicy
 
     patternCategories.forEach { category ->
@@ -376,25 +370,35 @@ private fun PermissionsExpandedContent(
         )
     }
 
-    if (declared.storage) {
+    if (declared.files) {
         HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.5f))
-        PermissionSwitchRow(
-            title = "Local storage",
-            summary = if (policy.storage) "Read and write private extension files" else "Blocked",
-            revoked = !policy.storage,
-            checked = policy.storage,
-            onCheckedChange = { checked -> onUpdatePolicy { it.copy(storage = checked) } },
+        EchoSwitchSettingRow(
+            title = "Local folders",
+            summary = if (policy.files) {
+                "Allowed to read user-selected music/media folders on this device"
+            } else {
+                "Blocked from accessing local folders"
+            },
+            summaryColor = if (!policy.files) colorScheme.error else colorScheme.onSurfaceVariant,
+            checked = policy.files,
+            onCheckedChange = { checked -> onUpdatePolicy { it.copy(files = checked) } },
+            switchColors = extensionSecondarySwitchColors(),
         )
     }
 
-    if (declared.credentials) {
+    if (declared.nativeDriver) {
         HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.5f))
-        PermissionSwitchRow(
-            title = "Credential vault",
-            summary = if (policy.credentials) "Store and bind encrypted tokens" else "Blocked",
-            revoked = !policy.credentials,
-            checked = policy.credentials,
-            onCheckedChange = { checked -> onUpdatePolicy { it.copy(credentials = checked) } },
+        EchoSwitchSettingRow(
+            title = "Platform native driver",
+            summary = if (policy.nativeDriver) {
+                "Runs bundled native code outside the Wasm sandbox. Only allow for trusted extensions."
+            } else {
+                "Blocked from running bundled native code"
+            },
+            summaryColor = if (!policy.nativeDriver) colorScheme.error else colorScheme.onSurfaceVariant,
+            checked = policy.nativeDriver,
+            onCheckedChange = { checked -> onUpdatePolicy { it.copy(nativeDriver = checked) } },
+            switchColors = extensionSecondarySwitchColors(),
         )
     }
 
@@ -410,36 +414,6 @@ private fun PermissionsExpandedContent(
             onUpdateCrossPolicy = { transform ->
                 onUpdatePolicy { current -> current.copy(extensions = transform(current.extensions)) }
             },
-        )
-    }
-
-    if (declaredShared.storage) {
-        HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.5f))
-        PermissionSwitchRow(
-            title = "Shared package storage",
-            summary = if (policy.sharedStorage) {
-                "Shared across extensions in package · reloads"
-            } else {
-                "Blocked · reloads"
-            },
-            revoked = !policy.sharedStorage,
-            checked = policy.sharedStorage,
-            onCheckedChange = { checked -> onUpdatePolicy { it.copy(sharedStorage = checked) } },
-        )
-    }
-
-    if (declaredShared.credentials) {
-        HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.5f))
-        PermissionSwitchRow(
-            title = "Shared package credentials",
-            summary = if (policy.sharedCredentials) {
-                "Shared across extensions in package · reloads"
-            } else {
-                "Blocked · reloads"
-            },
-            revoked = !policy.sharedCredentials,
-            checked = policy.sharedCredentials,
-            onCheckedChange = { checked -> onUpdatePolicy { it.copy(sharedCredentials = checked) } },
         )
     }
 
@@ -474,24 +448,6 @@ private fun removeCategoryCustomPattern(
     val nextCustom = catPolicy.custom.filterNot { category.normalizePattern(it) == normalizedKey }
     val nextDenied = catPolicy.denied.filterNot { category.normalizePattern(it) == normalizedKey }.toSet()
     return policy.withPatternPolicy(category, catPolicy.copy(custom = nextCustom, denied = nextDenied))
-}
-
-@Composable
-private fun PermissionSwitchRow(
-    title: String,
-    summary: String,
-    revoked: Boolean,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    EchoSwitchSettingRow(
-        title = title,
-        summary = summary,
-        summaryColor = if (revoked) colorScheme.error else colorScheme.onSurfaceVariant,
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        switchColors = extensionSecondarySwitchColors(),
-    )
 }
 
 @Composable

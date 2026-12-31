@@ -86,7 +86,7 @@ private class EchoWasmTestFramework(
     private val javaExecutable: Provider<String>,
     private val runnerClasspath: FileCollection,
 ) : KotlinJsTestFramework by delegate {
-    override val settingsState: String = "EchoWasmtimeRunner:${delegate.settingsState}"
+    override val settingsState: String = "EchoNanoWasmRunner:${delegate.settingsState}"
 
     override val executable: Provider<String> = javaExecutable
 
@@ -103,6 +103,11 @@ private class EchoWasmTestFramework(
 
         val compiledFile = task.inputFileProperty.get().asFile
         val compiledPath = compiledFile.absolutePath
+        val wasmFile = if (compiledFile.name.endsWith(".mjs", ignoreCase = true)) {
+            File(compiledFile.parentFile, compiledFile.name.removeSuffix(".mjs") + ".wasm")
+        } else {
+            compiledFile
+        }
         val extraCliArgs = baseSpec.processArgs
             .dropWhile { it != compiledPath }
             .drop(1)
@@ -112,7 +117,7 @@ private class EchoWasmTestFramework(
             add("-cp")
             add(cp)
             add("dev.brahmkshatriya.echo.host.EchoWasmTestRunnerMain")
-            add(compiledPath)
+            add(wasmFile.absolutePath)
             addAll(extraCliArgs)
         }
         launchOpts.executable.set(javaExecutable)

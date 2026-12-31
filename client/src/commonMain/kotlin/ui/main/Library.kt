@@ -3,13 +3,15 @@ package dev.brahmkshatriya.echo.app.ui.main
 import androidx.compose.runtime.Composable
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.playback.QueueMainTab
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
 import dev.brahmkshatriya.echo.app.ui.appShellViewModel
 import dev.brahmkshatriya.echo.models.Capability
 
 @Composable
 fun Library() {
     val extensionComponent = LocalExtensionComponent.current
-    val viewModel = appShellViewModel(key = "library") { LibraryViewModel(extensionComponent) }
+    val uiSessionStore = LocalUiSessionStore.current
+    val viewModel = appShellViewModel(key = "library") { LibraryViewModel(extensionComponent, uiSessionStore) }
 
     MainExtensionFeedScreen(
         viewModel = viewModel,

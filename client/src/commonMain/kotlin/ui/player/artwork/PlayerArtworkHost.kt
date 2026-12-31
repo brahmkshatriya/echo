@@ -45,15 +45,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.skydoves.landscapist.core.scheduler.DecodePriority
+import dev.brahmkshatriya.echo.app.platform.artwork
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.MediaKind
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
-import dev.brahmkshatriya.echo.app.ui.components.LocalMultiPaneAnimationTracker
-import dev.brahmkshatriya.echo.app.ui.components.MultiPaneAnimationTracker
 import kotlinx.coroutines.CancellationException
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
 import dev.brahmkshatriya.echo.app.ui.player.PlayerItemHost
+import dev.brahmkshatriya.echo.app.ui.components.LocalArtworkRevisionProvider
 import dev.brahmkshatriya.echo.app.ui.theme.LocalAppColorScheme
 import dev.brahmkshatriya.echo.app.ui.theme.LocalAppTargetColorScheme
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSongItemTheme
@@ -178,6 +178,8 @@ fun rememberPlayerArtwork(
     var retainedModel by remember(store) { mutableStateOf<String?>(null) }
     var retainedPrepared by remember(store) { mutableStateOf<PreparedPlayerArtwork?>(null) }
     var failedModel by remember(store) { mutableStateOf<String?>(null) }
+    val isLocalFile = model?.startsWith("file://", ignoreCase = true) == true
+    val retryRevision = if (isLocalFile && failedModel == model) LocalArtworkRevisionProvider.current() else 0L
     DisposableEffect(store, model) {
         if (model != null) store.retain(model)
         onDispose { if (model != null) store.release(model) }
@@ -191,6 +193,7 @@ fun rememberPlayerArtwork(
         surfaceScheme,
         generateTheme,
         prepareFluidBackground,
+        retryRevision,
     ) {
         if (model == null || preview) {
             failedModel = null
@@ -263,7 +266,6 @@ fun PlayerArtworkHost(
     listScrollProgress: () -> Float = { 0f },
     queueOriginProgress: Float = 0f,
     backgroundActive: Boolean = true,
-    backgroundTransitionActive: () -> Boolean = { false },
     content: @Composable () -> Unit,
 ) {
     val appScheme = LocalAppColorScheme.current ?: colorScheme
@@ -281,7 +283,7 @@ fun PlayerArtworkHost(
     val fluidArtwork = if (dark) prepared?.fluidBitmap else prepared?.lightFluidBitmap
     val theme = prepared?.takeIf { useArtworkColors && it.bitmap != null }?.themes
         ?.get(ArtworkThemeKey(dark, surfaceScheme))
-    val normalizeAppContainer = !useArtworkColors || themeMode == SongItemTheme.Shader
+    val normalizeAppContainer = !useArtworkColors || themeMode != SongItemTheme.Surface
     val scheme =
         remember(theme?.scheme, appTargetScheme, normalizeAppContainer, amoled, dark, themeMode) {
             val artworkScheme = theme?.scheme
@@ -300,7 +302,6 @@ fun PlayerArtworkHost(
         }
     val favouriteAccent = theme?.favouriteAccent ?: appScheme.tertiary
     val sheet = LocalPlayerSheet.current
-    val multiPaneAnimationTracker = LocalMultiPaneAnimationTracker.current
     // Choose motion when the palette changes, not when the sheet moves. Recreating the
     // displayed ColorScheme on every open/close invalidates all themed player controls.
     val animateArtworkColors = remember(scheme, sheet) {
@@ -356,8 +357,6 @@ fun PlayerArtworkHost(
                 fluidArtwork = fluidArtwork,
                 useArtworkColors = useArtworkColors,
                 sheet = sheet,
-                multiPaneAnimationTracker = multiPaneAnimationTracker,
-                backgroundTransitionActive = backgroundTransitionActive,
             )
         }
     } else null
@@ -368,8 +367,13 @@ fun PlayerArtworkHost(
         LocalPlayerFavouriteAccent provides favouriteAccent,
     ) {
         MaterialExpressiveTheme(displayedScheme) {
+            val hostBackgroundColor = when {
+                !coloredBackground -> null
+                themeMode == SongItemTheme.Shader -> baseDisplayedScheme.surface
+                else -> playerItemBackgroundColor
+            }
             PlayerItemHost(
-                backgroundColor = if (coloredBackground) playerItemBackgroundColor else null,
+                backgroundColor = hostBackgroundColor,
                 outlineColor =
                     if (coloredBackground && themeMode != SongItemTheme.Surface)
                         colorScheme.primary.copy(alpha = 0.1f) else null,
@@ -386,8 +390,6 @@ private fun PlayerArtworkShaderBackground(
     fluidArtwork: ImageBitmap?,
     useArtworkColors: Boolean,
     sheet: BetterSheet?,
-    multiPaneAnimationTracker: MultiPaneAnimationTracker?,
-    backgroundTransitionActive: () -> Boolean,
 ) {
     val collapsedOnly = remember(sheet) {
         derivedStateOf { (sheet?.progressState?.value ?: 1f) <= 0.01f }
@@ -407,16 +409,6 @@ private fun PlayerArtworkShaderBackground(
         colorScheme = colorScheme,
         artwork = fluidArtwork,
         useArtworkColors = useArtworkColors,
-        lowFrameRate = { (sheet?.progressState?.value ?: 1f) <= 0.01f },
-        transitionActive = {
-            val progress = sheet?.progressState?.value ?: 1f
-            sheet?.isAnimationRunning == true ||
-                (progress > 0f && progress < 1f) ||
-                (progress < 0f && progress > -1f) ||
-                (sheet?.backProgressState?.floatValue ?: 0f) > 0f ||
-                multiPaneAnimationTracker?.isAnimating == true ||
-                backgroundTransitionActive()
-        },
         visibleHeight = visibleHeight,
     )
 }

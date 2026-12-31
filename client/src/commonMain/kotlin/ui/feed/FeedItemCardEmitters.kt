@@ -8,21 +8,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.brahmkshatriya.echo.app.extensions.ComposableFeedItem
-import dev.brahmkshatriya.echo.app.extensions.FeedItemScope
+import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
-import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupScope
+import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionFeedCustomBlock
+import dev.brahmkshatriya.echo.app.ui.extensions.LocalOpenExtensionCustomScreen
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.MediaItem
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Track
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun <T> WeightedGridRow(
@@ -56,11 +57,16 @@ internal fun <T> WeightedGridRow(
 internal fun isVideoFeedTrack(item: MediaItem, suppressVideoCards: Boolean): Boolean =
     !suppressVideoCards &&
         item is Track &&
-        (item.type == Track.Type.Video || item.type == Track.Type.HorizontalVideo)
+        (
+            item.type == Track.Type.Video ||
+                item.type == Track.Type.HorizontalVideo ||
+                item.type == Track.Type.Movie ||
+                item.type == Track.Type.Episode
+            )
 
 internal fun isPureNonTrackMediaRun(items: List<FeedItem>, startIndex: Int, endExclusive: Int): Boolean {
     for (i in startIndex until endExclusive) {
-        if ((items[i] as StandardFeedItem.Media).item is Track) return false
+        if ((items[i] as FeedItem.Media).item is Track) return false
     }
     return true
 }
@@ -74,7 +80,7 @@ internal fun computeWideTrackRowColumns(
     var hasPlays = false
     var hasDuration = false
     for (i in startIndex until endExclusive) {
-        val track = (items[i] as StandardFeedItem.Media).item as? Track ?: continue
+        val track = (items[i] as FeedItem.Media).item as? Track ?: continue
         if (!track.album?.title.isNullOrBlank()) hasAlbum = true
         if ((track.plays ?: 0L) > 0L) hasPlays = true
         if ((track.durationMs ?: 0L) > 0L) hasDuration = true
@@ -109,7 +115,7 @@ internal fun MaterialGroupScope.emitMediaGridRun(
         val rowStartOffset = rowStart
         val rowEnd = minOf(rowStart + columns, endExclusive)
         val rowItems = List(rowEnd - rowStart) { offset ->
-            items[rowStart + offset] as StandardFeedItem.Media
+            items[rowStart + offset] as FeedItem.Media
         }
         val firstRow = rowStart == startIndex
         val lastRow = rowEnd >= endExclusive
@@ -151,7 +157,7 @@ internal fun MaterialGroupScope.emitMediaGridRun(
 
 @Composable
 private fun FeedMediaGridRow(
-    rowItems: List<StandardFeedItem.Media>,
+    rowItems: List<FeedItem.Media>,
     rowStartIndex: Int,
     columns: Int,
     isVideo: Boolean,
@@ -222,7 +228,7 @@ internal fun MaterialGroupScope.emitCategoryGridRun(
     while (rowStart < endExclusive) {
         val rowEnd = minOf(rowStart + columns, endExclusive)
         val rowItems = List(rowEnd - rowStart) { offset ->
-            items[rowStart + offset] as StandardFeedItem.Category
+            items[rowStart + offset] as FeedItem.Category
         }
         val firstRow = rowStart == startIndex
         val rowTopPad = if (firstRow && suppressTopPadding) 0.dp else 4.dp
@@ -247,7 +253,7 @@ internal fun MaterialGroupScope.emitCategoryGridRun(
 
 @Composable
 private fun FeedCategoryGridRow(
-    rowItems: List<StandardFeedItem.Category>,
+    rowItems: List<FeedItem.Category>,
     columns: Int,
     topPadding: Dp,
     extensionPackageId: String?,
@@ -285,9 +291,10 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
     session: PlayerSession,
     actions: FeedActions,
     wideTrackColumns: WideTrackRowColumns? = null,
+    onRefreshFeed: (() -> Unit)? = null,
 ) {
     when (feedItem) {
-        is StandardFeedItem.Media -> animatedFeedCard(
+        is FeedItem.Media -> animatedFeedCard(
             key = animation.keys.next("$keyPrefix:${feedItem.id}"),
             contentType = "media-${feedItem.item::class.simpleName}",
             layout = layout,
@@ -300,7 +307,6 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
                 trackIndex = trackIndexByItemIndex?.getOrNull(index)?.takeIf { it >= 0 },
                 numberedMediaRows = numberedMediaRows,
                 suppressVideoCards = suppressVideoCards,
-                suppressTopPadding = suppressTopPadding,
                 wideTrackColumns = wideTrackColumns,
                 extensionId = extensionId,
                 extensionPackageId = extensionPackageId,
@@ -308,7 +314,7 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
                 actions = actions,
             )
         }
-        is StandardFeedItem.Header -> animatedFeedCard(
+        is FeedItem.Header -> animatedFeedCard(
             key = animation.keys.next("$keyPrefix:hdr:${feedItem.id}"),
             contentType = "header",
             layout = layout,
@@ -320,7 +326,7 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
                 topPadding = if (suppressTopPadding) 0.dp else 12.dp,
             )
         }
-        is StandardFeedItem.Category -> emitCategoryFeedCard(
+        is FeedItem.Category -> emitCategoryFeedCard(
             keyPrefix = keyPrefix,
             category = feedItem,
             layout = layout,
@@ -329,7 +335,7 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
             extensionPackageId = extensionPackageId,
             actions = actions,
         )
-        is StandardFeedItem.Section -> emitSectionFeedCards(
+        is FeedItem.Section -> emitSectionFeedCards(
             keyPrefix = keyPrefix,
             section = feedItem,
             layout = layout,
@@ -340,7 +346,7 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
             session = session,
             actions = actions,
         )
-        is StandardFeedItem.TrackList -> emitTrackListFeedCards(
+        is FeedItem.TrackList -> emitTrackListFeedCards(
             keyPrefix = keyPrefix,
             shelf = feedItem,
             layout = layout,
@@ -351,7 +357,7 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
             session = session,
             actions = actions,
         )
-        is StandardFeedItem.Categories -> emitCategoriesFeedCards(
+        is FeedItem.Categories -> emitCategoriesFeedCards(
             keyPrefix = keyPrefix,
             shelf = feedItem,
             layout = layout,
@@ -360,21 +366,82 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
             extensionPackageId = extensionPackageId,
             actions = actions,
         )
-        is ComposableFeedItem -> animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:custom:${feedItem.id}"),
-            contentType = feedItem.contentType,
+        is FeedItem.Custom -> emitCustomFeedCard(
+            keyPrefix = keyPrefix,
+            item = feedItem,
             layout = layout,
             animation = animation,
-        ) {
-            RenderComposableFeedItem(item = feedItem, actions = actions)
-        }
-        else -> Unit
+            suppressTopPadding = suppressTopPadding,
+            extensionId = extensionId,
+            onRefreshFeed = onRefreshFeed,
+        )
     }
+}
+
+private fun MaterialGroupScope.emitCustomFeedCard(
+    keyPrefix: String,
+    item: FeedItem.Custom,
+    layout: FeedListLayoutContext,
+    animation: FeedCardAnimationContext,
+    suppressTopPadding: Boolean,
+    extensionId: String,
+    onRefreshFeed: (() -> Unit)?,
+) {
+    animatedFeedCard(
+        key = animation.keys.next("$keyPrefix:custom:${item.id}"),
+        contentType = "custom",
+        layout = layout,
+        animation = animation,
+    ) {
+        RenderCustomFeedItem(
+            extensionId = extensionId,
+            item = item,
+            topPadding = if (suppressTopPadding) 0.dp else 8.dp,
+            onRefreshFeed = onRefreshFeed,
+        )
+    }
+}
+
+@Composable
+private fun RenderCustomFeedItem(
+    extensionId: String,
+    item: FeedItem.Custom,
+    topPadding: Dp,
+    onRefreshFeed: (() -> Unit)?,
+) {
+    val extensionComponent = LocalExtensionComponent.current
+    val extension = extensionComponent.get(extensionId) ?: return
+    val snackbarHostState = LocalSnackbarHostState.current
+    val openCustomScreen = LocalOpenExtensionCustomScreen.current
+    val scope = rememberCoroutineScope()
+    ExtensionFeedCustomBlock(
+        extension = extension,
+        item = item,
+        extensionComponent = extensionComponent,
+        onMessage = { message ->
+            scope.launch {
+                snackbarHostState?.currentSnackbarData?.dismiss()
+                snackbarHostState?.showSnackbar(message)
+            }
+        },
+        onRefreshFeed = onRefreshFeed,
+        onNavigateToScreen = openCustomScreen?.let { open ->
+            { screenId, payload -> open(extension.id, screenId, payload, null) }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = FeedCardHorizontalPadding,
+                end = FeedCardHorizontalPadding,
+                top = topPadding,
+                bottom = 8.dp,
+            ),
+    )
 }
 
 private fun MaterialGroupScope.emitCategoryFeedCard(
     keyPrefix: String,
-    category: StandardFeedItem.Category,
+    category: FeedItem.Category,
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
     suppressTopPadding: Boolean,
@@ -421,7 +488,7 @@ private fun MaterialGroupScope.emitCategoryFeedCard(
 
 private fun MaterialGroupScope.emitSectionFeedCards(
     keyPrefix: String,
-    section: StandardFeedItem.Section,
+    section: FeedItem.Section,
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
     suppressTopPadding: Boolean,
@@ -440,7 +507,7 @@ private fun MaterialGroupScope.emitSectionFeedCards(
         { actions.onFeedMore(ref, section.title, section.subtitle) }
     }
 
-    if (section.layout == StandardFeedItem.Layout.Horizontal || section.items.isEmpty()) {
+    if (section.layout == FeedItem.Layout.Horizontal || section.items.isEmpty()) {
         animatedFeedCard(
             key = animation.keys.next("$keyPrefix:sec:${section.id}"),
             contentType = "section-horizontal",
@@ -487,11 +554,8 @@ private fun MaterialGroupScope.emitSectionFeedCards(
         }
     }
     val columns = layout.sectionGridColumns.coerceAtLeast(1)
-    val sectionTracks = section.items.filterIsInstance<Track>()
-    val sectionTrackIndices = buildTrackIndicesForMediaItems(section.items)
     var rowStart = 0
     while (rowStart < section.items.size) {
-        val rowStartOffset = rowStart
         val rowEnd = minOf(rowStart + columns, section.items.size)
         val rowItems = section.items.subList(rowStart, rowEnd)
         val isFirstRow = rowStart == 0
@@ -508,9 +572,7 @@ private fun MaterialGroupScope.emitSectionFeedCards(
                 startNumber = null,
                 topPadding = if (isFirstRow && !hasHeader && suppressTopPadding) 0.dp else if (isFirstRow) 4.dp else 3.dp,
                 bottomPadding = if (isLastRow) 8.dp else 3.dp,
-                queueTracks = sectionTracks.takeIf { it.isNotEmpty() },
-                trackIndices = sectionTrackIndices,
-                rowStartIndex = rowStartOffset,
+                queueTracks = null,
                 queueTitle = section.title,
                 shelfMore = section.more,
                 extensionId = extensionId,
@@ -525,7 +587,7 @@ private fun MaterialGroupScope.emitSectionFeedCards(
 
 private fun MaterialGroupScope.emitTrackListFeedCards(
     keyPrefix: String,
-    shelf: StandardFeedItem.TrackList,
+    shelf: FeedItem.TrackList,
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
     suppressTopPadding: Boolean,
@@ -538,7 +600,7 @@ private fun MaterialGroupScope.emitTrackListFeedCards(
     if (!hasHeader && shelf.tracks.isEmpty()) return
     val headerTopPadding = if (suppressTopPadding) 0.dp else 12.dp
 
-    if (shelf.layout == StandardFeedItem.Layout.Horizontal || shelf.tracks.isEmpty()) {
+    if (shelf.layout == FeedItem.Layout.Horizontal || shelf.tracks.isEmpty()) {
         animatedFeedCard(
             key = animation.keys.next("$keyPrefix:tl:${shelf.id}"),
             contentType = "tracklist-horizontal",
@@ -626,7 +688,6 @@ private fun MaterialGroupScope.emitTrackListFeedCards(
                 extensionPackageId = extensionPackageId,
                 isPlaying = isItemCurrentlyPlaying(session, extensionId, track),
                 number = trackIdx + 1,
-                topPadding = if (!hasHeader && suppressTopPadding && trackIdx == 0) 0.dp else 8.dp,
                 onClick = { actions.clickItem(track, shelf.tracks, trackIdx, shelf.title, shelf.more) },
                 onMoreClick = { actions.onItemMore(track) },
             )
@@ -648,8 +709,6 @@ private fun ShelfCompactGridRow(
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
-    trackIndices: IntArray? = null,
-    rowStartIndex: Int = 0,
 ) {
     WeightedGridRow(
         rowItems = rowItems,
@@ -659,12 +718,8 @@ private fun ShelfCompactGridRow(
         verticalAlignment = Alignment.CenterVertically,
     ) { i, item ->
         val number = startNumber?.plus(i)
-        val trackIdx = if (item is Track && queueTracks != null) {
-            when {
-                startNumber != null -> (startNumber - 1) + i
-                trackIndices != null -> trackIndices.getOrNull(rowStartIndex + i)?.takeIf { it >= 0 }
-                else -> null
-            }
+        val trackIdx = if (item is Track && queueTracks != null && startNumber != null) {
+            (startNumber - 1) + i
         } else {
             null
         }
@@ -681,7 +736,7 @@ private fun ShelfCompactGridRow(
 
 @Composable
 private fun TrackListShelfHeader(
-    shelf: StandardFeedItem.TrackList,
+    shelf: FeedItem.TrackList,
     actions: FeedActions,
     topPadding: Dp = 12.dp,
 ) {
@@ -703,7 +758,7 @@ private fun TrackListShelfHeader(
 
 private fun MaterialGroupScope.emitCategoriesFeedCards(
     keyPrefix: String,
-    shelf: StandardFeedItem.Categories,
+    shelf: FeedItem.Categories,
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
     suppressTopPadding: Boolean,
@@ -720,7 +775,7 @@ private fun MaterialGroupScope.emitCategoriesFeedCards(
         { actions.onFeedMore(ref, shelf.title, shelf.subtitle) }
     }
 
-    if (shelf.layout == StandardFeedItem.Layout.Horizontal || shelf.categories.isEmpty()) {
+    if (shelf.layout == FeedItem.Layout.Horizontal || shelf.categories.isEmpty()) {
         animatedFeedCard(
             key = animation.keys.next("$keyPrefix:cats:${shelf.id}"),
             contentType = "categories-horizontal",
@@ -789,24 +844,6 @@ private fun MaterialGroupScope.emitCategoriesFeedCards(
 }
 
 @Composable
-private fun RenderComposableFeedItem(
-    item: ComposableFeedItem,
-    actions: FeedActions,
-) {
-    val playback = LocalPlaybackComponent.current
-    val scope = remember(playback, actions) {
-        object : FeedItemScope {
-            override val player: PlayerSession = playback.session
-            override fun play(track: Track) = actions.clickItem(track)
-            override fun open(item: MediaItem) = actions.onOpenMedia(item)
-            override fun openFeed(ref: FeedRef) = actions.openFeed(ref)
-            override fun navigate(route: String, args: Map<String, String>) = Unit
-        }
-    }
-    item.content(scope)
-}
-
-@Composable
 private fun RenderSingleMediaFeedItem(
     item: MediaItem,
     index: Int,
@@ -814,7 +851,6 @@ private fun RenderSingleMediaFeedItem(
     trackIndex: Int?,
     numberedMediaRows: Boolean,
     suppressVideoCards: Boolean,
-    suppressTopPadding: Boolean,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
@@ -830,7 +866,6 @@ private fun RenderSingleMediaFeedItem(
             track = item,
             extensionPackageId = extensionPackageId,
             isPlaying = isPlaying,
-            topPadding = if (suppressTopPadding) 0.dp else 12.dp,
             onClick = { actions.clickItem(item, trackQueueForRows, trackIdx) },
             onMoreClick = { actions.onItemMore(item) },
         )
@@ -843,7 +878,6 @@ private fun RenderSingleMediaFeedItem(
         extensionPackageId = extensionPackageId,
         isPlaying = isPlaying,
         number = rowNumber,
-        topPadding = if (suppressTopPadding) 0.dp else 8.dp,
         wideTrackColumns = wideTrackColumns,
         onClick = { actions.clickItem(item, trackQueueForRows, trackIdx) },
         onInlinePlayClick = if (item !is Track) {

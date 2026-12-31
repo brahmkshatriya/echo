@@ -1,8 +1,10 @@
 package dev.brahmkshatriya.echo.app.ui.extensions
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,20 +16,25 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxColors
 import androidx.compose.material3.CheckboxDefaults
@@ -41,12 +48,14 @@ import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -62,9 +71,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -78,10 +99,13 @@ import dev.brahmkshatriya.echo.app.ui.components.EchoSelectableOptionRow
 import dev.brahmkshatriya.echo.app.ui.components.EchoSheetHeader
 import dev.brahmkshatriya.echo.app.ui.components.EchoTextFieldLineHeightStyle
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
-import dev.brahmkshatriya.echo.app.ui.components.outlinedGroupItemShape
+import dev.brahmkshatriya.echo.app.ui.components.materialGroup
+import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import dev.brahmkshatriya.echo.models.Account
 import echo.client.generated.resources.Res
+import echo.client.generated.resources.ic_close
 import echo.client.generated.resources.ic_restart_alt
+import echo.client.generated.resources.ic_search_outline
 import echo.client.generated.resources.ic_visibility
 import echo.client.generated.resources.ic_visibility_off
 import kotlinx.coroutines.CoroutineScope
@@ -141,7 +165,160 @@ internal data class EchoChoiceOption<T>(
     val title: String,
     val subtitle: String? = null,
     val leadingContent: (@Composable () -> Unit)? = null,
+    val enabled: Boolean = true,
 )
+
+internal const val DEFAULT_CHOICE_SEARCH_THRESHOLD: Int = 8
+
+@Composable
+internal fun EchoInlineSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Search",
+    containerColor: Color = Color.Unspecified,
+    focusRequester: FocusRequester? = null,
+) {
+    val fieldState = rememberTextFieldState(initialText = query)
+    val latestQuery by rememberUpdatedState(query)
+    val latestOnQueryChange by rememberUpdatedState(onQueryChange)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.text.toString() }.collect { current ->
+            if (current != latestQuery) {
+                latestOnQueryChange(current)
+            }
+        }
+    }
+    LaunchedEffect(query) {
+        if (fieldState.text.toString() != query) {
+            fieldState.setTextAndPlaceCursorAtEnd(query)
+        }
+    }
+
+    val defaultSurfaceColor = LocalSurfaceColor.current.takeIf { it != Color.Unspecified } ?: colorScheme.surface
+    val resolvedContainerColor = containerColor.takeIf { it != Color.Unspecified } ?: defaultSurfaceColor
+    val outlineColor = colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val pillShape = SearchBarDefaults.inputFieldShape
+    val inputColors = SearchBarDefaults.inputFieldColors(
+        focusedContainerColor = resolvedContainerColor,
+        unfocusedContainerColor = resolvedContainerColor,
+        disabledContainerColor = resolvedContainerColor,
+    ).copy(
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+        disabledIndicatorColor = Color.Transparent,
+        errorIndicatorColor = Color.Transparent,
+    )
+    val clearAction: (@Composable () -> Unit)? = if (fieldState.text.isNotEmpty()) {
+        { EchoInlineSearchClearButton(onClick = { fieldState.clearText() }) }
+    } else {
+        null
+    }
+
+    TextField(
+        state = fieldState,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        shape = pillShape,
+        colors = inputColors,
+        textStyle = typography.bodyLarge.copy(lineHeightStyle = EchoTextFieldLineHeightStyle),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        onKeyboardAction = {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+        },
+        placeholder = {
+            Text(
+                text = placeholder,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingIcon = {
+            Box(
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_search_outline),
+                    contentDescription = placeholder,
+                )
+            }
+        },
+        trailingIcon = clearAction,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = SearchBarDefaults.InputFieldHeight)
+            .clip(pillShape)
+            .border(width = 1.dp, color = outlineColor, shape = pillShape)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onPreviewKeyEvent { event ->
+                if (event.key != Key.Escape || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (fieldState.text.isNotEmpty()) {
+                    fieldState.clearText()
+                } else {
+                    focusManager.clearFocus()
+                }
+                true
+            },
+    )
+}
+
+@Composable
+private fun EchoInlineSearchClearButton(onClick: () -> Unit) {
+    Box(modifier = Modifier.padding(end = 4.dp)) {
+        IconButton(
+            onClick = onClick,
+            shapes = IconButtonDefaults.shapes(),
+        ) {
+            Icon(
+                painter = painterResource(Res.drawable.ic_close),
+                contentDescription = "Clear search",
+            )
+        }
+    }
+}
+
+@Composable
+internal fun EchoSearchSheetHeader(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 12.dp),
+    content: (@Composable RowScope.() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        EchoInlineSearchField(
+            query = query,
+            onQueryChange = onQueryChange,
+            placeholder = placeholder,
+            containerColor = colorScheme.surfaceContainerHigh,
+            modifier = Modifier.weight(1f),
+        )
+        content?.invoke(this)
+        IconButton(
+            onClick = onDismiss,
+            shapes = IconButtonDefaults.shapes(),
+        ) {
+            Icon(
+                painter = painterResource(Res.drawable.ic_close),
+                contentDescription = "Close",
+            )
+        }
+    }
+}
 
 @Composable
 internal fun <T> EchoSingleChoiceSheet(
@@ -150,7 +327,10 @@ internal fun <T> EchoSingleChoiceSheet(
     selected: T?,
     onDismiss: () -> Unit,
     onSelect: (T) -> Unit,
+    searchable: Boolean? = null,
     emptyMessage: String? = null,
+    emptyActionLabel: String? = null,
+    onEmptyAction: (() -> Unit)? = null,
     rowMinHeight: Dp = 58.dp,
     rowContentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
 ) {
@@ -160,6 +340,20 @@ internal fun <T> EchoSingleChoiceSheet(
     )
     val dismiss = rememberSafeEchoSheetDismiss(sheetState = sheetState, onDismiss = onDismiss)
     var selectionCommitted by remember(title) { mutableStateOf(false) }
+    val showSearch = searchable ?: (options.size >= DEFAULT_CHOICE_SEARCH_THRESHOLD)
+    var searchQuery by remember(title) { mutableStateOf("") }
+    val filteredOptions = remember(options, searchQuery, showSearch) {
+        val needle = if (showSearch) searchQuery.trim() else ""
+        val indexed = options.withIndex().toList()
+        if (needle.isEmpty()) {
+            indexed
+        } else {
+            indexed.filter { [_, option] ->
+                option.title.contains(needle, ignoreCase = true) ||
+                    option.subtitle?.contains(needle, ignoreCase = true) == true
+            }
+        }
+    }
 
     val commitSelection: (T) -> Unit = { value ->
         if (!selectionCommitted) {
@@ -169,36 +363,98 @@ internal fun <T> EchoSingleChoiceSheet(
         }
     }
 
+    val handleEmptyAction: (() -> Unit)? = onEmptyAction?.let { action ->
+        {
+            dismiss()
+            action()
+        }
+    }
+
+    val showSearchBar = showSearch && options.isNotEmpty()
+    val searchPlaceholder = remember(title) {
+        title.takeIf { it.isNotBlank() }?.let { "Search ${it.lowercase()}" } ?: "Search"
+    }
+
     EchoModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 20.dp),
-        ) {
-            EchoSheetHeader(
-                title = title,
-                onDismiss = dismiss,
-                contentPadding = PaddingValues(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
-            )
-            if (options.isEmpty() && !emptyMessage.isNullOrBlank()) {
-                Text(
-                    text = emptyMessage,
-                    style = typography.bodyMedium,
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (showSearchBar) {
+                EchoSearchSheetHeader(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = searchPlaceholder,
+                    onDismiss = dismiss,
                 )
             } else {
-                EchoSingleChoiceOptionList(
-                    options = options,
-                    selected = selected,
-                    rowMinHeight = rowMinHeight,
-                    rowContentPadding = rowContentPadding,
-                    onSelect = commitSelection,
+                EchoSheetHeader(
+                    title = title,
+                    onDismiss = dismiss,
+                    contentPadding = PaddingValues(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
                 )
+            }
+            when {
+                options.isEmpty() && !emptyMessage.isNullOrBlank() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 20.dp),
+                    ) {
+                        EchoSingleChoiceEmptyState(
+                            message = emptyMessage,
+                            actionLabel = emptyActionLabel,
+                            onAction = handleEmptyAction,
+                        )
+                    }
+                }
+                filteredOptions.isEmpty() -> {
+                    Text(
+                        text = "No matching options",
+                        style = typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 36.dp),
+                    )
+                }
+                else -> {
+                    EchoSingleChoiceOptionList(
+                        options = filteredOptions,
+                        selected = selected,
+                        searchQuery = searchQuery,
+                        rowMinHeight = rowMinHeight,
+                        rowContentPadding = rowContentPadding,
+                        onSelect = commitSelection,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EchoSingleChoiceEmptyState(
+    message: String,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = message,
+            style = typography.bodyMedium,
+            color = colorScheme.onSurfaceVariant,
+        )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            Button(
+                onClick = onAction,
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text(actionLabel)
             }
         }
     }
@@ -206,30 +462,59 @@ internal fun <T> EchoSingleChoiceSheet(
 
 @Composable
 private fun <T> EchoSingleChoiceOptionList(
-    options: List<EchoChoiceOption<T>>,
+    options: List<IndexedValue<EchoChoiceOption<T>>>,
     selected: T?,
+    searchQuery: String,
     rowMinHeight: Dp,
     rowContentPadding: PaddingValues,
     onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = Modifier
+    val listState = rememberLazyListState()
+    LaunchedEffect(searchQuery) {
+        if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+            listState.scrollToItem(0)
+        }
+    }
+    val transparentCardColors = CardDefaults.cardColors(
+        containerColor = Color.Transparent,
+        contentColor = colorScheme.onSurface,
+    )
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val cardModifier = Modifier.padding(horizontal = 20.dp)
+    LazyColumn(
+        state = listState,
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
+            .padding(bottom = 20.dp)
             .selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(MaterialGroupDefaults.CardGap),
     ) {
-        options.forEachIndexed { index, option ->
-            EchoSelectableOptionRow(
-                title = option.title,
-                subtitle = option.subtitle,
-                selected = option.value == selected,
-                shape = outlinedGroupItemShape(index, options.size),
-                minHeight = rowMinHeight,
-                contentPadding = rowContentPadding,
-                leadingContent = option.leadingContent,
-                onClick = { onSelect(option.value) },
-            )
+        materialGroup(
+            lazyListState = listState,
+            roundedCornerRadius = MaterialGroupDefaults.OuterRadius,
+            gap = MaterialGroupDefaults.CardGap,
+        ) {
+            options.forEach { [originalIndex, option] ->
+                card(
+                    key = "choice-$originalIndex",
+                    contentType = "choice-option",
+                    colors = transparentCardColors,
+                    elevation = cardElevation,
+                    modifier = cardModifier,
+                ) {
+                    EchoSelectableOptionRow(
+                        title = option.title,
+                        subtitle = option.subtitle,
+                        selected = option.value == selected,
+                        shape = RectangleShape,
+                        minHeight = rowMinHeight,
+                        contentPadding = rowContentPadding,
+                        leadingContent = option.leadingContent,
+                        enabled = option.enabled,
+                        onClick = { if (option.enabled) onSelect(option.value) },
+                    )
+                }
+            }
         }
     }
 }
@@ -240,12 +525,14 @@ internal fun EchoSecretTextField(
     revealed: Boolean,
     onToggleReveal: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     label: String? = null,
     placeholder: String? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
 ) {
     OutlinedSecureTextField(
         state = state,
+        enabled = enabled,
         label = label?.let { text -> { Text(text) } },
         placeholder = placeholder?.let { hint -> { Text(hint) } },
         textStyle = typography.bodyLarge.copy(lineHeightStyle = EchoTextFieldLineHeightStyle),
@@ -254,6 +541,7 @@ internal fun EchoSecretTextField(
         trailingIcon = {
             IconButton(
                 onClick = onToggleReveal,
+                enabled = enabled,
                 shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(

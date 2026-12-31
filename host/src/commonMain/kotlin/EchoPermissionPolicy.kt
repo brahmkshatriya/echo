@@ -1,7 +1,6 @@
 package dev.brahmkshatriya.echo.host
 
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
-import dev.brahmkshatriya.echo.manifest.EchoSharedPermissions
 import kotlinx.serialization.Serializable
 
 /**
@@ -46,11 +45,9 @@ public data class EchoExtensionPermissionPolicy(
     public val webSocket: EchoPatternPermissionPolicy = EchoPatternPermissionPolicy(),
     public val tcp: EchoPatternPermissionPolicy = EchoPatternPermissionPolicy(),
     public val udp: EchoPatternPermissionPolicy = EchoPatternPermissionPolicy(),
-    public val storage: Boolean = true,
-    public val credentials: Boolean = true,
     public val extensions: EchoCrossExtensionPolicy = EchoCrossExtensionPolicy(),
-    public val sharedStorage: Boolean = true,
-    public val sharedCredentials: Boolean = true,
+    public val nativeDriver: Boolean = true,
+    public val files: Boolean = true,
 ) {
     public val isDefault: Boolean
         get() = http.isDefault &&
@@ -58,11 +55,9 @@ public data class EchoExtensionPermissionPolicy(
             webSocket.isDefault &&
             tcp.isDefault &&
             udp.isDefault &&
-            storage &&
-            credentials &&
             extensions.isDefault &&
-            sharedStorage &&
-            sharedCredentials
+            nativeDriver &&
+            files
 
     public companion object {
         public val Default: EchoExtensionPermissionPolicy = EchoExtensionPermissionPolicy()
@@ -74,7 +69,6 @@ public data class EchoExtensionPermissionPolicy(
  */
 public data class EchoEffectivePermissions(
     public val permissions: EchoExtensionPermissions,
-    public val shared: EchoSharedPermissions = EchoSharedPermissions(),
     public val deniedExtensionIds: Set<String> = emptySet(),
     public val deniedHttp: Set<String> = emptySet(),
     public val deniedWebView: Set<String> = emptySet(),

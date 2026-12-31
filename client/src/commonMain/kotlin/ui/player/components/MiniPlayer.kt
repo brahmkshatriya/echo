@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.app.ui.player.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +44,7 @@ import dev.brahmkshatriya.echo.app.ui.player.artwork.PlayerArtwork
 import dev.brahmkshatriya.echo.app.ui.components.TransparentIconButton
 import dev.brahmkshatriya.echo.app.ui.player.song.LocalSongPlayerArtwork
 import dev.brahmkshatriya.echo.app.ui.player.COLLAPSED_HORIZONTAL_PADDING
+import dev.brahmkshatriya.echo.app.ui.player.displayArtistOrNull
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_close
@@ -54,13 +56,17 @@ import kotlin.math.roundToInt
 internal fun PlayerBarPlaybackContent(
     session: PlayerSession,
     index: Int,
+    active: Boolean = true,
 ) {
     val playerSheet = LocalPlayerSheet.current
+    val visualsActive = LocalPlayerVisualsActive.current
     val showTrailingContent = !hasTouchInput.value
 
     CollapsedPlayerContent(
         session,
         index,
+        marqueeActive = active && visualsActive,
+        animateTimeline = active && visualsActive,
         trailingWidth = if (showTrailingContent) 44.dp else 0.dp,
         artworkWidth = 52.dp,
         modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
@@ -110,6 +116,7 @@ fun CollapsedPlayer(
         session,
         i,
         marqueeActive = visible && visualsActive,
+        animateTimeline = visible && visualsActive,
         trailingWidth = if (hasTouchInput.value) 0.dp else 44.dp,
         modifier = Modifier.layout { measurable, constraints ->
             val content = measurable.measure(constraints)
@@ -138,11 +145,15 @@ fun CollapsedPlayer(
                 translationY = -positiveProgress * size.height
             }
             .padding(playerPadding)
-            .padding(end = endInset)
             .padding(horizontal = COLLAPSED_HORIZONTAL_PADDING.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable { playerSheet?.expand() }
-            .padding(contentPadding),
+            .padding(
+                start = contentPadding,
+                top = contentPadding,
+                end = contentPadding + endInset,
+                bottom = contentPadding,
+            ),
         leadingContent = {
             Box(Modifier.size(imageSize)) {
                 if (showCover) {
@@ -178,6 +189,7 @@ private fun CollapsedPlayerContent(
     i: Int,
     modifier: Modifier = Modifier,
     marqueeActive: Boolean = true,
+    animateTimeline: Boolean = true,
     trailingWidth: Dp = 44.dp,
     artworkWidth: Dp = 48.dp,
     leadingContent: @Composable () -> Unit,
@@ -195,8 +207,12 @@ private fun CollapsedPlayerContent(
         }
 
         item(priority = 108, key = "metadata", preferredWidth = 160.dp) {
-            Column(Modifier.width(160.dp).padding(start = 4.dp)) {
+            Column(
+                modifier = Modifier.width(160.dp).padding(start = 4.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
                 val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
+                val artistText = song.displayArtistOrNull()
                 FadedMarqueeBox(active = marqueeActive, resetKey = song?.title) {
                     Text(
                         song?.title ?: "Unknown track",
@@ -206,14 +222,16 @@ private fun CollapsedPlayerContent(
                         softWrap = false,
                     )
                 }
-                FadedMarqueeBox(active = marqueeActive, resetKey = song?.artist) {
-                    Text(
-                        song?.artist ?: "Unknown artist",
-                        fontWeight = FontWeight.Normal,
-                        style = mergedStyle,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                if (artistText != null) {
+                    FadedMarqueeBox(active = marqueeActive, resetKey = artistText) {
+                        Text(
+                            artistText,
+                            fontWeight = FontWeight.Normal,
+                            style = mergedStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -232,7 +250,7 @@ private fun CollapsedPlayerContent(
             timelineState?.let { timeline ->
                 TimelineWithVolume(
                     timelineState = timeline,
-                    isPlaying = session.isPlaying,
+                    isPlaying = session.isPlaying && animateTimeline,
                     volume = session.volume,
                     lastAudibleVolume = session.lastAudibleVolume,
                     onVolumeChange = session::setVolume,

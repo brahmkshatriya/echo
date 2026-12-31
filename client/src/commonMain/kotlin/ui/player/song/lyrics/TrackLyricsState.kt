@@ -26,6 +26,8 @@ internal class TrackLyricsState(
     val selectedLyrics: LyricsSelectionItem?,
     val offsetMs: Long,
     val searchItems: List<LyricsSelectionItem>?,
+    val isLoadingInitial: Boolean,
+    val loadError: String?,
     val isSearching: Boolean,
     val onSelect: (LyricsSelectionItem) -> Unit,
     val onClearSelection: () -> Unit,
@@ -61,8 +63,11 @@ internal fun rememberTrackLyricsState(
 
     var loadedItems by remember(mediaId) { mutableStateOf<List<LyricsSelectionItem>>(emptyList()) }
     var selectedItem by remember(mediaId) { mutableStateOf<LyricsSelectionItem?>(null) }
+    var userModifiedSelection by remember(mediaId) { mutableStateOf(false) }
     var offsetMs by remember(mediaId) { mutableLongStateOf(0L) }
     var searchItems by remember(mediaId) { mutableStateOf<List<LyricsSelectionItem>?>(null) }
+    var isLoadingInitial by remember(mediaId) { mutableStateOf(shouldLoad && track != null) }
+    var loadError by remember(mediaId) { mutableStateOf<String?>(null) }
     var isSearching by remember(mediaId) { mutableStateOf(false) }
     val searchJobHolder = remember(mediaId) { SearchJobHolder() }
 
@@ -74,7 +79,12 @@ internal fun rememberTrackLyricsState(
     }
 
     LaunchedEffect(mediaId, track, trackExtensionId, lyricsExtensionSignature, shouldLoad) {
-        if (!shouldLoad || track == null) return@LaunchedEffect
+        if (!shouldLoad || track == null) {
+            isLoadingInitial = false
+            return@LaunchedEffect
+        }
+        isLoadingInitial = true
+        loadError = null
         val result = try {
             playbackBridge.loadLyricsForTrack(
                 track = track,
@@ -84,12 +94,16 @@ internal fun rememberTrackLyricsState(
         } catch (ce: CancellationException) {
             throw ce
         } catch (error: Throwable) {
-            println("LYRICS LOAD FAILED: $error")
+            loadError = error.message?.takeIf(String::isNotBlank) ?: "Could not load lyrics"
             return@LaunchedEffect
+        } finally {
+            isLoadingInitial = false
         }
         loadedItems = result.items
-        selectedItem = if (result.explicitlyDeselected) null else result.preferredSelection
-        offsetMs = if (result.explicitlyDeselected) 0L else result.savedOffsetMs
+        if (selectedItem == null && !userModifiedSelection) {
+            selectedItem = if (result.explicitlyDeselected) null else result.preferredSelection
+            offsetMs = if (result.explicitlyDeselected) 0L else result.savedOffsetMs
+        }
     }
 
     fun startSearchJob(block: suspend () -> Unit) {
@@ -174,8 +188,11 @@ internal fun rememberTrackLyricsState(
         selectedLyrics = selectedItem,
         offsetMs = offsetMs,
         searchItems = searchItems,
+        isLoadingInitial = isLoadingInitial,
+        loadError = loadError,
         isSearching = isSearching,
         onSelect = { chosen ->
+            userModifiedSelection = true
             val sameSelection = selectedItem?.selectionKey == chosen.selectionKey
             val nextOffset = if (sameSelection) offsetMs else 0L
             offsetMs = nextOffset
@@ -190,6 +207,7 @@ internal fun rememberTrackLyricsState(
             }
         },
         onClearSelection = {
+            userModifiedSelection = true
             selectedItem = null
             offsetMs = 0L
             if (track != null) {

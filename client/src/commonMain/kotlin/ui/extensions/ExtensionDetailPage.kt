@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -56,6 +55,7 @@ import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
 import dev.brahmkshatriya.echo.app.ui.CrashLogs
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
 import dev.brahmkshatriya.echo.app.ui.components.EchoTopBarBackButton
 import dev.brahmkshatriya.echo.app.ui.components.ExtensionHeaderBackdropBox
 import dev.brahmkshatriya.echo.app.ui.components.ExtensionIcon
@@ -81,7 +81,6 @@ import dev.brahmkshatriya.echo.app.ui.components.topBarWheelScroll
 import dev.brahmkshatriya.echo.app.ui.feed.feedScaffoldBodyPadding
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
-import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import dev.brahmkshatriya.echo.models.Capability
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
@@ -125,12 +124,13 @@ fun ExtensionDetailPage(
     val scope = rememberCoroutineScope()
     val appSnackbarHostState = LocalSnackbarHostState.current
     val snackbarHostState = appSnackbarHostState ?: remember { SnackbarHostState() }
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState(key = "ext-detail:$extensionId")
     val keyIndices = rememberKeyIndices(extensionId)
     val compactWindow = isCompactListWindow()
     val scrollBehavior = rememberResponsiveTopAppBarScrollBehavior(
         listState = listState,
         hideWhenCompact = compactWindow,
+        persistKey = "ext-detail:$extensionId",
     )
     KeyTrackedLazyColumnJumpEffect(
         destinationId = extensionId,
@@ -213,6 +213,7 @@ fun ExtensionDetailPage(
 
         val availableUpdate = extensionComponent.availableUpdates[extension.packageId]
         val isUpdating = extension.packageId in extensionComponent.updatingPackageIds
+        val activeProgress = extensionComponent.activeExtensionProgress[extension.id].orEmpty()
         val canOpen = extension.isOpenableContent
         val fabExpanded by remember(listState, scrollBehavior) {
             derivedStateOf {
@@ -232,7 +233,7 @@ fun ExtensionDetailPage(
             extension.settingsSchema.isNotEmpty() || extension.settingsValues.isNotEmpty()
         val otherWasmExtensions = remember(extensionComponent.extensions, extension.id) {
             extensionComponent.extensions
-                .filter { it.runtime == EchoRuntimeKind.Wasm && it.id != extension.id }
+                .filter { it.id != extension.id }
                 .sortedBy { it.name.lowercase() }
         }
         val snackbarInsets = WindowInsets.safeDrawing.paneOnly(
@@ -304,6 +305,7 @@ fun ExtensionDetailPage(
                 linkWarningCardColors = linkWarningCardColors,
                 availableUpdate = availableUpdate,
                 isUpdating = isUpdating,
+                activeProgress = activeProgress,
                 canOpen = canOpen,
                 showAuthSection = showAuthSection,
                 settingsSections = settingsSections,

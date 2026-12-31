@@ -5,6 +5,7 @@ import com.skydoves.landscapist.core.LandscapistConfig
 import com.skydoves.landscapist.core.cache.DiskLruCache
 import com.skydoves.landscapist.core.network.CompositeFetcher
 import com.skydoves.landscapist.core.network.KtorImageFetcher
+import dev.brahmkshatriya.echo.app.extensions.registerIosBundledWasmRuntimeLoader
 import dev.brahmkshatriya.echo.app.playback.PlaybackImages
 import dev.brahmkshatriya.echo.app.playback.createIosSystemMediaSession
 import dev.brahmkshatriya.kaudiooutput.AudioOutputs
@@ -20,6 +21,7 @@ import platform.Foundation.NSUserDomainMask
 fun createPlaybackComponent(
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ): PlaybackComponent {
+    registerIosBundledWasmRuntimeLoader()
     val config = LandscapistConfig()
     val cacheBase = (NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true)
         .firstOrNull() as? String)?.trimEnd('/')
@@ -45,10 +47,10 @@ fun createPlaybackComponent(
         )
         .build()
     val images = PlaybackImages(imageLoader)
-    return PlaybackComponent(
-        dispatcher,
-        images,
-        { session -> createIosSystemMediaSession(session, images) },
+    return createUiPlaybackComponent(
+        dispatcher = dispatcher,
+        images = images,
+        createSystemMediaSession = { session -> createIosSystemMediaSession(session, images) },
         createAudioOutputs = { AudioOutputs.ios(it) },
     )
 }

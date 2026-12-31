@@ -10,14 +10,25 @@ import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.Capability
+import dev.brahmkshatriya.echo.models.CliChoiceOption
+import dev.brahmkshatriya.echo.models.CliCommandInput
+import dev.brahmkshatriya.echo.models.CliCommandSpec
 import dev.brahmkshatriya.echo.models.CustomActionSpec
+import dev.brahmkshatriya.echo.models.DbFilter
+import dev.brahmkshatriya.echo.models.DbMutation
+import dev.brahmkshatriya.echo.models.DbQuery
+import dev.brahmkshatriya.echo.models.DbSchema
+import dev.brahmkshatriya.echo.models.DbValue
 import dev.brahmkshatriya.echo.models.EchoError
+import dev.brahmkshatriya.echo.models.EchoFileRoot
+import dev.brahmkshatriya.echo.models.EchoPlayerDeckConfig
+import dev.brahmkshatriya.echo.models.EchoPlayerEngineDescriptor
+import dev.brahmkshatriya.echo.models.EchoPlayerSource
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.ExtensionInfo
 import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
-import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
 import dev.brahmkshatriya.echo.models.Playlist
@@ -43,6 +54,7 @@ import kotlinx.serialization.encodeToByteArray
 public val EchoCbor: Cbor = Cbor {
     ignoreUnknownKeys = true
     encodeDefaults = false
+    alwaysUseByteString = true
 }
 
 /**
@@ -380,6 +392,11 @@ public sealed interface EchoWireRequest {
     ) : EchoWireRequest
 
     @Serializable
+    public data class LoadImage(
+        public val id: String,
+    ) : EchoWireRequest
+
+    @Serializable
     public data class ActionCustom(
         public val id: String,
         public val context: ActionContext,
@@ -389,6 +406,7 @@ public sealed interface EchoWireRequest {
     @Serializable
     public data class AuthAccountChanged(
         public val account: Account? = null,
+        public val secrets: Map<String, String> = emptyMap(),
     ) : EchoWireRequest
 
     @Serializable
@@ -401,13 +419,6 @@ public sealed interface EchoWireRequest {
     public data class AuthFormSubmit(
         public val id: String,
         public val values: Map<String, String>,
-    ) : EchoWireRequest
-
-    @Serializable
-    public data class AuthOAuthCallback(
-        public val id: String,
-        public val callbackUrl: String,
-        public val code: String? = null,
     ) : EchoWireRequest
 
     // Lyrics
@@ -465,10 +476,100 @@ public sealed interface EchoWireRequest {
     public data class RawStreamRelease(
         public val handle: Long,
     ) : EchoWireRequest
+
+    // Declarative UI
+    @Serializable
+    public data class LoadUiSurface(
+        public val surfaceId: String,
+        public val payload: String? = null,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class InvokeUiAction(
+        public val surfaceId: String,
+        public val actionId: String,
+        public val payload: String? = null,
+        public val values: Map<String, String> = emptyMap(),
+    ) : EchoWireRequest
+
+    // Player Engine
+    @Serializable
+    public data class PlayerCreateDeck(
+        public val config: EchoPlayerDeckConfig,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerLoad(
+        public val deckId: String,
+        public val source: EchoPlayerSource,
+        public val playWhenReady: Boolean = false,
+        public val uriOverride: String? = null,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerPlay(
+        public val deckId: String,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerPause(
+        public val deckId: String,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerStop(
+        public val deckId: String,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerSeekTo(
+        public val deckId: String,
+        public val positionMs: Long,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerSetVolume(
+        public val deckId: String,
+        public val volume: Double,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerSetMuted(
+        public val deckId: String,
+        public val muted: Boolean,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerSetSpeed(
+        public val deckId: String,
+        public val speed: Double,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerSetAudioOutput(
+        public val deckId: String,
+        public val deviceId: String? = null,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerPollState(
+        public val deckId: String,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class PlayerCloseDeck(
+        public val deckId: String,
+    ) : EchoWireRequest
+
+    // Extension CLI
+    @Serializable
+    public data class CliInvoke(
+        public val input: CliCommandInput,
+    ) : EchoWireRequest
 }
 
 /**
- * Typed guest-to-host callback requests sent through the multiplexed Wasmtime host resource callback.
+ * Typed guest-to-host callback requests sent through the multiplexed NanoWasm host resource callback.
  */
 @Serializable
 public sealed interface EchoHostCallbackRequest {
@@ -479,31 +580,63 @@ public sealed interface EchoHostCallbackRequest {
     ) : EchoHostCallbackRequest
 
     @Serializable
-    public data class CredentialGet(
+    public data object AccountCurrent : EchoHostCallbackRequest
+
+    @Serializable
+    public data object AccountList : EchoHostCallbackRequest
+
+    @Serializable
+    public data class AccountSecretGet(
         public val key: String,
-        public val shared: Boolean = false,
+        public val accountId: String? = null,
     ) : EchoHostCallbackRequest
 
     @Serializable
-    public data class CredentialPut(
+    public data class AccountSecretsGet(
+        public val accountId: String? = null,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class AccountSecretPut(
         public val key: String,
         public val value: String,
-        public val shared: Boolean = false,
+        public val accountId: String? = null,
     ) : EchoHostCallbackRequest
 
     @Serializable
-    public data class CredentialRemove(
+    public data class AccountSecretsPut(
+        public val secrets: Map<String, String>,
+        public val accountId: String? = null,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class AccountSecretRemove(
         public val key: String,
-        public val shared: Boolean = false,
+        public val accountId: String? = null,
     ) : EchoHostCallbackRequest
 
     @Serializable
-    public data class CredentialBindHttp(
-        public val name: String,
-        public val headerName: String,
-        public val headerValue: String,
-        public val allowedHosts: List<String>,
-        public val shared: Boolean = false,
+    public data class AccountUpsert(
+        public val account: Account,
+        public val secrets: Map<String, String>? = null,
+        public val replaceSecrets: Boolean = false,
+        public val select: Boolean = false,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class AccountSelect(
+        public val accountId: String? = null,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class AccountSignOut(
+        public val accountId: String? = null,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class AccountRequestReauth(
+        public val message: String? = null,
+        public val accountId: String? = null,
     ) : EchoHostCallbackRequest
 
     @Serializable
@@ -550,6 +683,58 @@ public sealed interface EchoHostCallbackRequest {
         public val area: EchoStorage.StorageArea,
         public val dir: String = "",
         public val shared: Boolean = false,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DbOpen(
+        public val name: String,
+        public val schema: DbSchema,
+        public val area: EchoStorage.StorageArea = EchoStorage.StorageArea.Persistent,
+        public val shared: Boolean = false,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DbGet(
+        public val handle: Long,
+        public val table: String,
+        public val key: DbValue,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DbGetByKeys(
+        public val handle: Long,
+        public val table: String,
+        public val keys: List<DbValue>,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DbQueryReq(
+        public val handle: Long,
+        public val query: DbQuery,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DbQueryPage(
+        public val handle: Long,
+        public val query: DbQuery,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DbCount(
+        public val handle: Long,
+        public val table: String,
+        public val filter: DbFilter? = null,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DbWrite(
+        public val handle: Long,
+        public val mutations: List<DbMutation>,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DbClose(
+        public val handle: Long,
     ) : EchoHostCallbackRequest
 
     @Serializable
@@ -618,6 +803,183 @@ public sealed interface EchoHostCallbackRequest {
     public data class PushEvent(
         public val event: ExtensionEvent,
     ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class DriverCall(
+        public val method: String,
+        public val payload: ByteArray = ByteArray(0),
+    ) : EchoHostCallbackRequest {
+        override fun equals(other: Any?): Boolean =
+            this === other || (
+                other is DriverCall &&
+                    method == other.method &&
+                    payload.contentEquals(other.payload)
+                )
+
+        override fun hashCode(): Int {
+            var result = method.hashCode()
+            result = 31 * result + payload.contentHashCode()
+            return result
+        }
+    }
+
+    @Serializable
+    public data object DriverClose : EchoHostCallbackRequest
+
+    @Serializable
+    public data object FilesCapabilities : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesPickFolder(
+        public val title: String? = null,
+        public val initialPath: String? = null,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data object FilesSuggestedMusicFolders : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesAddFolderPath(
+        public val path: String,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesHasReadAccess(
+        public val root: EchoFileRoot,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesReleaseRoot(
+        public val root: EchoFileRoot,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesStartScan(
+        public val root: EchoFileRoot,
+        public val audioExtensions: Set<String>,
+        public val coverFileNames: Set<String> = emptySet(),
+        public val lyricExtensions: Set<String> = emptySet(),
+        public val ignoreNomedia: Boolean = true,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesPollScanChunk(
+        public val sessionId: String,
+        public val maxEntries: Int = 200,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesFinishScan(
+        public val sessionId: String,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesReadHeaderAndTail(
+        public val rootId: String,
+        public val relativePath: String,
+        public val playUri: String,
+        public val headBytes: Int = 65_536,
+        public val tailBytes: Int = 16_384,
+        public val parseOggGranule: Boolean = false,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesReadRange(
+        public val rootId: String,
+        public val relativePath: String,
+        public val playUri: String,
+        public val offset: Long,
+        public val length: Int,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesReadTextFile(
+        public val rootId: String,
+        public val relativePath: String,
+        public val playUri: String,
+        public val maxBytes: Int = 1024 * 1024,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesExtractToCache(
+        public val rootId: String,
+        public val relativePath: String,
+        public val playUri: String,
+        public val offset: Long,
+        public val length: Int,
+        public val cacheSubdir: String = "covers",
+        public val mimeTypeHint: String? = null,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesResolveCachedImage(
+        public val cacheSubdir: String,
+        public val key: String,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesResolveFolderCoverSource(
+        public val rootId: String,
+        public val playUri: String,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class FilesSetWatchedRoots(
+        public val roots: List<EchoFileRoot>,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data object FilesPollWatchChanges : EchoHostCallbackRequest
+
+    @Serializable
+    public data class CliPrint(
+        public val text: String,
+        public val isError: Boolean = false,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class CliPrompt(
+        public val label: String,
+        public val defaultValue: String? = null,
+        public val secret: Boolean = false,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class CliConfirm(
+        public val message: String,
+        public val defaultValue: Boolean = false,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class CliChoose(
+        public val title: String,
+        public val options: List<CliChoiceOption>,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class HttpUploadOpen(
+        public val contentLength: Long? = null,
+    ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class HttpUploadChunk(
+        public val handle: Long,
+        public val chunk: ByteArray,
+    ) : EchoHostCallbackRequest {
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is HttpUploadChunk && handle == other.handle && chunk.contentEquals(other.chunk))
+
+        override fun hashCode(): Int {
+            var result = handle.hashCode()
+            result = 31 * result + chunk.contentHashCode()
+            return result
+        }
+    }
+
+    @Serializable
+    public data class HttpUploadAbort(
+        public val handle: Long,
+    ) : EchoHostCallbackRequest
 }
 
 /** Stream open requests accepted by [EchoWasmBridge.streamOpen]. */
@@ -631,7 +993,7 @@ public sealed interface EchoStreamRequest {
         public val length: Long? = null,
     ) : EchoStreamRequest
 
-    /** Pull stream over an extension's `eventStream { ... }` [dev.brahmkshatriya.echo.models.ExtensionEventReader]. */
+    /** Pull stream over an extension's `backgroundEvents { ... }` [dev.brahmkshatriya.echo.models.ExtensionEventReader]. */
     @Serializable
     public data object Events : EchoStreamRequest
 }
@@ -651,9 +1013,10 @@ public data class WireHandshakeRequest(
     public val hostCallbackHandle: Long? = null,
     public val initialSettings: Map<String, String> = emptyMap(),
     public val initialNetworkState: NetworkState = NetworkState.Unmetered,
-    public val storageEnabled: Boolean = false,
-    public val sharedStorageEnabled: Boolean = false,
-    public val sharedCredentialsEnabled: Boolean = false,
+    public val nativeDriverAvailable: Boolean = false,
+    public val nativeDriverPlatform: String? = null,
+    public val filesAvailable: Boolean = false,
+    public val workerIndex: Int = 0,
 )
 
 @Serializable
@@ -668,7 +1031,14 @@ public data class WireHandshakeResponse(
     public val customActions: List<CustomActionSpec> = emptyList(),
     public val trackerScope: TrackerScope? = null,
     public val trackerProgressIntervalMs: Long? = null,
+    public val playerEngine: EchoPlayerEngineDescriptor? = null,
+    public val cliCommands: List<CliCommandSpec> = emptyList(),
+    public val hasSettingChangeListeners: Boolean = false,
+    public val maxWorkers: Int = 1,
     public val error: EchoError? = null,
+    public val errorMessage: String? = null,
+    public val errorType: String? = null,
+    public val errorStackTrace: String? = null,
 )
 
 @Serializable
@@ -677,6 +1047,8 @@ public data class WireEnvelope(
     public val data: ByteArray = ByteArray(0),
     public val error: EchoError? = null,
     public val errorMessage: String? = null,
+    public val errorType: String? = null,
+    public val errorStackTrace: String? = null,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || (
@@ -684,7 +1056,9 @@ public data class WireEnvelope(
                 ok == other.ok &&
                 data.contentEquals(other.data) &&
                 error == other.error &&
-                errorMessage == other.errorMessage
+                errorMessage == other.errorMessage &&
+                errorType == other.errorType &&
+                errorStackTrace == other.errorStackTrace
             )
 
     override fun hashCode(): Int {
@@ -692,6 +1066,8 @@ public data class WireEnvelope(
         result = 31 * result + data.contentHashCode()
         result = 31 * result + error.hashCode()
         result = 31 * result + errorMessage.hashCode()
+        result = 31 * result + errorType.hashCode()
+        result = 31 * result + errorStackTrace.hashCode()
         return result
     }
 }
@@ -702,7 +1078,6 @@ public data class WireFeedPage<T : Any>(
     public val nextCursor: String? = null,
     public val tabs: List<Tab>? = null,
     public val buttons: FeedButtons? = null,
-    public val background: ImageSource? = null,
 )
 
 public fun <T : Any> FeedPage<T>.toWire(): WireFeedPage<T> = WireFeedPage(
@@ -710,7 +1085,6 @@ public fun <T : Any> FeedPage<T>.toWire(): WireFeedPage<T> = WireFeedPage(
     nextCursor = nextCursor,
     tabs = tabs,
     buttons = buttons,
-    background = background,
 )
 
 public fun <T : Any> WireFeedPage<T>.toModel(): FeedPage<T> = FeedPage(
@@ -718,7 +1092,6 @@ public fun <T : Any> WireFeedPage<T>.toModel(): FeedPage<T> = FeedPage(
     nextCursor = nextCursor,
     tabs = tabs,
     buttons = buttons,
-    background = background,
 )
 
 @Serializable

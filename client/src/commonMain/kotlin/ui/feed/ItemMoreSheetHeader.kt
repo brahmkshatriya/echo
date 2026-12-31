@@ -481,7 +481,7 @@ private fun SheetHeaderArtwork(
             modifier = Modifier.width(SheetHeaderCoverSize),
         )
         is MoreSheetTarget.Category -> SheetThemedBadgeArtwork(
-            image = target.category.image ?: target.category.feed?.cover,
+            image = target.category.image?.source ?: target.category.feed?.cover,
             fallbackIcon = Res.drawable.ic_category,
             containerColor = colorScheme.secondaryContainer,
             contentColor = colorScheme.onSecondaryContainer,

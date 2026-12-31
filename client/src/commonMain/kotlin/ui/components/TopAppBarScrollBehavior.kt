@@ -6,17 +6,21 @@ import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateTo
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.SearchBarScrollBehavior
 import androidx.compose.material3.SearchBarScrollState
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -24,10 +28,15 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Velocity
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
+import dev.brahmkshatriya.echo.app.ui.SavedHeaderState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val COLLAPSED_OFFSET_TOLERANCE_PX = 0.75f
+private const val VALID_OFFSET_LIMIT_FLOOR = -1_000_000f
 
 internal fun isTopBarOffsetCollapsed(heightOffset: Float, collapseRangePx: Float): Boolean =
     collapseRangePx <= 0f || -heightOffset >= collapseRangePx - COLLAPSED_OFFSET_TOLERANCE_PX
@@ -89,12 +98,14 @@ internal fun rememberResponsiveTopAppBarScrollBehavior(
     hideWhenCompact: Boolean = isCompactListWindow(),
     reverseLayout: Boolean = false,
     canScrollExtra: () -> Boolean = { true },
+    persistKey: String? = null,
 ): TopAppBarScrollBehavior = rememberResponsiveTopAppBarScrollBehavior(
     listStateProvider = remember(listState) { { listState } },
     state = state,
     hideWhenCompact = hideWhenCompact,
     reverseLayout = reverseLayout,
     canScrollExtra = canScrollExtra,
+    persistKey = persistKey,
 )
 
 @Composable
@@ -104,6 +115,7 @@ internal fun rememberResponsiveTopAppBarScrollBehavior(
     hideWhenCompact: Boolean = isCompactListWindow(),
     reverseLayout: Boolean = false,
     canScrollExtra: () -> Boolean = { true },
+    persistKey: String? = null,
 ): TopAppBarScrollBehavior {
     val canScroll = remember(listStateProvider, state, canScrollExtra) {
         {
@@ -127,7 +139,7 @@ internal fun rememberResponsiveTopAppBarScrollBehavior(
                 if (reverseLayout) !listState.canScrollForward else !listState.canScrollBackward
         }
     }
-    return if (hideWhenCompact) {
+    val behavior = if (hideWhenCompact) {
         rememberHideOnScrollTopAppBarBehavior(
             state = state,
             canScroll = canScroll,
@@ -140,6 +152,116 @@ internal fun rememberResponsiveTopAppBarScrollBehavior(
             canScroll = canScroll,
         )
     }
+    PersistTopAppBarStateEffect(key = persistKey, scrollBehavior = behavior)
+    return behavior
+}
+
+@Composable
+internal fun PersistTopAppBarStateEffect(
+    key: String?,
+    scrollBehavior: TopAppBarScrollBehavior,
+) {
+    val store = LocalUiSessionStore.current
+    if (store == null || key.isNullOrBlank()) return
+    val saved = remember(store, key) { store.headerState(key) }
+    var restored by remember(store, key, saved) {
+        mutableStateOf(saved == null || !saved.hasCollapseOrHide())
+    }
+
+    LaunchedEffect(key, scrollBehavior, saved) {
+        if (restored || saved == null) return@LaunchedEffect
+        snapshotFlow {
+            val limit = scrollBehavior.state.heightOffsetLimit
+            val collapseLimit = (scrollBehavior as? HideOnScrollTopAppBarBehavior)?.collapseOffsetLimit ?: limit
+            limit to collapseLimit
+        }.first { [limit, collapseLimit] ->
+            limit < 0f && limit > VALID_OFFSET_LIMIT_FLOOR &&
+                collapseLimit < 0f && collapseLimit > VALID_OFFSET_LIMIT_FLOOR
+        }
+        applySavedHeaderState(scrollBehavior, saved)
+        restored = true
+    }
+
+    LaunchedEffect(key, scrollBehavior, store, restored) {
+        if (!restored) return@LaunchedEffect
+        snapshotFlow { captureHeaderState(scrollBehavior) }
+            .distinctUntilChanged()
+            .collect { headerState ->
+                if (headerState != null) {
+                    store.updateHeaderState(key, headerState)
+                }
+            }
+    }
+}
+
+@Composable
+internal fun PersistSearchBarScrollStateEffect(
+    key: String?,
+    scrollState: SearchBarScrollState,
+) {
+    val store = LocalUiSessionStore.current
+    if (store == null || key.isNullOrBlank()) return
+    val storageKey = "searchbar:$key"
+    val saved = remember(store, storageKey) { store.headerState(storageKey) }
+    var restored by remember(store, storageKey, saved) {
+        mutableStateOf(saved == null || saved.collapseFraction <= 0.005f)
+    }
+
+    LaunchedEffect(storageKey, scrollState, saved) {
+        if (restored || saved == null) return@LaunchedEffect
+        val limit = snapshotFlow { scrollState.scrollOffsetLimit }
+            .first { it < 0f && it > VALID_OFFSET_LIMIT_FLOOR }
+        scrollState.scrollOffset = (limit * saved.collapseFraction.coerceIn(0f, 1f)).coerceIn(limit, 0f)
+        restored = true
+    }
+
+    LaunchedEffect(storageKey, scrollState, store, restored) {
+        if (!restored) return@LaunchedEffect
+        snapshotFlow {
+            val limit = scrollState.scrollOffsetLimit
+            if (limit >= 0f || limit <= VALID_OFFSET_LIMIT_FLOOR) null
+            else SavedHeaderState(collapseFraction = scrollState.hiddenFraction)
+        }
+            .distinctUntilChanged()
+            .collect { headerState ->
+                if (headerState != null) {
+                    store.updateHeaderState(storageKey, headerState)
+                }
+            }
+    }
+}
+
+private fun applySavedHeaderState(
+    scrollBehavior: TopAppBarScrollBehavior,
+    saved: SavedHeaderState,
+) {
+    val state = scrollBehavior.state
+    val totalLimit = state.heightOffsetLimit
+    val targetOffset = if (scrollBehavior is HideOnScrollTopAppBarBehavior) {
+        val collapseLimit = scrollBehavior.collapseOffsetLimit
+        if (saved.hideFraction > 0.005f && totalLimit < collapseLimit) {
+            collapseLimit - (collapseLimit - totalLimit) * saved.hideFraction.coerceIn(0f, 1f)
+        } else {
+            collapseLimit * saved.collapseFraction.coerceIn(0f, 1f)
+        }
+    } else {
+        totalLimit * saved.collapseFraction.coerceIn(0f, 1f)
+    }
+    state.heightOffset = targetOffset.coerceIn(totalLimit, 0f)
+    state.contentOffset = saved.contentOffset
+}
+
+private fun captureHeaderState(scrollBehavior: TopAppBarScrollBehavior): SavedHeaderState? {
+    val limit = scrollBehavior.state.heightOffsetLimit
+    if (limit >= 0f || limit <= VALID_OFFSET_LIMIT_FLOOR) return null
+    val collapse = scrollBehavior.effectiveCollapsedFraction.coerceIn(0f, 1f)
+    val hide = scrollBehavior.hiddenFraction.coerceIn(0f, 1f)
+    val contentOffset = scrollBehavior.state.contentOffset
+    return SavedHeaderState(
+        collapseFraction = collapse,
+        hideFraction = hide,
+        contentOffset = contentOffset,
+    )
 }
 
 internal fun Modifier.hideWithTopBar(
@@ -172,8 +294,9 @@ fun rememberHideOnScrollTopAppBarBehavior(
     canExpand: () -> Boolean = { true },
     snapAnimationSpec: AnimationSpec<Float>? = TopAppBarDefaults.snapAnimationSpec,
     flingAnimationSpec: DecayAnimationSpec<Float>? = TopAppBarDefaults.flingAnimationSpec,
-): HideOnScrollTopAppBarBehavior =
-    remember(state, canScroll, canCollapse, canExpand, snapAnimationSpec, flingAnimationSpec) {
+    persistKey: String? = null,
+): HideOnScrollTopAppBarBehavior {
+    val behavior = remember(state, canScroll, canCollapse, canExpand, snapAnimationSpec, flingAnimationSpec) {
         HideOnScrollTopAppBarBehavior(
             state = state,
             snapAnimationSpec = snapAnimationSpec,
@@ -183,6 +306,9 @@ fun rememberHideOnScrollTopAppBarBehavior(
             canExpand = canExpand,
         )
     }
+    PersistTopAppBarStateEffect(key = persistKey, scrollBehavior = behavior)
+    return behavior
+}
 
 @Stable
 class HideOnScrollTopAppBarBehavior(
@@ -335,4 +461,101 @@ internal suspend fun settleThreeStateTopAppBar(
     }
 
     return Velocity(0f, remainingVelocity)
+}
+
+/**
+ * Coordinates a collapsing/hiding [topBarBehavior] stacked above a [searchBarBehavior]:
+ * - Swiping up collapses and hides the top bar first, then hides the search bar.
+ * - Swiping down reveals the search bar first, then reveals the collapsed top bar,
+ *   and expands the top bar once the list reaches the top.
+ */
+@Composable
+internal fun rememberTopBarAndSearchBarNestedScrollConnection(
+    topBarBehavior: TopAppBarScrollBehavior,
+    searchBarBehavior: SearchBarScrollBehavior?,
+): NestedScrollConnection = remember(topBarBehavior, searchBarBehavior) {
+    if (searchBarBehavior == null) {
+        topBarBehavior.nestedScrollConnection
+    } else {
+        TopBarAndSearchBarNestedScrollConnection(
+            topBarBehavior = topBarBehavior,
+            searchBarBehavior = searchBarBehavior,
+        )
+    }
+}
+
+private class TopBarAndSearchBarNestedScrollConnection(
+    private val topBarBehavior: TopAppBarScrollBehavior,
+    private val searchBarBehavior: SearchBarScrollBehavior,
+) : NestedScrollConnection {
+
+    private fun consumeSearchBarPreScroll(
+        available: Offset,
+        source: NestedScrollSource,
+    ): Offset {
+        val searchState = searchBarBehavior.scrollState
+        val prev = searchState.scrollOffset
+        searchBarBehavior.nestedScrollConnection.onPreScroll(available, source)
+        val consumedY = searchState.scrollOffset - prev
+        return if (consumedY != 0f) Offset(0f, consumedY) else Offset.Zero
+    }
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (available.y < 0f) {
+            val topConsumed = topBarBehavior.nestedScrollConnection.onPreScroll(available, source)
+            val remaining = available - topConsumed
+            if (remaining.y >= 0f) return topConsumed
+            val searchConsumed = consumeSearchBarPreScroll(remaining, source)
+            return topConsumed + searchConsumed
+        }
+        if (available.y > 0f) {
+            val searchConsumed = consumeSearchBarPreScroll(available, source)
+            val remaining = available - searchConsumed
+            if (remaining.y <= 0f) return searchConsumed
+            val topConsumed = topBarBehavior.nestedScrollConnection.onPreScroll(remaining, source)
+            return searchConsumed + topConsumed
+        }
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource,
+    ): Offset {
+        val searchConsumed = searchBarBehavior.nestedScrollConnection.onPostScroll(
+            consumed = consumed,
+            available = available,
+            source = source,
+        )
+        val topConsumed = topBarBehavior.nestedScrollConnection.onPostScroll(
+            consumed = consumed + searchConsumed,
+            available = available - searchConsumed,
+            source = source,
+        )
+        return searchConsumed + topConsumed
+    }
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        val searchState = searchBarBehavior.scrollState
+        if (available.y >= 0f) {
+            val searchWasPartial = searchState.scrollOffsetLimit < 0f &&
+                searchState.scrollOffset < -COLLAPSED_OFFSET_TOLERANCE_PX
+            val searchResult = searchBarBehavior.nestedScrollConnection.onPostFling(consumed, available)
+            val searchVisible = searchState.scrollOffsetLimit >= 0f ||
+                searchState.scrollOffset >= -COLLAPSED_OFFSET_TOLERANCE_PX
+            if (!searchVisible) return searchResult
+            val topAvailable = if (searchWasPartial) searchResult else available
+            return topBarBehavior.nestedScrollConnection.onPostFling(consumed, topAvailable)
+        }
+        val topLimit = topBarBehavior.state.heightOffsetLimit
+        val topWasPartial = topLimit < 0f &&
+            topBarBehavior.state.heightOffset > topLimit + COLLAPSED_OFFSET_TOLERANCE_PX
+        val topResult = topBarBehavior.nestedScrollConnection.onPostFling(consumed, available)
+        val topHidden = topLimit >= 0f ||
+            topBarBehavior.state.heightOffset <= topLimit + COLLAPSED_OFFSET_TOLERANCE_PX
+        if (!topHidden) return topResult
+        val searchAvailable = if (topWasPartial) topResult else available
+        return searchBarBehavior.nestedScrollConnection.onPostFling(consumed, searchAvailable)
+    }
 }

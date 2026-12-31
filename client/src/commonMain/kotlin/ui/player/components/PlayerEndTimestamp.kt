@@ -47,7 +47,9 @@ internal fun PlayerEndTimestamp(
         if (showLiveIndicator) LiveIndicator()
         Text(
             text = text,
-            style = style,
+            style = style.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            softWrap = false,
             textAlign = TextAlign.Center,
             modifier = modifier
                 .clip(RoundedCornerShape(8.dp))

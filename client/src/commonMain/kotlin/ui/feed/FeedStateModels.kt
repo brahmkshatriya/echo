@@ -20,9 +20,6 @@ import dev.brahmkshatriya.echo.models.FeedQuery
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.FeedSearch
 import dev.brahmkshatriya.echo.models.FeedSort
-import dev.brahmkshatriya.echo.models.ImageSource
-import dev.brahmkshatriya.echo.models.MediaItem
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.asException
@@ -68,7 +65,6 @@ internal data class FeedUiState(
     val rawItems: List<FeedItem> = emptyList(),
     val displayItems: List<FeedItem> = emptyList(),
     val buttons: FeedButtons = FeedButtons.None,
-    val background: ImageSource? = null,
     val nextCursor: String? = null,
     val isInitialLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -153,7 +149,7 @@ internal data class FeedUiState(
 
     /**
      * Exact ordinal index in [extractedTracks] for each entry in [displayItems] that is a single
-     * [StandardFeedItem.Media] wrapping a [Track], or `-1` otherwise. Preserves distinct queue
+     * [FeedItem.Media] wrapping a [Track], or `-1` otherwise. Preserves distinct queue
      * indices when duplicate track IDs appear in a feed.
      */
     val extractedTrackIndexByItemIndex: IntArray by lazy(LazyThreadSafetyMode.NONE) {
@@ -165,18 +161,22 @@ internal data class FeedUiState(
         var trackOffset = 0
         for (i in displayItems.indices) {
             when (val entry = displayItems[i]) {
-                is StandardFeedItem.TrackList -> trackOffset += entry.tracks.size
-                is StandardFeedItem.Media -> {
+                is FeedItem.TrackList -> trackOffset += entry.tracks.size
+                is FeedItem.Media -> {
                     if (entry.item is Track) {
                         indices[i] = trackOffset++
                     }
                 }
-                is StandardFeedItem.Section -> {
+                is FeedItem.Section -> {
                     for (sub in entry.items) {
                         if (sub is Track) trackOffset++
                     }
                 }
-                else -> Unit
+                is FeedItem.Categories,
+                is FeedItem.Category,
+                is FeedItem.Header,
+                is FeedItem.Custom,
+                -> Unit
             }
         }
         return indices
@@ -202,17 +202,6 @@ internal fun countActiveFilterSortSelections(
         count += currentExcluded.count { it !in defaultExcluded }
     }
     return count
-}
-
-internal fun buildTrackIndicesForMediaItems(items: List<MediaItem>): IntArray {
-    val indices = IntArray(items.size) { -1 }
-    var trackOffset = 0
-    for (i in items.indices) {
-        if (items[i] is Track) {
-            indices[i] = trackOffset++
-        }
-    }
-    return indices
 }
 
 internal interface FeedDataSource {
@@ -276,7 +265,6 @@ internal data class FeedCacheBinding(
                     items = page.items,
                     tabs = page.tabs,
                     buttons = page.buttons,
-                    background = page.background,
                     nextCursor = page.nextCursor,
                     pageCount = 1,
                 )
@@ -294,7 +282,6 @@ internal data class FeedCacheBinding(
         items = page.items,
         tabs = page.tabs,
         buttons = page.buttons,
-        background = page.background,
         nextCursor = page.nextCursor,
         pageCount = 1,
     )
@@ -305,7 +292,6 @@ internal data class FeedCacheBinding(
         items: List<FeedItem>,
         tabs: List<Tab>?,
         buttons: FeedButtons?,
-        background: ImageSource?,
         nextCursor: String?,
         pageCount: Int,
     ) {
@@ -317,7 +303,6 @@ internal data class FeedCacheBinding(
                     items = items,
                     tabs = tabs,
                     buttons = buttons,
-                    background = background,
                     nextCursor = nextCursor,
                     pageCount = pageCount,
                 )

@@ -32,12 +32,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
+import kotlin.coroutines.coroutineContext
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+
 private val DefaultMarqueeStartFade: Dp = 6.dp
 private val DefaultMarqueeEndFade: Dp = 10.dp
 private val DefaultMarqueeVelocity: Dp = 30.dp
 private val MinMarqueeSpacing: Dp = 24.dp
 private const val DEFAULT_MARQUEE_DELAY_MILLIS: Long = 1_200L
 private const val MAX_MARQUEE_FRAME_DELTA_NANOS: Long = 100_000_000L
+private const val MARQUEE_FRAME_INTERVAL_NANOS: Long = 16_000_000L
+private const val MARQUEE_FRAME_SLEEP_MS: Long = 12L
 private const val NANOS_PER_SECOND: Double = 1_000_000_000.0
 private val MarqueeFadeInColors: List<Color> = listOf(Color.Transparent, Color.Black)
 private val MarqueeFadeOutColors: List<Color> = listOf(Color.Black, Color.Transparent)
@@ -134,30 +141,37 @@ private suspend fun runMarqueeScrollLoop(
     velocityPxPerSec: Float,
     onOffsetChanged: (Float) -> Unit,
 ) {
-    val delayNanos = DEFAULT_MARQUEE_DELAY_MILLIS * 1_000_000L
     val scrollDurationNanos = ((cyclePx / velocityPxPerSec) * NANOS_PER_SECOND)
         .toLong()
         .coerceAtLeast(1L)
-    val periodNanos = delayNanos + scrollDurationNanos
-    var elapsedNanos = 0L
-    var lastFrameNanos = AnimationConstants.UnspecifiedTime
     try {
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (lastFrameNanos == AnimationConstants.UnspecifiedTime) {
+        while (coroutineContext.isActive) {
+            onOffsetChanged(0f)
+            delay(DEFAULT_MARQUEE_DELAY_MILLIS.milliseconds)
+            var scrollElapsed = 0L
+            var lastFrameNanos = AnimationConstants.UnspecifiedTime
+            while (coroutineContext.isActive && scrollElapsed < scrollDurationNanos) {
+                var sleepMs = 0L
+                withFrameNanos { frameNanos ->
+                    if (lastFrameNanos == AnimationConstants.UnspecifiedTime) {
+                        lastFrameNanos = frameNanos
+                        return@withFrameNanos
+                    }
+                    val rawDelta = frameNanos - lastFrameNanos
+                    if (rawDelta < MARQUEE_FRAME_INTERVAL_NANOS) {
+                        sleepMs = ((MARQUEE_FRAME_INTERVAL_NANOS - rawDelta) / 1_000_000L - 2L)
+                            .coerceAtLeast(1L)
+                        return@withFrameNanos
+                    }
+                    val deltaNanos = rawDelta.coerceIn(0L, MAX_MARQUEE_FRAME_DELTA_NANOS)
                     lastFrameNanos = frameNanos
-                    return@withFrameNanos
+                    scrollElapsed += deltaNanos
+                    val progress = (scrollElapsed.toDouble() / scrollDurationNanos.toDouble())
+                        .coerceIn(0.0, 1.0)
+                    onOffsetChanged(progress.toFloat() * cyclePx)
+                    sleepMs = MARQUEE_FRAME_SLEEP_MS
                 }
-                val deltaNanos = (frameNanos - lastFrameNanos).coerceIn(0L, MAX_MARQUEE_FRAME_DELTA_NANOS)
-                lastFrameNanos = frameNanos
-                elapsedNanos = (elapsedNanos + deltaNanos) % periodNanos
-                val nextOffset = if (elapsedNanos < delayNanos) {
-                    0f
-                } else {
-                    val scrollElapsed = elapsedNanos - delayNanos
-                    (scrollElapsed.toDouble() / scrollDurationNanos.toDouble()).toFloat() * cyclePx
-                }
-                onOffsetChanged(nextOffset)
+                if (sleepMs > 0L) delay(sleepMs.milliseconds)
             }
         }
     } finally {

@@ -15,20 +15,13 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.uikit.LocalUIViewController
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.alloc
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
-import kotlinx.cinterop.toKString
-import platform.Foundation.NSCalendar
-import platform.Foundation.NSCalendarUnitHour
-import platform.Foundation.NSCalendarUnitMinute
-import platform.Foundation.NSDate
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationUserDidTakeScreenshotNotification
-import platform.UIKit.UIDevice
 import platform.UIKit.UIPointerInteraction
 import platform.UIKit.UIPointerInteractionDelegateProtocol
 import platform.UIKit.UIPointerRegion
@@ -36,34 +29,6 @@ import platform.UIKit.UIPointerStyle
 import platform.UIKit.addInteraction
 import platform.UIKit.removeInteraction
 import platform.darwin.NSObject
-import platform.posix.uname
-import platform.posix.utsname
-
-private class IosPlatform : Platform {
-    override val name: String = buildString {
-        append(UIDevice.currentDevice.systemName)
-        append(' ')
-        append(UIDevice.currentDevice.systemVersion)
-    }
-
-    override val deviceName: String = buildIosDeviceName()
-}
-
-@OptIn(ExperimentalForeignApi::class)
-private fun buildIosDeviceName(): String {
-    val machine = memScoped {
-        val info = alloc<utsname>()
-        if (uname(info.ptr) == 0) info.machine.toKString().trim().takeIf(String::isNotEmpty) else null
-    }
-    val model = UIDevice.currentDevice.model.trim().takeIf(String::isNotEmpty)
-    return when {
-        machine != null && model != null && !machine.equals(model, ignoreCase = true) -> "$model ($machine)"
-        machine != null -> machine
-        else -> model ?: "iOS Device"
-    }
-}
-
-actual fun getPlatform(): Platform = IosPlatform()
 
 @get:Composable
 actual val hasTouchInput: State<Boolean>
@@ -144,14 +109,12 @@ actual suspend fun Clipboard.setPlainText(text: String) {
     setClipEntry(ClipEntry.withPlainText(text))
 }
 
-actual fun currentLocalHour(): Int =
-    NSCalendar.currentCalendar.component(NSCalendarUnitHour, fromDate = NSDate()).toInt().coerceIn(0, 23)
-
-actual fun currentLocalMinute(): Int =
-    NSCalendar.currentCalendar.component(NSCalendarUnitMinute, fromDate = NSDate()).toInt().coerceIn(0, 59)
-
 internal actual fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float =
     -scrollDeltaY * 64.dp.toPx()
 
+internal actual fun isSkiaGpuContextCurrent(): Boolean = true
+
 internal actual val hiddenWebViewHostMode: HiddenWebViewHostMode =
     HiddenWebViewHostMode.OffscreenClipped
+
+internal actual val platformIoDispatcher: CoroutineDispatcher = Dispatchers.IO

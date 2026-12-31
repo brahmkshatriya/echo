@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -43,6 +42,9 @@ import dev.brahmkshatriya.echo.app.playback.QueueSource
 import dev.brahmkshatriya.echo.app.storage.FeedCacheKey
 import dev.brahmkshatriya.echo.app.storage.FeedCacheScope
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
+import dev.brahmkshatriya.echo.app.ui.UiSessionStore
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshDefaults
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshState
 import dev.brahmkshatriya.echo.app.ui.components.EchoTopBarBackButton
@@ -76,6 +78,7 @@ import dev.brahmkshatriya.echo.models.Tab
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
 import echo.client.generated.resources.ic_more_horiz
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
@@ -119,8 +122,10 @@ internal class FeedPageViewModel(
     private val extensionComponent: ExtensionComponent,
     private val extensionId: String,
     private val ref: FeedRef,
+    private val uiSessionStore: UiSessionStore? = null,
 ) : ViewModel() {
     private val refKey: String = ref.identityKey()
+    private val controlsKey: String = "feed:$extensionId:$refKey"
     val controller = FeedController(
         scope = viewModelScope,
         initialButtons = FeedPageDefaultButtons,
@@ -144,6 +149,21 @@ internal class FeedPageViewModel(
         bind(extensionComponent.get(extensionId)?.handle)
         observeExtensionReadiness()
         observeAccountInvalidations()
+        observeControlsPersistence()
+    }
+
+    private fun observeControlsPersistence() {
+        val store = uiSessionStore ?: return
+        viewModelScope.launch {
+            snapshotFlow {
+                if (controller.state.isInitialLoading && controller.state.rawItems.isEmpty()) null
+                else controller.exportControls()
+            }
+                .distinctUntilChanged()
+                .collect { controls ->
+                    if (controls != null) store.updateFeedControls(controlsKey, controls)
+                }
+        }
     }
 
     private fun observeExtensionReadiness() {
@@ -170,9 +190,12 @@ internal class FeedPageViewModel(
         when (signal) {
             is ExtensionComponent.AccountFeedSignal.Switching -> controller.suspendForReload()
             is ExtensionComponent.AccountFeedSignal.Invalidated -> {
+                val targetId = signal.feedId
                 val affectsFeed = signal.scope == ExtensionEvent.FeedInvalidated.Scope.All ||
                     (signal.scope == ExtensionEvent.FeedInvalidated.Scope.Dynamic &&
-                        (signal.feedId == null || signal.feedId == ref.id || signal.feedId == refKey))
+                        (targetId == null || targetId == ref.id || targetId == refKey)) ||
+                    (signal.scope == ExtensionEvent.FeedInvalidated.Scope.MediaItem &&
+                        (targetId == null || controller.containsMediaItem(targetId)))
                 if (affectsFeed) {
                     controller.invalidate(cache = dynamicCacheBinding())
                 }
@@ -182,8 +205,14 @@ internal class FeedPageViewModel(
 
     private fun bind(handle: EchoExtensionHandle?) {
         boundHandle = handle
+        val savedControls = uiSessionStore?.feedControls(controlsKey)
         if (handle == null) {
-            controller.clear()
+            controller.preloadFromCache(
+                defaultButtons = FeedPageDefaultButtons,
+                cache = dynamicCacheBinding(),
+                preferredTabId = savedControls?.selectedTabId,
+                initialControls = savedControls,
+            )
             return
         }
         controller.bind(
@@ -193,7 +222,9 @@ internal class FeedPageViewModel(
                 tabsLoader = { loadFeedTabs(ref) },
                 pageLoader = { tab, cursor -> loadFeed(ref = ref, tab = tab, cursor = cursor) },
             ),
+            preferredTabId = savedControls?.selectedTabId,
             cache = dynamicCacheBinding(),
+            initialControls = savedControls,
         )
     }
 
@@ -243,23 +274,28 @@ internal fun FeedPage(
     val currentNavKey = LocalCurrentNavKey.current
     val paneInfo = LocalPaneInfo.current
 
+    val uiSessionStore = LocalUiSessionStore.current
     val refKey = remember(ref) { ref.identityKey() }
     val viewModel = viewModel(key = "feed:$extensionId:$refKey") {
-        FeedPageViewModel(extensionComponent, extensionId, ref)
+        FeedPageViewModel(extensionComponent, extensionId, ref, uiSessionStore)
     }
     val extension = extensionComponent.get(extensionId)
     val feedState = viewModel.feedState
     RegisterPageRefreshShortcut(viewModel::refresh)
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState(
+        key = "feed:$extensionId:$refKey",
+        readyToRestore = !feedState.isInitialLoading && feedState.displayItems.isNotEmpty(),
+    )
     val pullToRefreshState = rememberEchoPullToRefreshState()
     val compactWindow = isCompactListWindow()
     val topAppBarState = rememberTopAppBarState()
-    val canScrollTopBar = remember(pullToRefreshState) { { !pullToRefreshState.isDragging } }
+    val canScrollTopBar = remember(pullToRefreshState) { { !pullToRefreshState.isInlineSlotActive } }
     val scrollBehavior = rememberResponsiveTopAppBarScrollBehavior(
         listState = listState,
         state = topAppBarState,
         hideWhenCompact = compactWindow,
         canScrollExtra = canScrollTopBar,
+        persistKey = "feed:$extensionId:$refKey",
     )
 
     var moreTarget by remember { mutableStateOf<MoreSheetTarget?>(null) }
@@ -557,6 +593,7 @@ private fun FeedPageBody(
                 playFeedSectionTracks(feedState, resolvedTitle, shuffle = true, actions = actions, controller = viewModel.controller)
             },
             fillViewport = true,
+            onRefreshFeed = viewModel::refresh,
         )
     }
 }

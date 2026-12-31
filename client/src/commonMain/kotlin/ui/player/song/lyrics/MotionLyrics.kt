@@ -1,10 +1,15 @@
 package dev.brahmkshatriya.echo.app.ui.player.song.lyrics
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.TargetBasedAnimation
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.MaterialTheme
@@ -13,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -24,10 +30,12 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
@@ -41,46 +49,134 @@ private const val MOTION_TRANSITION_FRACTION = 0.35f
 private const val LINE_LEAD_IN_MS = 60L
 private const val LINE_TAIL_MS = 70L
 private const val LYRIC_SPATIAL_START_VELOCITY = 32f
+private const val BACKGROUND_VOCAL_ALPHA = 0.78f
 
 internal class MotionLyricsTiming(lyrics: Lyrics?) {
-    val words by lazy { (lyrics as? Lyrics.Word)?.let { MotionWordIndex(groupMotionWords(it.lines)) } }
-    val lines by lazy { (lyrics as? Lyrics.Line)?.let { LyricsTimingIndex.line(it.lines) } }
+    val words by lazy { (lyrics as? Lyrics.Word)?.let { MotionWordIndex.fromLines(it.lines) } }
+    val lines by lazy { (lyrics as? Lyrics.Line)?.let { MotionLineIndex.fromLines(it.lines) } }
 
     fun hasVisibleLyrics(positionMs: Long): Boolean {
-        words?.let { return it.at(positionMs) != null }
+        words?.let { return it.hasVisibleAt(positionMs) }
         val timing = lines ?: return false
-        return timing.motionLineCueAt(positionMs) != null
+        return timing.hasVisibleAt(positionMs)
     }
 }
 
 internal data class MotionLineCue(
+    val trackIndex: Int,
+    val lineIndex: Int,
     val text: String,
     val enterAt: Long,
     val leaveAt: Long,
 )
 
-internal fun LyricsTimingIndex.motionLineCueAt(positionMs: Long): MotionLineCue? {
-    val active = activeLineIndices(positionMs + LINE_LEAD_IN_MS)
-        .filter { lines[it].text.isNotBlank() }
-    if (active.isEmpty()) return null
+private data class RawMotionLine(
+    val lineIndex: Int,
+    val line: LineLyric,
+)
 
-    val firstStartMs = lines[active.first()].line.startMs
-    val maxEndMs = active.maxOf { lines[it].line.endMs }
-    val nextStartMs = nextStrictlyGreaterStartMs(active.last(), firstStartMs)
-    val leaveAt = minOf(maxEndMs + LINE_TAIL_MS, nextStartMs?.minus(LINE_LEAD_IN_MS) ?: Long.MAX_VALUE)
-    if (positionMs >= leaveAt) return null
+private class MotionLineTrack(
+    val trackIndex: Int,
+    entries: List<RawMotionLine>,
+) {
+    private val cues: List<MotionLineCue> = entries.mapIndexed { index, entry ->
+        val nextStartMs = entries.getOrNull(index + 1)?.line?.startMs
+        val enterAt = entry.line.startMs - LINE_LEAD_IN_MS
+        val rawLeaveAt = minOf(
+            entry.line.endMs + LINE_TAIL_MS,
+            nextStartMs?.minus(LINE_LEAD_IN_MS) ?: Long.MAX_VALUE,
+        )
+        MotionLineCue(
+            trackIndex = trackIndex,
+            lineIndex = entry.lineIndex,
+            text = entry.line.text,
+            enterAt = enterAt,
+            leaveAt = rawLeaveAt.coerceAtLeast(enterAt + 1L),
+        )
+    }
 
-    return MotionLineCue(
-        text = active.joinToString("\n") { lines[it].text },
-        enterAt = firstStartMs - LINE_LEAD_IN_MS,
-        leaveAt = leaveAt,
-    )
+    fun cueAt(positionMs: Long): MotionLineCue? {
+        var low = 0
+        var high = cues.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (cues[mid].enterAt <= positionMs) low = mid + 1 else high = mid
+        }
+        val cue = cues.getOrNull(low - 1) ?: return null
+        return cue.takeIf { positionMs < it.leaveAt }
+    }
 }
 
-private fun LyricsTimingIndex.nextStrictlyGreaterStartMs(fromIndex: Int, startMs: Long): Long? {
-    for (i in (fromIndex + 1) until lines.size) {
-        val candidate = lines[i].line.startMs
-        if (candidate > startMs) return candidate
+/**
+ * Multi-track binary lookup for line-synced kinetic lyrics. Overlapping sentences occupy
+ * independent tracks so each enters, holds, and exits on its own timing without cutting off or
+ * restarting concurrent sentences.
+ */
+internal class MotionLineIndex private constructor(
+    private val tracks: List<MotionLineTrack>,
+) {
+    fun hasVisibleAt(positionMs: Long): Boolean {
+        for (track in tracks) {
+            if (track.cueAt(positionMs) != null) return true
+        }
+        return false
+    }
+
+    fun cuesAt(positionMs: Long): List<MotionLineCue> {
+        if (tracks.isEmpty()) return emptyList()
+        if (tracks.size == 1) {
+            val cue = tracks[0].cueAt(positionMs) ?: return emptyList()
+            return listOf(cue)
+        }
+        val active = ArrayList<MotionLineCue>(tracks.size)
+        for (track in tracks) {
+            track.cueAt(positionMs)?.let { active += it }
+        }
+        return active
+    }
+
+    companion object {
+        fun fromLines(lines: List<LineLyric>): MotionLineIndex {
+            val entries = lines.mapIndexedNotNull { index, line ->
+                if (line.text.isBlank()) null else RawMotionLine(index, line)
+            }
+            if (entries.isEmpty()) return MotionLineIndex(emptyList())
+            val buckets = partitionLinesIntoTracks(entries)
+            return MotionLineIndex(buckets.mapIndexed { idx, bucket -> MotionLineTrack(idx, bucket) })
+        }
+    }
+}
+
+private fun partitionLinesIntoTracks(entries: List<RawMotionLine>): List<List<RawMotionLine>> {
+    val buckets = mutableListOf<MutableList<RawMotionLine>>()
+    for (entry in entries) {
+        val target = findAvailableLineTrack(buckets, entry.line)
+        if (target != null) {
+            target += entry
+        } else {
+            buckets += mutableListOf(entry)
+        }
+    }
+    return buckets
+}
+
+private fun findAvailableLineTrack(
+    buckets: List<MutableList<RawMotionLine>>,
+    candidate: LineLyric,
+): MutableList<RawMotionLine>? {
+    for (bucket in buckets) {
+        val prev = bucket.last().line
+        val overlaps = sentencesOverlap(
+            prevStartMs = prev.startMs,
+            prevEndMs = prev.endMs,
+            prevPosition = prev.position,
+            prevBackground = false,
+            nextStartMs = candidate.startMs,
+            nextEndMs = candidate.endMs,
+            nextPosition = candidate.position,
+            nextBackground = false,
+        )
+        if (!overlaps) return bucket
     }
     return null
 }
@@ -88,6 +184,10 @@ private fun LyricsTimingIndex.nextStrictlyGreaterStartMs(fromIndex: Int, startMs
 // Text shadows extend beyond glyph/layout bounds. Leave room *inside* the
 // graphics layer so alpha animation cannot crop the blur against its edges.
 private val MotionLyricShadowInset = 26.dp
+
+// Cancel out double vertical shadow padding between stacked simultaneous sentences while keeping
+// each item's own graphicsLayer shadow inset intact.
+private val ConcurrentStackSpacing = -32.dp
 
 private fun smoothstep(value: Float): Float {
     val t = value.coerceIn(0f, 1f)
@@ -130,8 +230,9 @@ private fun Modifier.lyricMotion(
     slide: TargetBasedAnimation<Float, AnimationVector1D>,
     word: TimedToken? = null,
     maxScaleX: Float = Float.POSITIVE_INFINITY,
+    alphaMultiplier: Float = 1f,
 ): Modifier {
-    val duration = leaveAt - enterAt
+    val duration = (leaveAt - enterAt).coerceAtLeast(1L)
     val transitionBudget = (duration.milliseconds * MOTION_TRANSITION_FRACTION.toDouble())
         .inWholeNanoseconds
     val effectsWindow = minOf(transitionBudget, effects.durationNanos)
@@ -155,7 +256,7 @@ private fun Modifier.lyricMotion(
         } else {
             (slideOut * 10.dp.toPx() - (1f - slideIn) * 17.dp.toPx()) * wordTravel
         }
-        alpha = minOf(enter, 1f - exit).coerceIn(0f, 1f)
+        alpha = (minOf(enter, 1f - exit) * alphaMultiplier).coerceIn(0f, 1f)
         val scale = 0.95f + 0.05f * (enter - exit)
         val stretch = if (word != null) motionWordStretch(word, now) else 1f
         scaleX = minOf(scale * stretch, maxScaleX)
@@ -202,63 +303,159 @@ internal fun MotionLyrics(
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val compact = maxWidth < 400.dp
-        val fontSize = if (compact) 48.sp else 72.sp
-        val style =
+        val baseStyle =
             MaterialTheme.typography.displaySmall.copy(
-                fontSize = fontSize,
-                lineHeight = if (compact) 54.sp else 80.sp,
                 fontWeight = FontWeight.Black,
                 shadow = Shadow(backgroundColor, Offset(1f, 3f), 12f),
             )
         if (words != null) {
-            // Only recompose when the displayed word changes. The letterform is
-            // then animated entirely in a graphics layer, with no remeasurement.
-            val currentWord =
-                rememberLyricsStructure(words, positionMs) { words.at(positionMs.value) }
-            val word = currentWord.value
-            if (word != null) {
-                val token = remember(word) { TimedToken(word.text, word.startMs, word.endMs) }
-                val measurer = rememberTextMeasurer()
-                val measuredWidth =
-                    remember(word, style, measurer) {
-                        measurer
-                            .measure(word.text, style = style, softWrap = false, maxLines = 1)
-                            .size
-                            .width
-                    }
-                        .coerceAtLeast(1)
-                val maxScale =
-                    with(LocalDensity.current) {
-                        maxWidth.toPx() / (measuredWidth + 2f * MotionLyricShadowInset.toPx())
-                    }
-                Text(
-                    text = word.text,
-                    modifier = Modifier.wrapContentWidth(unbounded = true).lyricMotion(
-                        positionMs, word.startMs, word.endMs, effects, slide,
-                        word = token,
-                        maxScaleX = maxScale,
-                    ),
-                    style = style,
-                    color = lyricColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Visible,
-                )
-            }
+            MotionWordStack(
+                words = words,
+                positionMs = positionMs,
+                maxWidth = maxWidth,
+                compact = compact,
+                baseStyle = baseStyle,
+                lyricColor = lyricColor,
+                effects = effects,
+                slide = slide,
+            )
         } else if (lines != null) {
-            val currentCue by rememberLyricsStructure(lines, positionMs) {
-                lines.motionLineCueAt(positionMs.value)
+            MotionLineStack(
+                lines = lines,
+                positionMs = positionMs,
+                compact = compact,
+                baseStyle = baseStyle,
+                lyricColor = lyricColor,
+                effects = effects,
+                slide = slide,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MotionWordStack(
+    words: MotionWordIndex,
+    positionMs: State<Long>,
+    maxWidth: Dp,
+    compact: Boolean,
+    baseStyle: TextStyle,
+    lyricColor: Color,
+    effects: TargetBasedAnimation<Float, AnimationVector1D>,
+    slide: TargetBasedAnimation<Float, AnimationVector1D>,
+) {
+    // Only recompose when the displayed word(s) or active voice tracks change.
+    val activeSlots by rememberLyricsStructure(words, positionMs) {
+        words.activeSlotsAt(positionMs.value)
+    }
+    if (activeSlots.isEmpty()) return
+
+    val trackCount = activeSlots.size
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ConcurrentStackSpacing, Alignment.CenterVertically),
+    ) {
+        for (slot in activeSlots) {
+            key(slot.trackIndex) {
+                val style = wordTrackStyle(baseStyle, compact, trackCount, slot.isBackground)
+                val word = slot.word
+                if (word != null) {
+                    MotionWordItem(
+                        word = word,
+                        positionMs = positionMs,
+                        maxWidth = maxWidth,
+                        style = style,
+                        lyricColor = lyricColor,
+                        alphaMultiplier = if (slot.isBackground) BACKGROUND_VOCAL_ALPHA else 1f,
+                        effects = effects,
+                        slide = slide,
+                    )
+                } else {
+                    val slotHeight = with(LocalDensity.current) {
+                        style.lineHeight.toDp() + MotionLyricShadowInset * 2
+                    }
+                    Spacer(Modifier.height(slotHeight))
+                }
             }
-            val cue = currentCue
-            if (cue != null) {
+        }
+    }
+}
+
+@Composable
+private fun MotionWordItem(
+    word: MotionWord,
+    positionMs: State<Long>,
+    maxWidth: Dp,
+    style: TextStyle,
+    lyricColor: Color,
+    alphaMultiplier: Float,
+    effects: TargetBasedAnimation<Float, AnimationVector1D>,
+    slide: TargetBasedAnimation<Float, AnimationVector1D>,
+) {
+    val token = remember(word) { TimedToken(word.text, word.startMs, word.endMs) }
+    val measurer = rememberTextMeasurer()
+    val measuredWidth =
+        remember(word, style, measurer) {
+            measurer
+                .measure(word.text, style = style, softWrap = false, maxLines = 1)
+                .size
+                .width
+        }
+            .coerceAtLeast(1)
+    val maxScale =
+        with(LocalDensity.current) {
+            maxWidth.toPx() / (measuredWidth + 2f * MotionLyricShadowInset.toPx())
+        }
+    Text(
+        text = word.text,
+        modifier = Modifier.wrapContentWidth(unbounded = true).lyricMotion(
+            positionMs = positionMs,
+            enterAt = word.startMs,
+            leaveAt = word.endMs,
+            effects = effects,
+            slide = slide,
+            word = token,
+            maxScaleX = maxScale,
+            alphaMultiplier = alphaMultiplier,
+        ),
+        style = style,
+        color = lyricColor,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Visible,
+    )
+}
+
+@Composable
+private fun MotionLineStack(
+    lines: MotionLineIndex,
+    positionMs: State<Long>,
+    compact: Boolean,
+    baseStyle: TextStyle,
+    lyricColor: Color,
+    effects: TargetBasedAnimation<Float, AnimationVector1D>,
+    slide: TargetBasedAnimation<Float, AnimationVector1D>,
+) {
+    val activeCues by rememberLyricsStructure(lines, positionMs) {
+        lines.cuesAt(positionMs.value)
+    }
+    if (activeCues.isEmpty()) return
+
+    val trackCount = activeCues.size
+    val style = lineTrackStyle(baseStyle, compact, trackCount)
+    Column(
+        modifier = Modifier.fillMaxWidth().animateContentSize(motionScheme.defaultSpatialSpec()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ConcurrentStackSpacing, Alignment.CenterVertically),
+    ) {
+        for (cue in activeCues) {
+            key(cue.trackIndex) {
                 Text(
                     text = cue.text,
                     modifier = Modifier.fillMaxWidth()
                         .lyricMotion(positionMs, cue.enterAt, cue.leaveAt, effects, slide),
-                    style = style.copy(
-                        fontSize = if (compact) 36.sp else 52.sp,
-                        lineHeight = if (compact) 41.sp else 57.sp,
-                    ),
+                    style = style,
                     textAlign = TextAlign.Center,
                     color = lyricColor,
                 )
@@ -266,3 +463,38 @@ internal fun MotionLyrics(
         }
     }
 }
+
+private fun wordTrackStyle(
+    baseStyle: TextStyle,
+    compact: Boolean,
+    trackCount: Int,
+    isBackground: Boolean,
+): TextStyle = when {
+    isBackground && trackCount <= 1 -> baseStyle.scaled(compact, 40, 46, 60, 68)
+    isBackground && trackCount == 2 -> baseStyle.scaled(compact, 30, 36, 44, 50)
+    isBackground -> baseStyle.scaled(compact, 24, 28, 34, 40)
+    trackCount <= 1 -> baseStyle.scaled(compact, 48, 54, 72, 80)
+    trackCount == 2 -> baseStyle.scaled(compact, 38, 44, 56, 64)
+    else -> baseStyle.scaled(compact, 30, 36, 44, 50)
+}
+
+private fun lineTrackStyle(
+    baseStyle: TextStyle,
+    compact: Boolean,
+    trackCount: Int,
+): TextStyle = when {
+    trackCount <= 1 -> baseStyle.scaled(compact, 36, 41, 52, 57)
+    trackCount == 2 -> baseStyle.scaled(compact, 28, 33, 40, 46)
+    else -> baseStyle.scaled(compact, 22, 26, 32, 37)
+}
+
+private fun TextStyle.scaled(
+    compact: Boolean,
+    compactFontSp: Int,
+    compactLineSp: Int,
+    wideFontSp: Int,
+    wideLineSp: Int,
+): TextStyle = copy(
+    fontSize = (if (compact) compactFontSp else wideFontSp).sp,
+    lineHeight = (if (compact) compactLineSp else wideLineSp).sp,
+)

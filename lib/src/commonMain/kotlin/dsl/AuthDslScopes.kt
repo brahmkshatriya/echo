@@ -3,6 +3,7 @@ package dev.brahmkshatriya.echo.dsl
 import dev.brahmkshatriya.echo.EchoDsl
 import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.AuthResult
+import dev.brahmkshatriya.echo.models.EchoUiActionResponse
 import dev.brahmkshatriya.echo.models.FormField
 import dev.brahmkshatriya.echo.models.WebProfile
 import dev.brahmkshatriya.echo.models.WebViewResult
@@ -10,12 +11,11 @@ import dev.brahmkshatriya.echo.models.WebViewResult
 /**
  * DSL scope configuring an interactive browser sign-in flow inside `auth { webLogin(...) { ... } }`.
  *
- * ### Available inside `webLogin(...) { ... }`
- * - **Required:** [onComplete][dev.brahmkshatriya.echo.dsl.WebLoginScope.onComplete]: converts captured [WebViewResult][dev.brahmkshatriya.echo.models.WebViewResult] into an [AuthResult][dev.brahmkshatriya.echo.models.AuthResult]
- * - **Optional:** [profile][dev.brahmkshatriya.echo.dsl.WebLoginScope.profile] ([WebProfile][dev.brahmkshatriya.echo.models.WebProfile]), [stopUrlPattern][dev.brahmkshatriya.echo.dsl.WebLoginScope.stopUrlPattern], [captureCookieUrls][dev.brahmkshatriya.echo.dsl.WebLoginScope.captureCookieUrls], [headers][dev.brahmkshatriya.echo.dsl.WebLoginScope.headers],
- *   [userAgent][dev.brahmkshatriya.echo.dsl.WebLoginScope.userAgent], [userScripts][dev.brahmkshatriya.echo.dsl.WebLoginScope.userScripts], [evaluateJsOnStop][dev.brahmkshatriya.echo.dsl.WebLoginScope.evaluateJsOnStop], [awaitPostMessage][dev.brahmkshatriya.echo.dsl.WebLoginScope.awaitPostMessage]
+ * - **Required:** [onComplete] (maps [WebViewResult] to [AuthResult])
+ * - **Optional:** [profile], [stopUrlPattern], [captureCookieUrls], [headers], [userAgent],
+ *   [userScripts], [evaluateJsOnStop], [awaitPostMessage]
  *
- * In Wasm extensions, requires Gradle `permissions { webView(...) }` covering `initialUrl` and [captureCookieUrls][dev.brahmkshatriya.echo.dsl.WebLoginScope.captureCookieUrls] (not applicable to native extensions).
+ * Requires Gradle `permissions { webView(...) }` covering `initialUrl` and [captureCookieUrls].
  *
  * ```kotlin
  * webLogin("web", "Sign in", "https://example.com/signin") {
@@ -23,100 +23,80 @@ import dev.brahmkshatriya.echo.models.WebViewResult
  *     stopUrlPattern = "^https://example\\.com/home"
  *     captureCookieUrls = listOf("https://example.com")
  *     onComplete { result ->
- *         val token = result.cookies.values.flatten()
+ *         val sid = result.cookies.values.flatten()
  *             .firstOrNull { it.name == "sid" }?.value
  *             ?: throw EchoError.LoginRequired.asException()
- *         val me = api.fetchMe(token)
- *         val avatar = me.avatar?.toImageSource()
- *         val account = Account(me.id, me.name, avatar = avatar)
- *         AuthResult(account, secrets = mapOf("token" to token))
+ *         AuthResult(Account("u-1", "User"), secrets = mapOf("sid" to sid))
  *     }
  * }
  * ```
  *
  * @see AuthFeatureScope.webLogin
  * @see dev.brahmkshatriya.echo.models.WebViewTask
+ * @see WebViewResult
  */
 @EchoDsl
-public interface WebLoginScope {
-    /** Optional initial HTTP headers passed when requesting `initialUrl`. */
+public interface WebLoginScope : EchoServices {
+    /** Optional initial HTTP headers sent when requesting `initialUrl`. */
     public var headers: Map<String, String>
 
     /** Optional custom `User-Agent` header string. */
     public var userAgent: String?
 
-    /** Cookie/session storage profile (`Ephemeral` by default or `WebProfile.Persistent(...)`). */
+    /** Cookie/session storage profile ([WebProfile.Ephemeral] by default, or [WebProfile.Persistent]). */
     public var profile: WebProfile
 
-    /** Optional URL regex (full or substring match) that stops the login WebView automatically when navigated to. */
+    /** Optional URL regex (full or substring match) completing the login WebView automatically. */
     public var stopUrlPattern: String?
 
-    /** Additional URLs whose cookies are captured in [WebViewResult.cookies][dev.brahmkshatriya.echo.models.WebViewResult.cookies] (cookies for `finalUrl` are also captured automatically; in Wasm extensions, each URL must be permitted by `permissions { webView(...) }`). */
+    /** Additional URLs whose cookies are captured in [WebViewResult.cookies] (each must match `permissions { webView(...) }`). */
     public var captureCookieUrls: List<String>
 
-    /** JavaScript snippets injected at document-end into pages loaded during the login WebView session. */
+    /** JavaScript snippets injected at document-end into loaded pages. */
     public var userScripts: List<String>
 
-    /** Optional JavaScript expression evaluated when the WebView finishes (after [stopUrlPattern][dev.brahmkshatriya.echo.dsl.WebLoginScope.stopUrlPattern] matches, a message arrives via `window.webviewKmp.postMessage(...)` when [awaitPostMessage][dev.brahmkshatriya.echo.dsl.WebLoginScope.awaitPostMessage] is `true`, or the initial page finishes loading); its JSON-encoded result is placed in [WebViewResult.jsResult][dev.brahmkshatriya.echo.models.WebViewResult.jsResult]. */
+    /** Optional JavaScript expression evaluated when the WebView stops; JSON-encoded into [WebViewResult.jsResult]. */
     public var evaluateJsOnStop: String?
 
-    /** When `true` and [stopUrlPattern][dev.brahmkshatriya.echo.dsl.WebLoginScope.stopUrlPattern] is unset, waits for the first page `window.webviewKmp.postMessage(payload)` call before finishing and returning [WebViewResult.messages][dev.brahmkshatriya.echo.models.WebViewResult.messages]. */
+    /** When `true` and [stopUrlPattern] is unset, waits for `window.webviewKmp.postMessage(payload)`. */
     public var awaitPostMessage: Boolean
 
     /**
-     * **Required.** Registers the callback converting [WebViewResult][dev.brahmkshatriya.echo.models.WebViewResult] (captured cookies/URL/JS
-     * result) into an [AuthResult][dev.brahmkshatriya.echo.models.AuthResult].
-     *
-     * @param handler Suspending callback returning the signed-in [AuthResult][dev.brahmkshatriya.echo.models.AuthResult] (throw an [EchoError][dev.brahmkshatriya.echo.models.EchoError]
-     * via [EchoError.asException][dev.brahmkshatriya.echo.models.asException] on failure, e.g. `throw EchoError.LoginRequired.asException()`).
+     * **Required.** Converts captured [WebViewResult] into an [AuthResult] (throw
+     * [EchoError.LoginRequired][dev.brahmkshatriya.echo.models.EchoError.LoginRequired] via `asException()` on failure).
      */
     public fun onComplete(handler: suspend (WebViewResult) -> AuthResult)
 }
 
 /**
- * DSL scope configuring a credential form login inside `auth { formLogin(...) { ... } }`.
+ * DSL scope configuring a native credential form inside `auth { formLogin(...) { ... } }`.
  *
- * ### Available inside `formLogin(...) { ... }`
- * - **Required:** [onSubmit][dev.brahmkshatriya.echo.dsl.FormLoginScope.onSubmit]: authenticates submitted `Map<key, value>` and returns [AuthResult][dev.brahmkshatriya.echo.models.AuthResult]
- * - **Fields:** [field][dev.brahmkshatriya.echo.dsl.FormLoginScope.field] (helper) or [fields][dev.brahmkshatriya.echo.dsl.FormLoginScope.fields] (`List<FormField>`, supporting [Text][dev.brahmkshatriya.echo.models.FormField.FieldType.Text],
- *   [Password][dev.brahmkshatriya.echo.models.FormField.FieldType.Password], [Email][dev.brahmkshatriya.echo.models.FormField.FieldType.Email],
- *   [Url][dev.brahmkshatriya.echo.models.FormField.FieldType.Url], [Multiline][dev.brahmkshatriya.echo.models.FormField.FieldType.Multiline])
+ * - **Required:** [onSubmit] (authenticates submitted `Map<key, value>` and returns [AuthResult])
+ * - **Fields:** [field] or [fields] (`List<FormField>`)
  *
  * ```kotlin
  * formLogin("api_key", "Sign in with API Key") {
  *     field("server", "Server URL", FormField.FieldType.Url)
- *     field("key", "API Key", FormField.FieldType.Password)
+ *     field("key", "API Key", FormField.FieldType.Password, hint = "Paste key")
  *     onSubmit { values ->
  *         val server = values.getValue("server").trimEnd('/')
  *         val key = values.getValue("key")
- *         val user = api.verify(server, key)
- *         val account = Account(user.id, user.name)
- *         AuthResult(account, secrets = mapOf("key" to key))
+ *         val account = Account("u-1", "User", subtitle = server)
+ *         AuthResult(account, secrets = mapOf("server" to server, "key" to key))
  *     }
  * }
  * ```
  *
  * @see AuthFeatureScope.formLogin
- * @see dev.brahmkshatriya.echo.models.FormField
+ * @see FormField
+ * @see AuthResult
  */
 @EchoDsl
-public interface FormLoginScope {
-    /**
-     * Input fields rendered in the sign-in dialog (may be built with [field][dev.brahmkshatriya.echo.dsl.FormLoginScope.field] or assigned directly).
-     * Assigning `fields = listOf(...)` replaces any fields previously added via [field][dev.brahmkshatriya.echo.dsl.FormLoginScope.field].
-     */
+public interface FormLoginScope : EchoServices {
+    /** Input fields rendered in the dialog (assigning replaces any fields added via [field]). */
     public var fields: List<FormField>
 
-    /**
-     * Appends an input field to [fields][dev.brahmkshatriya.echo.dsl.FormLoginScope.fields].
-     *
-     * @param key Key used in the submitted form value map passed to [onSubmit][dev.brahmkshatriya.echo.dsl.FormLoginScope.onSubmit].
-     * @param label User-visible field label.
-     * @param type Input presentation mode ([FormField.FieldType][dev.brahmkshatriya.echo.models.FormField.FieldType]).
-     * @param required Whether non-empty input is required.
-     * @param hint Optional placeholder text.
-     * @param default Optional pre-populated value.
-     */
+    /** Appends an input [FormField] to [fields]. */
     public fun field(
         key: String,
         label: String,
@@ -126,145 +106,130 @@ public interface FormLoginScope {
         default: String = "",
     )
 
-    /**
-     * **Required.** Registers the form submission callback receiving `Map<key, submittedValue>`.
-     *
-     * @param handler Suspending callback authenticating the user and returning [AuthResult][dev.brahmkshatriya.echo.models.AuthResult].
-     */
+    /** **Required.** Authenticates submitted `Map<key, value>` and returns an [AuthResult]. */
     public fun onSubmit(handler: suspend (Map<String, String>) -> AuthResult)
 }
 
 /**
- * DSL scope configuring an OAuth 2.0 redirect sign-in inside `auth { oauthLogin(...) { ... } }`.
+ * DSL scope configuring a named step inside `auth { customLogin(...) { step(id) { ... } } }`.
  *
- * ### Available inside `oauthLogin(...) { ... }`
- * - **Required:** [onCallback][dev.brahmkshatriya.echo.dsl.OAuthLoginScope.onCallback]: exchanges the returned authorization `code` for an [AuthResult][dev.brahmkshatriya.echo.models.AuthResult]
- * - **Optional:** [scopes][dev.brahmkshatriya.echo.dsl.OAuthLoginScope.scopes], [pkce][dev.brahmkshatriya.echo.dsl.OAuthLoginScope.pkce] (`true` by default)
+ * @see CustomLoginScope.step
+ */
+@EchoDsl
+public interface CustomLoginStepScope : EchoServices {
+    /** **Required.** Builds the declarative UI tree for this named sign-in step. */
+    public fun render(block: suspend EchoUiRenderScope.() -> Unit)
+
+    /** Handles actions within this step, receiving current `textField(...)` values in `values`. */
+    public fun onAction(
+        handler: suspend (actionId: String, payload: String?, values: Map<String, String>) -> EchoUiActionResponse,
+    )
+}
+
+/**
+ * DSL scope configuring a declarative Material3 sign-in UI inside `auth { customLogin(...) { ... } }`.
+ *
+ * Use for 2FA/OTP prompts, device-code flows, or multi-step server discovery. Finish sign-in via
+ * [accounts][EchoServices.accounts] (`accounts.upsert(..., select = true)`) and `EchoUiActionResponse(close = true)`.
+ * Navigate between steps with `EchoUiActionResponse(navigateTo = EchoUiSurfaceId.auth(methodId, "otp"))`
+ * or declare structured steps via [step].
+ *
+ * - **Required:** [render]
+ * - **Optional:** [onAction] (3-arg or step-aware 4-arg), [step]
  *
  * ```kotlin
- * oauthLogin(
- *     id = "oauth",
- *     label = "Sign in with OAuth",
- *     authorizeUrl = "https://auth.example.com/authorize",
- *     redirectUri = "echo://auth/example",
- *     clientId = "echo-client",
- * ) {
- *     scopes = listOf("library:read")
- *     onCallback { _, code ->
- *         val authCode = code ?: throw EchoError.LoginRequired.asException()
- *         val session = api.exchangeCode(authCode)
- *         val account = Account(session.userId, session.name)
- *         AuthResult(account, secrets = mapOf("token" to session.token))
+ * customLogin("device", "Sign in with Code") {
+ *     render {
+ *         text("Enter the 6-digit code from example.com/activate")
+ *         textField("otp", "2FA Code", hint = "123456")
+ *         button("Verify", actionId = "verify", style = UiButtonStyle.Filled, fillWidth = true)
+ *     }
+ *     onAction { actionId, _, values ->
+ *         if (actionId == "verify") {
+ *             val code = values["otp"].orEmpty()
+ *             accounts.upsert(
+ *                 account = Account("u-1", "User"),
+ *                 secrets = mapOf("token" to code),
+ *                 replaceSecrets = true,
+ *                 select = true,
+ *             )
+ *             return@onAction EchoUiActionResponse(message = "Signed in", close = true)
+ *         }
+ *         EchoUiActionResponse(refresh = true)
  *     }
  * }
  * ```
  *
- * @see AuthFeatureScope.oauthLogin
+ * @see AuthFeatureScope.customLogin
+ * @see CustomLoginStepScope
+ * @see EchoUiRenderScope
+ * @see EchoAccounts
  */
 @EchoDsl
-public interface OAuthLoginScope {
-    /** Requested OAuth scope strings. */
-    public var scopes: List<String>
-
-    /** Whether to append PKCE (`code_challenge`) parameters automatically (`true` by default). */
-    public var pkce: Boolean
-
+public interface CustomLoginScope : EchoServices {
     /**
-     * **Required.** Registers the callback receiving the redirected `callbackUrl` and extracted
-     * authorization `code`.
-     *
-     * @param handler Suspending callback exchanging `code` for tokens and returning [AuthResult][dev.brahmkshatriya.echo.models.AuthResult].
+     * **Required.** Builds the declarative UI tree for this login flow (re-invoked on
+     * `refresh = true`, step navigation, or [ExtensionEvent.UiInvalidated][dev.brahmkshatriya.echo.models.ExtensionEvent.UiInvalidated]).
      */
-    public fun onCallback(handler: suspend (callbackUrl: String, code: String?) -> AuthResult)
+    public fun render(block: suspend EchoUiRenderScope.() -> Unit)
+
+    /** Handles actions within this login UI, receiving current `textField(...)` values in `values`. */
+    public fun onAction(
+        handler: suspend (actionId: String, payload: String?, values: Map<String, String>) -> EchoUiActionResponse,
+    )
+
+    /** Step-aware overload receiving active `step` (`null` on the root surface) alongside `actionId`, `payload`, and `values`. */
+    public fun onAction(
+        handler: suspend (step: String?, actionId: String, payload: String?, values: Map<String, String>) -> EchoUiActionResponse,
+    )
+
+    /** Declares a named step addressed via [EchoUiSurfaceId.auth][dev.brahmkshatriya.echo.models.EchoUiSurfaceId.auth]`(methodId, id)`. */
+    public fun step(id: String, block: CustomLoginStepScope.() -> Unit)
 }
 
 /**
- * Capability configuration DSL for user authentication and active-account lifecycle (`auth { ... }`).
+ * Capability DSL for user authentication and active-account lifecycle ([EchoScope.auth]).
  *
- * ### Available inside `auth { ... }`
- * - **Sign-in methods** (register one or more to advertise [Capability.Auth][dev.brahmkshatriya.echo.models.Capability.Auth]):
- *   - [webLogin][dev.brahmkshatriya.echo.dsl.AuthFeatureScope.webLogin]: interactive browser/WebView login ([WebLoginScope][dev.brahmkshatriya.echo.dsl.WebLoginScope])
- *   - [formLogin][dev.brahmkshatriya.echo.dsl.AuthFeatureScope.formLogin]: native credential/token input form ([FormLoginScope][dev.brahmkshatriya.echo.dsl.FormLoginScope])
- *   - [oauthLogin][dev.brahmkshatriya.echo.dsl.AuthFeatureScope.oauthLogin]: OAuth 2.0 / PKCE browser redirect flow ([OAuthLoginScope][dev.brahmkshatriya.echo.dsl.OAuthLoginScope])
- * - **Optional lifecycle:**
- *   - [onAccountChanged][dev.brahmkshatriya.echo.dsl.AuthFeatureScope.onAccountChanged]: called on startup, sign-in, account switch, and sign-out (`null`)
+ * - **Sign-in methods** (registering one or more advertises [Capability.Auth][dev.brahmkshatriya.echo.models.Capability.Auth]):
+ *   [webLogin] ([WebLoginScope]), [formLogin] ([FormLoginScope]), [customLogin] ([CustomLoginScope])
+ * - **Lifecycle:** [onAccountChanged] (called on startup, sign-in, account switch, and sign-out)
  *
- * Persist tokens that your extension needs to read back via [EchoScope.credentials][dev.brahmkshatriya.echo.dsl.EchoScope.credentials]
- * (`credentials.put(...)` / `credentials.bindHttpHeader(...)`) inside your login callback; never
- * store secrets in [Account.extras][dev.brahmkshatriya.echo.models.Account.extras]. Note that [AuthResult.secrets][dev.brahmkshatriya.echo.models.AuthResult.secrets] is stored in a separate
- * host-managed per-account vault and is not automatically mirrored into [EchoScope.credentials][dev.brahmkshatriya.echo.dsl.EchoScope.credentials].
- *
- * Repeated `auth { ... }` blocks merge (`onAccountChanged` listeners accumulate; duplicate login
- * method IDs overwrite earlier entries). An empty `auth { }` or `onAccountChanged`-only block is
- * valid and does not advertise [Capability.Auth][dev.brahmkshatriya.echo.models.Capability.Auth].
+ * Return credentials in [AuthResult.secrets] (never [Account.extras]); Echo encrypts them per
+ * account in the OS keystore, delivers them to [onAccountChanged], exposes mid-session updates via
+ * [accounts][EchoServices.accounts], and deletes them on sign-out. Repeated `auth { ... }` blocks merge.
  *
  * ```kotlin
+ * var activeToken: String? = null
  * auth {
- *     onAccountChanged { account ->
- *         if (account == null) {
- *             credentials.remove("token")
- *             return@onAccountChanged
- *         }
- *         val token = credentials.get("token") ?: return@onAccountChanged
- *         credentials.bindHttpHeader(
- *             name = "auth",
- *             headerName = "Authorization",
- *             headerValue = "Bearer $token",
- *             allowedHosts = listOf("api.example.com"),
- *         )
+ *     onAccountChanged { account, secrets ->
+ *         activeToken = if (account == null) null else secrets["token"]
  *     }
  *     formLogin("token", "API Token") {
  *         field("token", "Access Token", FormField.FieldType.Password)
  *         onSubmit { values ->
  *             val token = values.getValue("token")
- *             credentials.put("token", token)
- *             val account = Account(id = "u-1", name = "Signed-in User")
- *             AuthResult(account)
+ *             AuthResult(Account("u-1", "Signed-in User"), secrets = mapOf("token" to token))
  *         }
  *     }
  * }
  * ```
  *
  * @see EchoScope.auth
- * @see dev.brahmkshatriya.echo.models.AuthResult
+ * @see WebLoginScope
+ * @see FormLoginScope
+ * @see CustomLoginScope
+ * @see AuthResult
+ * @see EchoAccounts
  */
 @EchoDsl
-public interface AuthFeatureScope {
+public interface AuthFeatureScope : EchoServices {
     /**
-     * Registers a listener notified on startup when a persisted account is active, and whenever the
-     * user signs in, switches accounts, or signs out (`account == null` when signed out).
-     *
-     * @param listener Suspending callback receiving the newly active [Account][dev.brahmkshatriya.echo.models.Account], or `null` when signed out.
+     * Notified on startup when a persisted account is active, and on every sign-in, account switch,
+     * or sign-out (`account == null`, `secrets == emptyMap()`). See [AuthFeatureScope].
      */
-    public fun onAccountChanged(listener: suspend (Account?) -> Unit)
+    public fun onAccountChanged(listener: suspend (account: Account?, secrets: Map<String, String>) -> Unit)
 
-    /**
-     * Declares an interactive WebView-based sign-in method ([AuthMethodSpec.WebLogin][dev.brahmkshatriya.echo.models.AuthMethodSpec.WebLogin]).
-     *
-     * - **Required inside:** [onComplete][dev.brahmkshatriya.echo.dsl.WebLoginScope.onComplete]
-     * - **Optional inside:** [profile][dev.brahmkshatriya.echo.dsl.WebLoginScope.profile], [stopUrlPattern][dev.brahmkshatriya.echo.dsl.WebLoginScope.stopUrlPattern],
-     *   [captureCookieUrls][dev.brahmkshatriya.echo.dsl.WebLoginScope.captureCookieUrls], [headers][dev.brahmkshatriya.echo.dsl.WebLoginScope.headers],
-     *   [userAgent][dev.brahmkshatriya.echo.dsl.WebLoginScope.userAgent], [userScripts][dev.brahmkshatriya.echo.dsl.WebLoginScope.userScripts],
-     *   [evaluateJsOnStop][dev.brahmkshatriya.echo.dsl.WebLoginScope.evaluateJsOnStop], [awaitPostMessage][dev.brahmkshatriya.echo.dsl.WebLoginScope.awaitPostMessage]
-     *
-     * ```kotlin
-     * webLogin("web", "Sign in", "https://example.com/login") {
-     *     stopUrlPattern = "^https://example\\.com/home"
-     *     captureCookieUrls = listOf("https://example.com")
-     *     onComplete { result ->
-     *         val sid = result.cookies.values.flatten()
-     *             .firstOrNull { it.name == "sid" }?.value
-     *             ?: throw EchoError.LoginRequired.asException()
-     *         AuthResult(Account("u-1", "User"), mapOf("sid" to sid))
-     *     }
-     * }
-     * ```
-     *
-     * @param id Unique authentication method ID.
-     * @param label Button label shown in Echo's login chooser.
-     * @param initialUrl Starting login page URL loaded inside the host WebView.
-     * @param block Configuration block executed on [WebLoginScope][dev.brahmkshatriya.echo.dsl.WebLoginScope].
-     */
+    /** Declares an interactive WebView sign-in method ([WebLoginScope]). See [WebLoginScope] for an example. */
     public fun webLogin(
         id: String,
         label: String,
@@ -272,62 +237,17 @@ public interface AuthFeatureScope {
         block: WebLoginScope.() -> Unit,
     )
 
-    /**
-     * Declares a declarative form-based sign-in method ([AuthMethodSpec.FormLogin][dev.brahmkshatriya.echo.models.AuthMethodSpec.FormLogin]).
-     *
-     * - **Required inside:** [onSubmit][dev.brahmkshatriya.echo.dsl.FormLoginScope.onSubmit]
-     * - **Fields:** [field][dev.brahmkshatriya.echo.dsl.FormLoginScope.field] / [fields][dev.brahmkshatriya.echo.dsl.FormLoginScope.fields]
-     *
-     * ```kotlin
-     * formLogin("token", "API Token") {
-     *     field("token", "Access Token", FormField.FieldType.Password)
-     *     onSubmit { values ->
-     *         val token = values.getValue("token")
-     *         AuthResult(Account("u-1", "User"), mapOf("token" to token))
-     *     }
-     * }
-     * ```
-     *
-     * @param id Unique authentication method ID.
-     * @param label Button label shown in Echo's login chooser.
-     * @param block Configuration block executed on [FormLoginScope][dev.brahmkshatriya.echo.dsl.FormLoginScope].
-     */
+    /** Declares a native form sign-in method ([FormLoginScope]). See [FormLoginScope] for an example. */
     public fun formLogin(
         id: String,
         label: String,
         block: FormLoginScope.() -> Unit,
     )
 
-    /**
-     * Declares an OAuth 2.0 redirect sign-in method ([AuthMethodSpec.OAuthLogin][dev.brahmkshatriya.echo.models.AuthMethodSpec.OAuthLogin]).
-     *
-     * - **Required inside:** [onCallback][dev.brahmkshatriya.echo.dsl.OAuthLoginScope.onCallback]
-     * - **Optional inside:** [scopes][dev.brahmkshatriya.echo.dsl.OAuthLoginScope.scopes], [pkce][dev.brahmkshatriya.echo.dsl.OAuthLoginScope.pkce]
-     *
-     * ```kotlin
-     * oauthLogin("oauth", "OAuth", authUrl, redirectUri, clientId) {
-     *     scopes = listOf("read")
-     *     onCallback { _, code ->
-     *         val authCode = code ?: throw EchoError.LoginRequired.asException()
-     *         val token = exchangeOAuthCode(authCode)
-     *         AuthResult(Account("u-1", "User"), mapOf("token" to token))
-     *     }
-     * }
-     * ```
-     *
-     * @param id Unique authentication method ID.
-     * @param label Button label shown in Echo's login chooser.
-     * @param authorizeUrl OAuth 2.0 authorization endpoint URL.
-     * @param redirectUri Redirect/callback URI registered with the OAuth provider.
-     * @param clientId OAuth client identifier.
-     * @param block Configuration block executed on [OAuthLoginScope][dev.brahmkshatriya.echo.dsl.OAuthLoginScope].
-     */
-    public fun oauthLogin(
+    /** Declares a declarative Material3 sign-in UI flow ([CustomLoginScope]). See [CustomLoginScope] for an example. */
+    public fun customLogin(
         id: String,
         label: String,
-        authorizeUrl: String,
-        redirectUri: String,
-        clientId: String,
-        block: OAuthLoginScope.() -> Unit,
+        block: CustomLoginScope.() -> Unit,
     )
 }

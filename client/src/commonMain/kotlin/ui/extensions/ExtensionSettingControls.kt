@@ -1,36 +1,45 @@
 package dev.brahmkshatriya.echo.app.ui.extensions
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardColors
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CardElevation
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.MaterialTheme.motionScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
@@ -51,8 +63,11 @@ import dev.brahmkshatriya.echo.app.ui.components.EchoSliderSettingRow
 import dev.brahmkshatriya.echo.app.ui.components.EchoSwitchSettingRow
 import dev.brahmkshatriya.echo.app.ui.components.EchoTextFieldLineHeightStyle
 import dev.brahmkshatriya.echo.app.ui.components.ExtensionIcon
+import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
 import dev.brahmkshatriya.echo.app.ui.components.formatMultiSelectionPreview
+import dev.brahmkshatriya.echo.app.ui.components.materialGroup
 import dev.brahmkshatriya.echo.dsl.EchoSettingCodec
+import dev.brahmkshatriya.echo.models.ChoiceOption
 import dev.brahmkshatriya.echo.models.SettingSchemaItem
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_chevron_right
@@ -77,8 +92,9 @@ internal fun partitionSettingsSchema(
 
     fun flushLoose() {
         if (loose.isNotEmpty()) {
+            val hasTitledGroup = groups.any { it.title.isNotBlank() }
             groups += SettingsSectionGroup(
-                title = if (groups.isEmpty()) defaultTitle else "More settings",
+                title = if (!hasTitledGroup) defaultTitle else "More settings",
                 summary = null,
                 items = loose.toList(),
             )
@@ -87,18 +103,27 @@ internal fun partitionSettingsSchema(
     }
 
     for (item in schema) {
-        if (item is SettingSchemaItem.Category) {
-            flushLoose()
-            val flattened = flattenCategoryItems(item.items)
-            if (flattened.isNotEmpty()) {
+        when (item) {
+            is SettingSchemaItem.Category -> {
+                flushLoose()
+                val flattened = flattenCategoryItems(item.items)
+                if (flattened.isNotEmpty()) {
+                    groups += SettingsSectionGroup(
+                        title = item.title,
+                        summary = item.summary,
+                        items = flattened,
+                    )
+                }
+            }
+            is SettingSchemaItem.Custom if loose.isEmpty() || item.title.isNotBlank() -> {
+                flushLoose()
                 groups += SettingsSectionGroup(
                     title = item.title,
                     summary = item.summary,
-                    items = flattened,
+                    items = listOf(item),
                 )
             }
-        } else {
-            loose += item
+            else -> loose += item
         }
     }
     flushLoose()
@@ -191,14 +216,6 @@ internal fun SliderSettingRow(
         enabled = enabled,
         stateKey = item.key,
         onValueCommit = onCommit,
-        valueBadge = { label ->
-            DetailMetaPill(
-                text = label,
-                containerColor = colorScheme.secondaryContainer,
-                contentColor = colorScheme.onSecondaryContainer,
-                monospace = true,
-            )
-        },
     )
 }
 
@@ -300,6 +317,21 @@ internal fun ActionSettingRow(
 }
 
 @Composable
+internal fun PageSettingRow(
+    item: SettingSchemaItem.Page,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    EchoSettingRow(
+        title = item.title,
+        summary = item.summary,
+        summaryMaxLines = 2,
+        enabled = enabled,
+        onClick = onClick,
+    )
+}
+
+@Composable
 internal fun TextSettingDialog(
     extensionId: String,
     item: SettingSchemaItem.Text,
@@ -385,6 +417,7 @@ internal fun ChoiceSettingSheet(
         title = item.title,
         options = options,
         selected = selectedValue,
+        searchable = item.searchBar,
         onDismiss = onDismiss,
         onSelect = onSelect,
     )
@@ -399,21 +432,85 @@ internal fun MultiChoiceSettingSheet(
     onApply: (Set<String>) -> Unit,
 ) {
     var draft by remember(extensionId, item.key) { mutableStateOf(selectedValues) }
+    val showSearch = item.searchBar ?: (item.options.size >= DEFAULT_CHOICE_SEARCH_THRESHOLD)
+    var searchQuery by remember(extensionId, item.key) { mutableStateOf("") }
+    val filteredOptions = remember(item.options, searchQuery, showSearch) {
+        val needle = if (showSearch) searchQuery.trim() else ""
+        val indexed = item.options.withIndex().toList()
+        if (needle.isEmpty()) {
+            indexed
+        } else {
+            indexed.filter { [_, option] ->
+                option.label.contains(needle, ignoreCase = true) ||
+                    option.summary?.contains(needle, ignoreCase = true) == true
+            }
+        }
+    }
+    val emptyMessage = if (filteredOptions.isEmpty() && searchQuery.isNotBlank()) {
+        "No matching options"
+    } else {
+        null
+    }
+    val transparentCardColors = CardDefaults.cardColors(
+        containerColor = Color.Transparent,
+        contentColor = colorScheme.onSurface,
+    )
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val cardModifier = Modifier.padding(horizontal = 20.dp)
 
     MultiSelectSettingSheet(
         title = item.title,
+        showSearch = showSearch && item.options.isNotEmpty(),
+        searchQuery = searchQuery,
+        onSearchQueryChange = { searchQuery = it },
+        emptyMessage = emptyMessage,
         onDismiss = onDismiss,
         onApply = { onApply(draft) },
+    ) { listState ->
+        emitMultiChoiceOptionsGroup(
+            listState = listState,
+            options = filteredOptions,
+            selectedValues = draft,
+            cardColors = transparentCardColors,
+            cardElevation = cardElevation,
+            cardModifier = cardModifier,
+            onToggle = { value, isChecked ->
+                draft = if (isChecked) draft + value else draft - value
+            },
+        )
+    }
+}
+
+private fun LazyListScope.emitMultiChoiceOptionsGroup(
+    listState: LazyListState,
+    options: List<IndexedValue<ChoiceOption>>,
+    selectedValues: Set<String>,
+    cardColors: CardColors,
+    cardElevation: CardElevation,
+    cardModifier: Modifier,
+    onToggle: (String, Boolean) -> Unit,
+) {
+    if (options.isEmpty()) return
+    materialGroup(
+        lazyListState = listState,
+        roundedCornerRadius = MaterialGroupDefaults.OuterRadius,
+        gap = MaterialGroupDefaults.CardGap,
     ) {
-        item.options.forEach { option ->
-            MultiChoiceOptionRow(
-                label = option.label,
-                summary = option.summary,
-                checked = option.value in draft,
-                onCheckedChange = { isChecked ->
-                    draft = if (isChecked) draft + option.value else draft - option.value
-                },
-            )
+        options.forEach { [originalIndex, option] ->
+            card(
+                key = "multi-$originalIndex",
+                contentType = "multi-option",
+                colors = cardColors,
+                elevation = cardElevation,
+                modifier = cardModifier,
+            ) {
+                MultiChoiceOptionRow(
+                    label = option.label,
+                    summary = option.summary,
+                    checked = option.value in selectedValues,
+                    onCheckedChange = { isChecked -> onToggle(option.value, isChecked) },
+                )
+            }
         }
     }
 }
@@ -425,31 +522,57 @@ private fun MultiChoiceOptionRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(
-                value = checked,
-                role = Role.Checkbox,
-                onValueChange = onCheckedChange,
-            )
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val containerColor by animateColorAsState(
+        targetValue = if (checked) colorScheme.secondaryContainer else colorScheme.surfaceContainerHigh,
+        animationSpec = motionScheme.fastEffectsSpec(),
+        label = "MultiOptionBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (checked) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+        animationSpec = motionScheme.fastEffectsSpec(),
+        label = "MultiOptionFg",
+    )
+    val subtitleColor = if (checked) {
+        colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RectangleShape,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Checkbox(checked = checked, onCheckedChange = null)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = typography.bodyLarge,
-                color = colorScheme.onSurface,
-            )
-            summary?.takeIf { it.isNotBlank() }?.let { sub ->
-                Text(
-                    text = sub,
-                    style = typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .toggleable(
+                    value = checked,
+                    role = Role.Checkbox,
+                    onValueChange = onCheckedChange,
                 )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Checkbox(checked = checked, onCheckedChange = null)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                summary?.takeIf { it.isNotBlank() }?.let { sub ->
+                    Text(
+                        text = sub,
+                        style = typography.bodySmall,
+                        color = subtitleColor,
+                    )
+                }
             }
         }
     }
@@ -465,29 +588,84 @@ internal fun ExtensionPickerSettingSheet(
     onApply: (Set<String>) -> Unit,
 ) {
     var draft by remember(extensionId, item.key) { mutableStateOf(selectedValues) }
+    val showSearch = candidates.size >= DEFAULT_CHOICE_SEARCH_THRESHOLD
+    var searchQuery by remember(extensionId, item.key) { mutableStateOf("") }
+    val filteredCandidates = remember(candidates, searchQuery, showSearch) {
+        val needle = if (showSearch) searchQuery.trim() else ""
+        if (needle.isEmpty()) {
+            candidates
+        } else {
+            candidates.filter { candidate ->
+                candidate.name.contains(needle, ignoreCase = true) ||
+                    candidate.id.contains(needle, ignoreCase = true) ||
+                    candidate.roleLabel().contains(needle, ignoreCase = true)
+            }
+        }
+    }
+    val emptyMessage = when {
+        candidates.isEmpty() -> "No matching extensions installed"
+        filteredCandidates.isEmpty() -> "No matching extensions"
+        else -> null
+    }
+    val transparentCardColors = CardDefaults.cardColors(
+        containerColor = Color.Transparent,
+        contentColor = colorScheme.onSurface,
+    )
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val cardModifier = Modifier.padding(horizontal = 20.dp)
 
     MultiSelectSettingSheet(
         title = item.title,
+        showSearch = showSearch,
+        searchQuery = searchQuery,
+        onSearchQueryChange = { searchQuery = it },
+        emptyMessage = emptyMessage,
         onDismiss = onDismiss,
         onApply = { onApply(draft) },
+    ) { listState ->
+        emitExtensionPickerOptionsGroup(
+            listState = listState,
+            candidates = filteredCandidates,
+            selectedValues = draft,
+            cardColors = transparentCardColors,
+            cardElevation = cardElevation,
+            cardModifier = cardModifier,
+            onToggle = { extId, isChecked ->
+                draft = if (isChecked) draft + extId else draft - extId
+            },
+        )
+    }
+}
+
+private fun LazyListScope.emitExtensionPickerOptionsGroup(
+    listState: LazyListState,
+    candidates: List<ManagedExtension>,
+    selectedValues: Set<String>,
+    cardColors: CardColors,
+    cardElevation: CardElevation,
+    cardModifier: Modifier,
+    onToggle: (String, Boolean) -> Unit,
+) {
+    if (candidates.isEmpty()) return
+    materialGroup(
+        lazyListState = listState,
+        roundedCornerRadius = MaterialGroupDefaults.OuterRadius,
+        gap = MaterialGroupDefaults.CardGap,
     ) {
-        if (candidates.isEmpty()) {
-            Text(
-                text = "No matching extensions installed",
-                style = typography.bodyMedium,
-                color = colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-            )
-            return@MultiSelectSettingSheet
-        }
         candidates.forEach { candidate ->
-            ExtensionPickerOptionRow(
-                extension = candidate,
-                checked = candidate.id in draft,
-                onCheckedChange = { isChecked ->
-                    draft = if (isChecked) draft + candidate.id else draft - candidate.id
-                },
-            )
+            card(
+                key = "ext-pick-${candidate.id}",
+                contentType = "ext-pick-option",
+                colors = cardColors,
+                elevation = cardElevation,
+                modifier = cardModifier,
+            ) {
+                ExtensionPickerOptionRow(
+                    extension = candidate,
+                    checked = candidate.id in selectedValues,
+                    onCheckedChange = { isChecked -> onToggle(candidate.id, isChecked) },
+                )
+            }
         }
     }
 }
@@ -495,14 +673,24 @@ internal fun ExtensionPickerSettingSheet(
 @Composable
 private fun MultiSelectSettingSheet(
     title: String,
+    showSearch: Boolean = false,
+    searchQuery: String = "",
+    onSearchQueryChange: (String) -> Unit = {},
+    emptyMessage: String? = null,
     onDismiss: () -> Unit,
     onApply: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
+    content: LazyListScope.(LazyListState) -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
+    val listState = rememberLazyListState()
+    LaunchedEffect(searchQuery) {
+        if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+            listState.scrollToItem(0)
+        }
+    }
     val dismiss = rememberSafeEchoSheetDismiss(sheetState, onDismiss)
     var applied by remember(title) { mutableStateOf(false) }
 
@@ -518,24 +706,75 @@ private fun MultiSelectSettingSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 16.dp),
-        ) {
-            EchoSheetHeader(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            MultiSelectSettingSheetHeader(
                 title = title,
+                showSearch = showSearch,
+                searchQuery = searchQuery,
+                onSearchQueryChange = onSearchQueryChange,
                 onDismiss = dismiss,
-                contentPadding = PaddingValues(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                trailingContent = {
-                    Button(onClick = commitApply, shapes = ButtonDefaults.shapes()) {
-                        Text("Apply")
-                    }
-                },
+                onApply = commitApply,
             )
-            content()
+            if (emptyMessage != null) {
+                Text(
+                    text = emptyMessage,
+                    style = typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 36.dp),
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(bottom = 20.dp),
+                ) {
+                    content(listState)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun MultiSelectSettingSheetHeader(
+    title: String,
+    showSearch: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onApply: () -> Unit,
+) {
+    if (showSearch) {
+        val searchPlaceholder = remember(title) {
+            title.takeIf { it.isNotBlank() }?.let { "Search ${it.lowercase()}" } ?: "Search"
+        }
+        EchoSearchSheetHeader(
+            query = searchQuery,
+            onQueryChange = onSearchQueryChange,
+            placeholder = searchPlaceholder,
+            onDismiss = onDismiss,
+        ) {
+            Button(
+                onClick = onApply,
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text("Apply")
+            }
+        }
+    } else {
+        EchoSheetHeader(
+            title = title,
+            onDismiss = onDismiss,
+            contentPadding = PaddingValues(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+            trailingContent = {
+                Button(onClick = onApply, shapes = ButtonDefaults.shapes()) {
+                    Text("Apply")
+                }
+            },
+        )
     }
 }
 
@@ -545,41 +784,67 @@ private fun ExtensionPickerOptionRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(
-                value = checked,
-                role = Role.Checkbox,
-                onValueChange = onCheckedChange,
-            )
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val containerColor by animateColorAsState(
+        targetValue = if (checked) colorScheme.secondaryContainer else colorScheme.surfaceContainerHigh,
+        animationSpec = motionScheme.fastEffectsSpec(),
+        label = "ExtPickerBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (checked) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+        animationSpec = motionScheme.fastEffectsSpec(),
+        label = "ExtPickerFg",
+    )
+    val subtitleColor = if (checked) {
+        colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RectangleShape,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Checkbox(checked = checked, onCheckedChange = null)
-        ExtensionIcon(
-            extension = extension,
+        Row(
             modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape),
-            fallbackIconSize = 18.dp,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = extension.name,
-                style = typography.bodyLarge,
-                color = colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .toggleable(
+                    value = checked,
+                    role = Role.Checkbox,
+                    onValueChange = onCheckedChange,
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Checkbox(checked = checked, onCheckedChange = null)
+            ExtensionIcon(
+                extension = extension,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape),
+                fallbackIconSize = 18.dp,
             )
-            Text(
-                text = "${extension.roleLabel()} · v${extension.version}",
-                style = typography.bodySmall,
-                color = colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = extension.name,
+                    style = typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${extension.roleLabel()} · v${extension.version}",
+                    style = typography.bodySmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

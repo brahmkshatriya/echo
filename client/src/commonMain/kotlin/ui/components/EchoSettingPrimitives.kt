@@ -8,13 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
@@ -27,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -177,7 +175,6 @@ fun EchoSliderSettingRow(
     enabled: Boolean = true,
     stateKey: Any? = null,
     valueLabel: (Int) -> String = Int::toString,
-    valueBadge: (@Composable (String) -> Unit)? = null,
 ) {
     val safeStep = step.coerceAtLeast(1)
     val safeMax = max.coerceAtLeast(min)
@@ -210,7 +207,6 @@ fun EchoSliderSettingRow(
             title = title,
             summary = summary,
             label = valueLabel(snapped),
-            valueBadge = valueBadge,
         )
         Slider(
             state = sliderState,
@@ -220,6 +216,11 @@ fun EchoSliderSettingRow(
                 if (committed != value) onValueCommit(committed)
             },
             enabled = enabled && safeMax > min,
+            colors = SliderDefaults.colors(
+                inactiveTrackColor = colorScheme.surfaceContainerHighest,
+                inactiveTickColor = colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                activeTickColor = colorScheme.onPrimary.copy(alpha = 0.38f),
+            ),
         )
     }
 }
@@ -229,7 +230,6 @@ private fun EchoSliderHeader(
     title: String,
     summary: String?,
     label: String,
-    valueBadge: (@Composable (String) -> Unit)?,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -254,22 +254,12 @@ private fun EchoSliderHeader(
                 )
             }
         }
-        if (valueBadge != null) {
-            valueBadge(label)
-        } else {
-            Surface(
-                shape = CircleShape,
-                color = colorScheme.secondaryContainer,
-                contentColor = colorScheme.onSecondaryContainer,
-            ) {
-                Text(
-                    text = label,
-                    style = typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-        }
+        Text(
+            text = label,
+            style = typography.bodyMedium,
+            color = colorScheme.primary,
+            maxLines = 1,
+        )
     }
 }
 

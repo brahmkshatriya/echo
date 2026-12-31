@@ -15,7 +15,7 @@ import org.gradle.work.DisableCachingByDefault
 import javax.inject.Inject
 
 /**
- * Runs headless Echo host smoke tests (`echoTest`) inside Wasmtime against the packaged `.ewasm`
+ * Runs headless Echo host smoke tests (`echoTest`) inside NanoWasm against the packaged `.ewasm`
  * archive.
  *
  * By default (`liveMode = false`), validates manifest loading, Wasm guest instantiation,
@@ -23,7 +23,7 @@ import javax.inject.Inject
  * `-PechoTestLive=true` (and optional `-PechoTestQuery=<term>`) to execute live HTTP queries
  * through the host HTTP sandbox.
  */
-@DisableCachingByDefault(because = "Runs live or offline Wasmtime smoke test against the built .ewasm package")
+@DisableCachingByDefault(because = "Runs live or offline NanoWasm smoke test against the built .ewasm package")
 abstract class EchoTestTask @Inject constructor(
     private val execOperations: ExecOperations,
 ) : DefaultTask() {

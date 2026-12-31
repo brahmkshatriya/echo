@@ -1,61 +1,79 @@
 package dev.brahmkshatriya.echo.host
 
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.util.zip.ZipInputStream
+import java.util.zip.CRC32
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
 
-internal actual fun readZipArchiveEntries(zipBytes: ByteArray): Map<String, ByteArray> {
-    val entries = linkedMapOf<String, ByteArray>()
-    var entryCount = 0
-    var totalBytes = 0L
-    val buffer = ByteArray(8_192)
-    ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-            entryCount++
-            require(entryCount <= MAX_ZIP_ENTRIES) {
-                "ZIP archive exceeds maximum entry count ($MAX_ZIP_ENTRIES)"
-            }
-            if (!entry.isDirectory) {
-                val normalized = normalizeArchiveEntryPath(entry.name)
-                if (normalized != null) {
-                    val data = readBoundedZipEntry(zis, buffer, normalized, entry.size, totalBytes)
-                    totalBytes += data.size.toLong()
-                    entries[normalized] = data
-                }
-            }
-            zis.closeEntry()
-            entry = zis.nextEntry
-        }
-    }
-    return entries
+private const val JVM_INFLATE_GROW_STEP_BYTES: Long = 65_536L
+
+internal actual fun crc32Platform(data: ByteArray): Long {
+    if (data.isEmpty()) return 0L
+    val crc = CRC32()
+    crc.update(data)
+    return crc.value
 }
 
-private fun readBoundedZipEntry(
-    zis: ZipInputStream,
-    buffer: ByteArray,
-    entryName: String,
-    declaredSize: Long,
-    totalBeforeEntry: Long,
+internal actual fun inflateRawDeflatePlatform(
+    src: ByteArray,
+    start: Int,
+    end: Int,
+    expectedSize: Long,
+    maxBytes: Long,
 ): ByteArray {
-    if (declaredSize > MAX_ZIP_ENTRY_BYTES) {
-        throw IllegalArgumentException(
-            "ZIP entry '$entryName' exceeds maximum size ($MAX_ZIP_ENTRY_BYTES bytes)",
-        )
+    val compLen = end - start
+    require(start >= 0 && compLen > 0 && end <= src.size) {
+        "Unexpected end of deflate stream"
     }
-    val out = ByteArrayOutputStream()
-    var entryBytes = 0L
-    while (true) {
-        val read = zis.read(buffer)
-        if (read < 0) break
-        entryBytes += read
-        require(entryBytes <= MAX_ZIP_ENTRY_BYTES) {
-            "ZIP entry '$entryName' exceeds maximum uncompressed size ($MAX_ZIP_ENTRY_BYTES bytes)"
-        }
-        require(totalBeforeEntry + entryBytes <= MAX_ZIP_TOTAL_BYTES) {
-            "ZIP archive exceeds maximum total uncompressed size ($MAX_ZIP_TOTAL_BYTES bytes)"
-        }
-        out.write(buffer, 0, read)
+    val inflater = Inflater(true)
+    try {
+        inflater.setInput(src, start, compLen)
+        return inflateJvmLoop(inflater, compLen, expectedSize, maxBytes)
+    } catch (e: DataFormatException) {
+        throw IllegalArgumentException("Invalid deflate stream: ${e.message}", e)
+    } finally {
+        inflater.end()
     }
-    return out.toByteArray()
+}
+
+private fun inflateJvmLoop(
+    inflater: Inflater,
+    compLen: Int,
+    expectedSize: Long,
+    maxBytes: Long,
+): ByteArray {
+    val safeMax = maxOf(maxBytes, 64L)
+    val initialCap = minOf(
+        maxOf(expectedSize, 64L),
+        maxOf(compLen.toLong() * 8L, JVM_INFLATE_GROW_STEP_BYTES),
+        safeMax,
+    ).toInt()
+    var out = ByteArray(initialCap)
+    var totalOut = 0
+    val probe = ByteArray(1)
+    while (!inflater.finished()) {
+        if (totalOut.toLong() >= maxBytes) {
+            val extra = inflater.inflate(probe, 0, 1)
+            require(extra == 0) {
+                "Deflate stream exceeds maximum uncompressed size ($maxBytes bytes)"
+            }
+            if (inflater.finished()) break
+            if (inflater.needsInput() || inflater.needsDictionary()) {
+                throw IllegalArgumentException("Unexpected end of deflate stream")
+            }
+            continue
+        }
+        if (totalOut == out.size) {
+            val nextCap = minOf(
+                maxOf(out.size.toLong() * 2L, totalOut.toLong() + JVM_INFLATE_GROW_STEP_BYTES),
+                maxBytes,
+            ).toInt()
+            out = out.copyOf(nextCap)
+        }
+        val n = inflater.inflate(out, totalOut, out.size - totalOut)
+        totalOut += n
+        if (n == 0 && !inflater.finished() && (inflater.needsInput() || inflater.needsDictionary())) {
+            throw IllegalArgumentException("Unexpected end of deflate stream")
+        }
+    }
+    return if (totalOut == out.size) out else out.copyOf(totalOut)
 }

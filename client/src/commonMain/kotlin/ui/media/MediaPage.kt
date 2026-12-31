@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberTopAppBarState
@@ -28,7 +27,10 @@ import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.QueueSource
 import dev.brahmkshatriya.echo.app.platform.rememberLinkSharer
+import dev.brahmkshatriya.echo.app.ui.BlockDesktopUnmountEffect
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshState
 import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
 import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
@@ -87,17 +89,28 @@ internal fun MediaPage(
     val paneInfo = LocalPaneInfo.current
     val uiScope = rememberCoroutineScope()
 
+    val uiSessionStore = LocalUiSessionStore.current
     val vmKey = "media:$extensionId:${initialItem::class.simpleName}:${initialItem.id}"
     val viewModel = viewModel(key = vmKey) {
-        MediaViewModel(extensionComponent, extensionId, initialItem, loaded)
+        MediaViewModel(extensionComponent, extensionId, initialItem, loaded, uiSessionStore)
     }
 
     val extension = extensionComponent.get(extensionId)
     val state = viewModel.uiState
+    BlockDesktopUnmountEffect(
+        blocked = state.isStartingPlayback || state.pendingActions.isNotEmpty(),
+    )
     RegisterPageRefreshShortcut(viewModel::refresh)
     val tracksState = viewModel.tracksState
     val relatedState = viewModel.relatedState
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState(
+        key = vmKey,
+        readyToRestore = !state.isLoadingDetails && (
+            !tracksState.isInitialLoading ||
+                tracksState.displayItems.isNotEmpty() ||
+                relatedState.displayItems.isNotEmpty()
+            ),
+    )
     val pullToRefreshState = rememberEchoPullToRefreshState()
     val compactWindow = isCompactListWindow()
     val topAppBarState = rememberTopAppBarState()
@@ -107,6 +120,7 @@ internal fun MediaPage(
         state = topAppBarState,
         hideWhenCompact = compactWindow,
         canScrollExtra = canScrollTopBar,
+        persistKey = vmKey,
     )
 
     var moreTarget by remember { mutableStateOf<MoreSheetTarget?>(null) }
@@ -482,6 +496,8 @@ private fun LazyListScope.emitMediaTracksSection(
         onResetFilterAndSort = viewModel.tracksController::resetFilterAndSort,
         onPlayAll = { onPlayPrimary(false) },
         onShuffleAll = { onPlayPrimary(true) },
+        isStartingPlay = state.isStartingPlay,
+        isStartingShuffle = state.isStartingShuffle,
         sectionHeaderTitle = null,
         numberedMediaRows = isListTracks,
         suppressVideoCards = isListTracks,
@@ -490,6 +506,7 @@ private fun LazyListScope.emitMediaTracksSection(
         fillViewport = fillViewport,
         tabsAreFirstItem = false,
         emptyTitle = "No tracks found",
+        onRefreshFeed = viewModel::refresh,
     )
 }
 
@@ -546,5 +563,6 @@ private fun LazyListScope.emitMediaRelatedSection(
         fillViewport = fillViewport,
         tabsAreFirstItem = false,
         emptyTitle = "Nothing here yet",
+        onRefreshFeed = viewModel::refresh,
     )
 }

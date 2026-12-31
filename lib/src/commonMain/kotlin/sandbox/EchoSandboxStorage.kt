@@ -1,6 +1,10 @@
 package dev.brahmkshatriya.echo.sandbox
 
+import dev.brahmkshatriya.echo.dsl.EchoDatabase
 import dev.brahmkshatriya.echo.dsl.EchoStorage
+import dev.brahmkshatriya.echo.dsl.InMemoryEchoDatabase
+import dev.brahmkshatriya.echo.manifest.validateSafeExtensionIdentifier
+import dev.brahmkshatriya.echo.models.DbSchema
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -33,6 +37,7 @@ public open class SandboxInMemoryEchoStorage(
 ) : EchoStorage {
     private val lock = Mutex()
     private val files = linkedMapOf<Pair<EchoStorage.StorageArea, String>, ByteArray>()
+    private val databases = linkedMapOf<Pair<EchoStorage.StorageArea, String>, InMemoryEchoDatabase>()
 
     protected fun seedBytesInternal(area: EchoStorage.StorageArea, path: String, bytes: ByteArray) {
         files[area to normalizeEchoStoragePath(path)] = bytes.copyOf()
@@ -78,12 +83,33 @@ public open class SandboxInMemoryEchoStorage(
         }
     }
 
+    override suspend fun openDatabase(
+        name: String,
+        schema: DbSchema,
+        area: EchoStorage.StorageArea,
+    ): EchoDatabase {
+        checkAllowed()
+        val clean = validateSafeExtensionIdentifier(name, "databaseName")
+        val existing: InMemoryEchoDatabase?
+        val db = lock.withLock {
+            existing = databases[area to clean]
+            existing ?: InMemoryEchoDatabase(schema).also { databases[area to clean] = it }
+        }
+        if (existing != null) {
+            db.ensureSchema(schema)
+        }
+        return db
+    }
+
     /** Returns an immutable snapshot of all stored files keyed by `(area, path)`. */
     public suspend fun snapshot(): Map<Pair<EchoStorage.StorageArea, String>, ByteArray> =
         lock.withLock { files.mapValues { it.value.copyOf() } }
 
-    /** Clears all stored files across every [EchoStorage.StorageArea]. */
+    /** Clears all stored files and databases across every [EchoStorage.StorageArea]. */
     public suspend fun clear() {
-        lock.withLock { files.clear() }
+        lock.withLock {
+            files.clear()
+            databases.clear()
+        }
     }
 }

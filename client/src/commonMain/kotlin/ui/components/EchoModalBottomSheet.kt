@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.ui.BlockDesktopUnmountEffect
 import dev.brahmkshatriya.echo.app.ui.shortcuts.mouseModalBackNavigation
 import kotlin.math.roundToInt
 
@@ -64,6 +65,7 @@ internal fun EchoModalBottomSheet(
     properties: ModalBottomSheetProperties = ModalBottomSheetProperties(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    BlockDesktopUnmountEffect()
     val viewportSize = LocalWindowInfo.current.containerSize
     val viewportWidthPx = viewportSize.width
     val viewportHeightPx = viewportSize.height

@@ -21,7 +21,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes.Companion.Circle
 import androidx.compose.material3.MaterialTheme.colorScheme
@@ -63,7 +62,6 @@ import echo.client.generated.resources.ic_chevron_right
 import echo.client.generated.resources.ic_extension
 import echo.client.generated.resources.ic_language
 import echo.client.generated.resources.ic_login
-import echo.client.generated.resources.ic_open_in_new
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
@@ -75,21 +73,16 @@ internal data class ActiveFormLogin(
     val method: AuthMethodSpec.FormLogin,
 )
 
-internal data class ActiveOAuthLogin(
-    val extensionId: String,
-    val method: AuthMethodSpec.OAuthLogin,
-)
-
 internal class ExtensionAuthController(
     private val extensionComponent: ExtensionComponent,
     private val scope: CoroutineScope,
     private val showMessage: (String) -> Unit,
+    private val hasActiveCustomAuth: () -> Boolean = { false },
+    private val onOpenCustomAuth: (extensionId: String, method: AuthMethodSpec.Custom) -> Unit = { _, _ -> },
 ) {
     var authChooserExtensionId by mutableStateOf<String?>(null)
         private set
     var activeFormLogin by mutableStateOf<ActiveFormLogin?>(null)
-        private set
-    var activeOAuthLogin by mutableStateOf<ActiveOAuthLogin?>(null)
         private set
     var authenticatingExtensionId by mutableStateOf<String?>(null)
         private set
@@ -101,35 +94,31 @@ internal class ExtensionAuthController(
     fun isAuthenticating(extensionId: String): Boolean =
         authenticatingExtensionId == extensionId
 
+    fun showAuthMessage(message: String) {
+        showMessage(message)
+    }
+
     fun openLogin(extensionId: String) {
-        if (authenticatingExtensionId != null) return
+        if (authenticatingExtensionId != null || hasActiveCustomAuth()) return
         val extension = extensionComponent.get(extensionId)
         if (extension == null || !extension.enabled || !extension.isLoaded) {
             showMessage("Extension is not loaded")
             return
         }
-        val supportedMethods = extension.authMethods.filterNot { it is AuthMethodSpec.CustomUi }
-        when (supportedMethods.size) {
-            0 -> {
-                val message = if (extension.authMethods.isNotEmpty()) {
-                    "Custom login UI is not supported yet"
-                } else {
-                    "No sign-in methods available"
-                }
-                showMessage(message)
-            }
-            1 -> startAuthMethod(extensionId, supportedMethods.first())
+        val methods = extension.authMethods
+        when (methods.size) {
+            0 -> showMessage("No sign-in methods available")
+            1 -> startAuthMethod(extensionId, methods.first())
             else -> {
                 authError = null
                 activeFormLogin = null
-                activeOAuthLogin = null
                 authChooserExtensionId = extensionId
             }
         }
     }
 
     fun signOutAndOpenLogin(extensionId: String, accountId: String) {
-        if (isSigningOut || authenticatingExtensionId != null) return
+        if (isSigningOut || authenticatingExtensionId != null || hasActiveCustomAuth()) return
         isSigningOut = true
         scope.launch {
             try {
@@ -143,21 +132,17 @@ internal class ExtensionAuthController(
     }
 
     fun startAuthMethod(extensionId: String, method: AuthMethodSpec) {
-        if (authenticatingExtensionId != null) return
+        if (authenticatingExtensionId != null || hasActiveCustomAuth()) return
         authError = null
         authChooserExtensionId = null
         activeFormLogin = null
-        activeOAuthLogin = null
         when (method) {
             is AuthMethodSpec.FormLogin -> {
                 activeFormLogin = ActiveFormLogin(extensionId, method)
             }
-            is AuthMethodSpec.OAuthLogin -> {
-                activeOAuthLogin = ActiveOAuthLogin(extensionId, method)
-            }
             is AuthMethodSpec.WebLogin -> startWebLogin(extensionId, method)
-            is AuthMethodSpec.CustomUi -> {
-                showMessage("Custom login UI is not available on this screen yet")
+            is AuthMethodSpec.Custom -> {
+                onOpenCustomAuth(extensionId, method)
             }
         }
     }
@@ -195,33 +180,6 @@ internal class ExtensionAuthController(
         }
     }
 
-    fun submitOAuthCallback(callbackUrl: String) {
-        val active = activeOAuthLogin ?: return
-        if (authenticatingExtensionId != null) return
-        authenticatingExtensionId = active.extensionId
-        authError = null
-        scope.launch {
-            try {
-                extensionComponent.completeOAuthLogin(
-                    extensionId = active.extensionId,
-                    methodId = active.method.id,
-                    callbackUrl = callbackUrl.trim(),
-                )
-                    .onSuccess {
-                        activeOAuthLogin = null
-                        showMessage("Signed in")
-                    }
-                    .onFailure { authError = it.message ?: "OAuth sign-in failed" }
-            } finally {
-                authenticatingExtensionId = null
-            }
-        }
-    }
-
-    fun reportAuthError(message: String) {
-        authError = message
-    }
-
     fun dismissChooser() {
         authChooserExtensionId = null
     }
@@ -237,15 +195,12 @@ internal class ExtensionAuthController(
         authError = null
     }
 
-    fun dismissOAuthLogin() {
-        if (authenticatingExtensionId != null) return
-        activeOAuthLogin = null
-        authError = null
-    }
-
-    fun forceDismissOAuthLogin() {
-        activeOAuthLogin = null
-        authError = null
+    fun setCustomAuthBusy(extensionId: String, busy: Boolean) {
+        if (busy) {
+            authenticatingExtensionId = extensionId
+        } else if (authenticatingExtensionId == extensionId) {
+            authenticatingExtensionId = null
+        }
     }
 }
 
@@ -253,13 +208,16 @@ internal class ExtensionAuthController(
 internal fun ExtensionAuthModalHost(
     controller: ExtensionAuthController,
     extensionComponent: ExtensionComponent,
-    onOpenUrl: (String) -> Unit,
 ) {
+    LaunchedEffect(extensionComponent, controller) {
+        extensionComponent.loginRequests.collect { extensionId ->
+            controller.openLogin(extensionId)
+        }
+    }
+
     controller.authChooserExtensionId?.let { extensionId ->
         val extension = extensionComponent.get(extensionId)
-        val supportedMethods = remember(extension?.authMethods) {
-            extension?.authMethods?.filterNot { it is AuthMethodSpec.CustomUi }.orEmpty()
-        }
+        val supportedMethods = extension?.authMethods.orEmpty()
         if (extension != null && extension.enabled && extension.isLoaded && supportedMethods.isNotEmpty()) {
             AuthMethodChooserSheet(
                 extensionName = extension.name,
@@ -288,32 +246,6 @@ internal fun ExtensionAuthModalHost(
         } else {
             LaunchedEffect(active.extensionId, targetExtension?.enabled, targetExtension?.state) {
                 controller.forceDismissFormLogin()
-            }
-        }
-    }
-
-    controller.activeOAuthLogin?.let { active ->
-        val targetExtension = extensionComponent.get(active.extensionId)
-        if (targetExtension != null && targetExtension.enabled && targetExtension.isLoaded) {
-            OAuthLoginDialog(
-                extensionId = active.extensionId,
-                method = active.method,
-                isSubmitting = controller.isAuthenticating(active.extensionId),
-                errorMessage = controller.authError,
-                onOpenAuthorizeUrl = {
-                    val safeUrl = sanitizeHttpUrl(active.method.authorizeUrl)
-                    if (safeUrl != null) {
-                        onOpenUrl(safeUrl)
-                    } else {
-                        controller.reportAuthError("Authorization URL must use http:// or https://")
-                    }
-                },
-                onDismiss = controller::dismissOAuthLogin,
-                onSubmitCallback = controller::submitOAuthCallback,
-            )
-        } else {
-            LaunchedEffect(active.extensionId, targetExtension?.enabled, targetExtension?.state) {
-                controller.forceDismissOAuthLogin()
             }
         }
     }
@@ -390,8 +322,7 @@ private fun AuthMethodOptionRow(
     val [icon, subtitle] = when (method) {
         is AuthMethodSpec.WebLogin -> Res.drawable.ic_language to "Sign in with embedded browser"
         is AuthMethodSpec.FormLogin -> Res.drawable.ic_login to "Enter credentials or token"
-        is AuthMethodSpec.OAuthLogin -> Res.drawable.ic_open_in_new to "Authorize via OAuth"
-        is AuthMethodSpec.CustomUi -> Res.drawable.ic_extension to "Custom extension sign-in"
+        is AuthMethodSpec.Custom -> Res.drawable.ic_extension to "Interactive extension sign-in"
     }
     Surface(
         onClick = onSelect,
@@ -496,7 +427,6 @@ private fun FormLoginDialog(
         FormLoginDialogActions(
             isSubmitting = isSubmitting,
             canSubmit = canSubmit,
-            confirmLabel = "Sign in",
             onDismiss = onDismiss,
             onConfirm = {
                 onSubmit(fieldStates.mapValues { [_, st] -> st.text.toString() })
@@ -548,7 +478,6 @@ private fun FormLoginField(
 private fun FormLoginDialogActions(
     isSubmitting: Boolean,
     canSubmit: Boolean,
-    confirmLabel: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -583,59 +512,7 @@ private fun FormLoginDialogActions(
                 )
                 Spacer(Modifier.width(8.dp))
             }
-            Text(confirmLabel)
+            Text("Sign in")
         }
-    }
-}
-
-@Composable
-private fun OAuthLoginDialog(
-    extensionId: String,
-    method: AuthMethodSpec.OAuthLogin,
-    isSubmitting: Boolean,
-    errorMessage: String?,
-    onOpenAuthorizeUrl: () -> Unit,
-    onDismiss: () -> Unit,
-    onSubmitCallback: (String) -> Unit,
-) {
-    val callbackUrlState = remember(extensionId, method.id) { TextFieldState() }
-
-    EchoAlertDialog(
-        title = method.label,
-        onDismiss = onDismiss,
-        dismissEnabled = !isSubmitting,
-    ) {
-        FilledTonalButton(
-            onClick = onOpenAuthorizeUrl,
-            shapes = ButtonDefaults.shapes(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(
-                painter = painterResource(Res.drawable.ic_open_in_new),
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("Open authorization page")
-        }
-        OutlinedTextField(
-            state = callbackUrlState,
-            label = { Text("Callback URL") },
-            placeholder = { Text(method.redirectUri) },
-            lineLimits = TextFieldLineLimits.SingleLine,
-            textStyle = typography.bodyLarge.copy(lineHeightStyle = EchoTextFieldLineHeightStyle),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        errorMessage?.let { err ->
-            Text(text = err, style = typography.bodySmall, color = colorScheme.error)
-        }
-        FormLoginDialogActions(
-            isSubmitting = isSubmitting,
-            canSubmit = !isSubmitting && callbackUrlState.text.isNotBlank(),
-            confirmLabel = "Continue",
-            onDismiss = onDismiss,
-            onConfirm = { onSubmitCallback(callbackUrlState.text.toString()) },
-        )
     }
 }

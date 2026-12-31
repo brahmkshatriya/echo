@@ -16,8 +16,6 @@ kotlin {
     sourceSets {
         wasmJsMain.dependencies {
             implementation(projects.client)
-            implementation(projects.exts.kmplayer)
-            implementation(projects.exts.offline)
         }
     }
 }

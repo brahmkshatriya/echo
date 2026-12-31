@@ -67,6 +67,7 @@ import dev.brahmkshatriya.echo.app.settings.MAX_UI_ZOOM_PERCENT
 import dev.brahmkshatriya.echo.app.settings.MIN_UI_ZOOM_PERCENT
 import dev.brahmkshatriya.echo.app.settings.TrayIconColor
 import dev.brahmkshatriya.echo.app.settings.UI_ZOOM_PERCENT_STEP
+import dev.brahmkshatriya.echo.app.settings.customSeedColor
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.components.EchoSliderSettingRow
 import dev.brahmkshatriya.echo.app.ui.components.EchoSwitchSettingRow
@@ -239,6 +240,9 @@ internal fun SettingsLookPage(
     val onToggleNativeTitleBar: (Boolean) -> Unit = remember(settingsStore) {
         { enabled -> settingsStore?.update { it.copy(nativeTitleBar = enabled) } }
     }
+    val onToggleSystemTray: (Boolean) -> Unit = remember(settingsStore) {
+        { enabled -> settingsStore?.update { it.copy(systemTrayEnabled = enabled) } }
+    }
     val onSelectTrayIconColor: (TrayIconColor) -> Unit = remember(settingsStore) {
         { color -> settingsStore?.update { it.copy(trayIconColor = color) } }
     }
@@ -329,6 +333,7 @@ internal fun SettingsLookPage(
                 trayIconSupported = trayIconSupported,
                 cardElevation = cardElevation,
                 onToggleNativeTitleBar = onToggleNativeTitleBar,
+                onToggleSystemTray = onToggleSystemTray,
                 onSelectTrayIconColor = onSelectTrayIconColor,
             )
         }
@@ -428,7 +433,7 @@ private fun LazyListScope.lookColorsGroup(
         ) {
             EchoSwitchSettingRow(
                 title = "Amoled",
-                summary = "Use pure black in dark mode and pure white in light mode",
+                summary = "Pitch black dark, flashbang light",
                 checked = settings.amoledEnabled,
                 onCheckedChange = onToggleAmoled,
             )
@@ -483,7 +488,7 @@ private fun LazyListScope.lookColorsGroup(
         ) {
             EchoSwitchSettingRow(
                 title = "Dynamic player colors",
-                summary = "Theme the player from the current track's artwork",
+                summary = "Match player to cover art",
                 checked = dynamicPlayerColors,
                 onCheckedChange = onToggleDynamicPlayerColors,
             )
@@ -514,11 +519,7 @@ private fun CustomThemeExpandableCard(
         if (systemTheme != null) {
             EchoSwitchSettingRow(
                 title = "Custom theme",
-                summary = if (settings.useCustomTheme) {
-                    "Customize color source and palette generator"
-                } else {
-                    "Using system-provided theme"
-                },
+                summary = if (settings.useCustomTheme) null else "Following system colors",
                 checked = settings.useCustomTheme,
                 onCheckedChange = onToggleCustomTheme,
             )
@@ -531,7 +532,6 @@ private fun CustomThemeExpandableCard(
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (systemTheme != null) {
                     HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
                         color = colorScheme.outlineVariant.copy(alpha = 0.4f),
                     )
                 }
@@ -577,7 +577,6 @@ private fun LazyListScope.lookPlayerGroup(
             artworkSeed = currentArtworkUri.hashCode(),
             fluidArtwork = currentFluidArtwork,
             artworkPalette = currentArtworkPalette,
-            pauseShader = { listState.isScrollInProgress },
             onSelect = onSelectPlayerStyle,
             modifier = Modifier
                 .fillMaxWidth()
@@ -633,7 +632,7 @@ private fun LazyListScope.lookVisualsGroup(
         ) {
             EchoSwitchSettingRow(
                 title = "Abstract Shapes",
-                summary = "Show decorative shapes in page headers and the kinetic player",
+                summary = "Funky blobs in headers & player",
                 checked = settings.kineticShapesEnabled,
                 onCheckedChange = onToggleKineticShapes,
             )
@@ -646,7 +645,7 @@ private fun LazyListScope.lookVisualsGroup(
         ) {
             EchoSwitchSettingRow(
                 title = "Bouncy Animations",
-                summary = "Use expressive spring motion across transitions and controls",
+                summary = "Boingy spring physics",
                 checked = settings.bouncyAnimationsEnabled,
                 onCheckedChange = onToggleBouncyAnimations,
             )
@@ -659,8 +658,8 @@ private fun LazyListScope.lookVisualsGroup(
                 modifier = cardModifier,
             ) {
                 EchoSwitchSettingRow(
-                    title = "Device motion effects",
-                    summary = motionEffects.explanation ?: "React to device tilt in the player",
+                    title = "Device motion",
+                    summary = motionEffects.explanation ?: "Player reacts when you tilt",
                     checked = settings.motionEffectsEnabled,
                     onCheckedChange = { enabled -> motionEffects.setEnabled(enabled) },
                 )
@@ -691,7 +690,7 @@ private fun LazyListScope.lookDisplayGroup(
         ) {
             EchoSliderSettingRow(
                 title = "Zoom (DPI)",
-                summary = "Adjust interface scale across the app",
+                summary = "Make stuff bigger or smol",
                 value = settings.uiZoomPercent.coerceIn(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT),
                 min = MIN_UI_ZOOM_PERCENT,
                 max = MAX_UI_ZOOM_PERCENT,
@@ -711,6 +710,7 @@ private fun LazyListScope.lookDesktopGroup(
     trayIconSupported: Boolean,
     cardElevation: CardElevation,
     onToggleNativeTitleBar: (Boolean) -> Unit,
+    onToggleSystemTray: (Boolean) -> Unit,
     onSelectTrayIconColor: (TrayIconColor) -> Unit,
 ) {
     val cardModifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding)
@@ -730,7 +730,7 @@ private fun LazyListScope.lookDesktopGroup(
             ) {
                 EchoSwitchSettingRow(
                     title = "Native titlebar",
-                    summary = "Use the system window title bar instead of Echo's custom title bar",
+                    summary = "Use OS window bar",
                     checked = settings.nativeTitleBar,
                     onCheckedChange = onToggleNativeTitleBar,
                 )
@@ -738,15 +738,30 @@ private fun LazyListScope.lookDesktopGroup(
         }
         if (trayIconSupported) {
             card(
-                key = "look-tray-icon-color",
-                contentType = "settings-tray-icon-color",
+                key = "look-system-tray",
+                contentType = "settings-switch",
                 elevation = cardElevation,
                 modifier = cardModifier,
             ) {
-                TrayIconColorSettingRow(
-                    selected = settings.trayIconColor,
-                    onSelect = onSelectTrayIconColor,
+                EchoSwitchSettingRow(
+                    title = "System tray",
+                    summary = "Hide in tray on close",
+                    checked = settings.systemTrayEnabled,
+                    onCheckedChange = onToggleSystemTray,
                 )
+            }
+            if (settings.systemTrayEnabled) {
+                card(
+                    key = "look-tray-icon-color",
+                    contentType = "settings-tray-icon-color",
+                    elevation = cardElevation,
+                    modifier = cardModifier,
+                ) {
+                    TrayIconColorSettingRow(
+                        selected = settings.trayIconColor,
+                        onSelect = onSelectTrayIconColor,
+                    )
+                }
             }
         }
     }
@@ -821,19 +836,12 @@ private fun TrayIconColorSettingRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Tray icon color",
-                style = typography.titleSmall,
-                fontWeight = FontWeight.Medium,
-                color = colorScheme.onSurface,
-            )
-            Text(
-                text = "Choose how Echo appears in the system tray",
-                style = typography.bodySmall,
-                color = colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = "Tray icon color",
+            style = typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            color = colorScheme.onSurface,
+        )
         LookSegmentedToggleRow(
             options = options,
             selected = selected,

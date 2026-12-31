@@ -20,6 +20,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.delete
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +68,7 @@ import dev.brahmkshatriya.echo.app.ui.theme.putCachedThemeColorScheme
 import dev.brahmkshatriya.echo.app.ui.theme.themeColorSchemeCacheKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
@@ -84,12 +91,16 @@ internal fun SeedColorPickerSheet(
     var hue by remember { mutableFloatStateOf(initialHsv[0]) }
     var saturation by remember { mutableFloatStateOf(initialHsv[1]) }
     var value by remember { mutableFloatStateOf(initialHsv[2]) }
-    var hexText by remember { mutableStateOf(formatHexColor(initialColor.toArgb().toLong() and 0xFFFFFFFFL)) }
+    val hexTextState = rememberTextFieldState(
+        initialText = formatHexColor(initialColor.toArgb().toLong() and 0xFFFFFFFFL),
+    )
     var editingHex by remember { mutableStateOf(false) }
+    var syncedHexPending by remember { mutableStateOf<String?>(null) }
 
     val selectedColor = remember(hue, saturation, value) { Color.hsv(hue, saturation, value) }
+    val hexText = hexTextState.text.toString()
     val hexError = if (editingHex && parseHexColorOrNull(hexText) == null) {
-        "Enter a valid 6-digit hex color (e.g. #22BBFF)"
+        "Needs 6-digit hex (e.g. #22BBFF)"
     } else {
         null
     }
@@ -144,8 +155,31 @@ internal fun SeedColorPickerSheet(
 
     LaunchedEffect(selectedColor) {
         if (!editingHex) {
-            hexText = formatHexColor(selectedColor.toArgb().toLong() and 0xFFFFFFFFL)
+            val formatted = formatHexColor(selectedColor.toArgb().toLong() and 0xFFFFFFFFL)
+            if (hexTextState.text.toString() != formatted) {
+                syncedHexPending = formatted
+                hexTextState.setTextAndPlaceCursorAtEnd(formatted)
+            }
         }
+    }
+
+    LaunchedEffect(hexTextState) {
+        snapshotFlow { hexTextState.text.toString() }
+            .drop(1)
+            .collect { text ->
+                if (text == syncedHexPending) {
+                    syncedHexPending = null
+                    return@collect
+                }
+                syncedHexPending = null
+                editingHex = true
+                parseHexColorOrNull(text)?.let { parsed ->
+                    val hsv = colorToHsv(parsed)
+                    hue = hsv[0]
+                    saturation = hsv[1]
+                    value = hsv[2]
+                }
+            }
     }
 
     EchoModalBottomSheet(
@@ -186,18 +220,8 @@ internal fun SeedColorPickerSheet(
             )
             SeedColorHexRow(
                 selectedColor = selectedColor,
-                hexText = hexText,
+                hexTextState = hexTextState,
                 errorText = hexError,
-                onHexChange = { cleaned ->
-                    editingHex = true
-                    hexText = cleaned
-                    parseHexColorOrNull(cleaned)?.let { parsed ->
-                        val hsv = colorToHsv(parsed)
-                        hue = hsv[0]
-                        saturation = hsv[1]
-                        value = hsv[2]
-                    }
-                },
             )
             Button(
                 onClick = {
@@ -213,7 +237,7 @@ internal fun SeedColorPickerSheet(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
             ) {
-                Text("Apply color")
+                Text("Apply")
             }
         }
     }
@@ -240,7 +264,7 @@ private fun SeedColorPickerHeader(
             size = 42.dp,
         )
         EchoSheetHeader(
-            title = "Custom seed color",
+            title = "Pick a color",
             subtitle = "$generatorLabel preview",
             onDismiss = onDismiss,
             contentPadding = PaddingValues(0.dp),
@@ -249,12 +273,27 @@ private fun SeedColorPickerHeader(
     }
 }
 
+private val HexColorInputTransformation = InputTransformation {
+    var i = 0
+    while (i < length) {
+        val ch = asCharSequence()[i]
+        when {
+            i >= 7 -> delete(i, length)
+            ch in 'a'..'f' -> {
+                replace(i, i + 1, ch.uppercase())
+                i++
+            }
+            ch == '#' || ch in '0'..'9' || ch in 'A'..'F' -> i++
+            else -> delete(i, i + 1)
+        }
+    }
+}
+
 @Composable
 private fun SeedColorHexRow(
     selectedColor: Color,
-    hexText: String,
+    hexTextState: TextFieldState,
     errorText: String?,
-    onHexChange: (String) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -270,12 +309,9 @@ private fun SeedColorHexRow(
                 .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
         )
         OutlinedTextField(
-            value = hexText,
-            onValueChange = { raw ->
-                val cleaned = raw.uppercase().filter { it == '#' || it in '0'..'9' || it in 'A'..'F' }.take(7)
-                onHexChange(cleaned)
-            },
-            singleLine = true,
+            state = hexTextState,
+            inputTransformation = HexColorInputTransformation,
+            lineLimits = TextFieldLineLimits.SingleLine,
             isError = errorText != null,
             supportingText = errorText?.let { msg -> { Text(msg) } },
             label = { Text("Hex") },

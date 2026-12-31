@@ -27,6 +27,9 @@ internal actual val fluidShaderSupported: Boolean
     get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
 @Composable
+internal actual fun ProvideFluidGpuContext(content: @Composable (Modifier) -> Unit) = content(Modifier)
+
+@Composable
 internal actual fun FluidShaderSurface(
     modifier: Modifier,
     shader: WavyGrainyShader,

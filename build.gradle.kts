@@ -8,8 +8,6 @@ plugins {
 
     alias(libs.plugins.androidApplication) apply false
     alias(libs.plugins.androidKMPLibrary) apply false
-    alias(libs.plugins.kotlinAndroid) apply false
-    alias(libs.plugins.wasmtimeHost) apply false
-    alias(libs.plugins.runtimeLoaderHost) apply false
     id("dev.brahmkshatriya.echo.workspace")
+    id("dev.brahmkshatriya.echo.wasm") apply false
 }

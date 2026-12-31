@@ -1,26 +1,23 @@
 package dev.brahmkshatriya.echo.models
 
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonClassDiscriminator
 
 /**
  * Selectable category tab displayed at the top of a feed or search page.
- *
- * ```kotlin
- * feed {
- *     tabs(
- *         Tab("tracks", "Tracks"),
- *         Tab("albums", "Albums"),
- *     )
- *     page { tab, cursor ->
- *         val items = api.fetch(tab = tab?.id, cursor = cursor)
- *         items.map { StandardFeedItem.Media(it) }.toFeedPage()
- *     }
- * }
- * ```
+ * Register via [FeedScope.tabs][dev.brahmkshatriya.echo.dsl.FeedScope.tabs] or dynamically on [FeedPage.tabs].
  *
  * @property id Stable identifier passed back to feed/search page loaders when selected.
  * @property title User-visible label displayed for the tab.
  * @property extras Arbitrary provider key-value metadata preserved across selection callbacks.
+ * @see dev.brahmkshatriya.echo.dsl.FeedScope.tabs
  */
 @Serializable
 public data class Tab(
@@ -30,35 +27,19 @@ public data class Tab(
 )
 
 /**
- * Structured in-feed search, sort, and filter query attached to [FeedRef.query][dev.brahmkshatriya.echo.models.FeedRef.query]
- * when Echo invokes an extension's `feeds { ... }` handler for custom feed querying.
+ * Structured in-feed search, sort, and filter query attached to [FeedRef.query] when Echo invokes
+ * `feeds { feed { ref -> ... } }` for custom feed controls declared in [FeedButtons].
  *
- * ```kotlin
- * feeds {
- *     feed { ref ->
- *         page { _, cursor ->
- *             val q = ref.query
- *             val res = api.queryTracks(
- *                 search = q?.search,
- *                 sort = q?.sortId,
- *                 desc = q?.isReversed == true,
- *                 genres = q?.filters("genre").orEmpty(),
- *                 excludedGenres = q?.excludedFilters("genre").orEmpty(),
- *                 duration = q?.filter("duration"),
- *                 hideExplicit = q?.isToggled("hide_explicit") == true,
- *                 cursor = cursor,
- *             )
- *             res.items.map(StandardFeedItem::Media).toFeedPage(nextCursor = res.nextCursor)
- *         }
- *     }
- * }
- * ```
+ * See [DynamicFeedsScope][dev.brahmkshatriya.echo.dsl.DynamicFeedsScope] and [FeedButtons] for examples.
  *
- * @property search Active search text entered by the user, or `null` when no search query is active.
- * @property sortId Selected [FeedSortOption.id][dev.brahmkshatriya.echo.models.FeedSortOption.id], or `null` for the feed's default sort order.
+ * @property search Active search text entered by the user, or `null` when inactive.
+ * @property sortId Selected [FeedSortOption.id], or `null` for default sort order.
  * @property isReversed Whether the selected (or default) sort order is reversed.
- * @property filters Map from [FeedFilterGroup.id][dev.brahmkshatriya.echo.models.FeedFilterGroup.id] to included option IDs (or `[TOGGLE_TRUE]` for enabled toggles).
- * @property excludedFilters Map from [FeedFilterGroup.id][dev.brahmkshatriya.echo.models.FeedFilterGroup.id] to excluded option IDs (for tri-state multi-select groups).
+ * @property filters Map from [FeedFilterGroup.id] to included option IDs (or `[TOGGLE_TRUE]`).
+ * @property excludedFilters Map from [FeedFilterGroup.id] to excluded option IDs (tri-state multi-select).
+ * @see FeedButtons
+ * @see FeedRef
+ * @see dev.brahmkshatriya.echo.dsl.DynamicFeedsScope
  */
 @Serializable
 public data class FeedQuery(
@@ -95,43 +76,22 @@ public data class FeedQuery(
 }
 
 /**
- * Serializable pointer replacing closure-backed child feeds inside feed shelves, categories,
- * custom feed queries, and paged track queues.
+ * Serializable pointer to a dynamic child feed resolved via `feeds { feed { ref -> ... } }`.
  *
- * Attach a [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] to [StandardFeedItem.Section.more][dev.brahmkshatriya.echo.models.StandardFeedItem.Section.more], [StandardFeedItem.TrackList.more][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList.more],
- * [StandardFeedItem.Categories.more][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories.more], [StandardFeedItem.Category.feed][dev.brahmkshatriya.echo.models.StandardFeedItem.Category.feed],
- * [FeedButtons.customFeed][dev.brahmkshatriya.echo.models.FeedButtons.customFeed], or [FeedButtons.customTracks][dev.brahmkshatriya.echo.models.FeedButtons.customTracks],
- * and handle requests by registering `feeds { feed { ref -> page { tab, cursor -> ... } } }` on
- * [dev.brahmkshatriya.echo.dsl.EchoScope].
+ * Attach to [FeedItem.Section.more], [FeedItem.TrackList.more], [FeedItem.Categories.more],
+ * [FeedItem.Category.feed], [FeedButtons.customFeed], or [FeedButtons.customTracks].
+ * See [DynamicFeedsScope][dev.brahmkshatriya.echo.dsl.DynamicFeedsScope] and [FeedItem] for examples.
  *
- * ```kotlin
- * // 1. Attach a FeedRef on a shelf or category tile:
- * val ref = FeedRef(
- *     id = "genre:electronic",
- *     title = "Electronic",
- *     extras = mapOf("slug" to "electronic"),
- * )
- *
- * // 2. Resolve clicks inside `feeds { ... }`:
- * feeds {
- *     feed { clicked ->
- *         page { _, cursor ->
- *             val slug = clicked.extras.getValue("slug")
- *             val res = api.genreTracks(slug, cursor)
- *             val items = res.tracks.map(StandardFeedItem::Media)
- *             items.toFeedPage(nextCursor = res.nextCursor)
- *         }
- *     }
- * }
- * ```
- *
- * @property id Extension-defined feed identifier (for example `"trending"` or `"genre:electronic"`).
- * @property title Optional title displayed as the opened child feed screen header.
- * @property subtitle Optional subtitle displayed beneath [title] in the opened child feed screen header (for example the artist name on `"Top Tracks"`).
- * @property extras Arbitrary key-value state passed back intact when Echo calls `feeds { ... }` or action handlers.
- * @property query Optional active search/sort/filter [FeedQuery][dev.brahmkshatriya.echo.models.FeedQuery] populated by Echo during custom feed queries.
- * @property cover Optional artwork associated with this feed (displayed in overflow sheets and deep-linked headers).
- * @property actions Explicit [ItemAction][dev.brahmkshatriya.echo.models.ItemAction] affordances supported for this feed (for example `ItemAction.Play`, `ItemAction.Share`, `ItemAction.Save`).
+ * @property id Extension-defined feed identifier (e.g., `"trending"` or `"genre:electronic"`).
+ * @property title Optional header title for the opened child feed screen.
+ * @property subtitle Optional header subtitle beneath [title].
+ * @property extras Arbitrary key-value state preserved across `feeds { ... }` and action calls.
+ * @property query Optional active search/sort/filter [FeedQuery] populated during custom feed queries.
+ * @property cover Optional artwork associated with this feed.
+ * @property actions Explicit [ItemAction] affordances (e.g., `Play`, `Share`, `Save`).
+ * @see dev.brahmkshatriya.echo.dsl.DynamicFeedsScope
+ * @see FeedQuery
+ * @see FeedButtons
  */
 @Serializable
 public data class FeedRef(
@@ -334,45 +294,46 @@ public sealed interface FeedFilter {
 /**
  * Header action bar controls shown beneath a feed's tabs (Play/Shuffle, Search, Sort, and Filter).
  *
- * Passing `buttons = null` in [FeedPage][dev.brahmkshatriya.echo.models.FeedPage] lets Echo choose sensible defaults for the screen;
- * passing [FeedButtons.None][dev.brahmkshatriya.echo.models.FeedButtons.None] disables all controls explicitly.
+ * Pass `buttons = null` in [FeedPage] for Echo defaults, or [FeedButtons.None] to hide all controls.
  *
  * ```kotlin
- * val queryRef = FeedRef("library:tracks", extras = mapOf("playlistId" to id))
- * tracks
- *     .map { StandardFeedItem.Media(it) }
- *     .toFeedPage(
- *         buttons = FeedButtons(
- *             search = FeedSearch.Custom(placeholder = "Search tracks"),
- *             sort = FeedSort.Custom(
- *                 options = listOf(
- *                     FeedSortOption("newest", "Newest", supportsReverse = true),
- *                     FeedSortOption("plays", "Most played"),
- *                 ),
+ * val playlistId = "pl-1"
+ * val tracks = listOf(track("t-1", "Midnight"))
+ * tracks.toMediaFeedPage(
+ *     buttons = FeedButtons(
+ *         search = FeedSearch.Custom(placeholder = "Search tracks"),
+ *         sort = FeedSort.Custom(
+ *             options = listOf(
+ *                 FeedSortOption("newest", "Newest", supportsReverse = true),
+ *                 FeedSortOption("plays", "Most played"),
  *             ),
- *             filter = FeedFilter.Custom(
- *                 groups = listOf(
- *                     FeedFilterGroup.Multi(
- *                         id = "genre",
- *                         title = "Genres",
- *                         options = listOf(FeedFilterOption("electronic", "Electronic")),
- *                         supportsExclude = true,
- *                     ),
- *                 ),
- *             ),
- *             customFeed = queryRef,
- *             showPlayAndShuffle = true,
- *             customTracks = FeedRef("playlist:play:$id"),
  *         ),
- *     )
+ *         filter = FeedFilter.Custom(
+ *             groups = listOf(
+ *                 FeedFilterGroup.Multi(
+ *                     id = "genre",
+ *                     title = "Genres",
+ *                     options = listOf(FeedFilterOption("electronic", "Electronic")),
+ *                     supportsExclude = true,
+ *                 ),
+ *             ),
+ *         ),
+ *         customFeed = FeedRef("library:tracks", extras = mapOf("playlistId" to playlistId)),
+ *         showPlayAndShuffle = true,
+ *         customTracks = FeedRef("playlist:play:$playlistId"),
+ *     ),
+ * )
  * ```
  *
  * @property search In-feed search mode ([FeedSearch.Disabled], [FeedSearch.Local], or [FeedSearch.Custom]).
  * @property sort In-feed sort mode ([FeedSort.Disabled], [FeedSort.Local], or [FeedSort.Custom]).
  * @property filter In-feed filter mode ([FeedFilter.Disabled], [FeedFilter.Local], or [FeedFilter.Custom]).
- * @property customFeed Shared target [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] used when custom search, sort, or filter requests do not specify their own `feed`.
- * @property showPlayAndShuffle Whether to show Play All / Shuffle buttons for the feed (defaults to `false`).
- * @property customTracks Optional paged [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] resolved via `feeds { feed { ref -> ... } }` when the user taps Play/Shuffle (used when [showPlayAndShuffle] is `true`). Echo extracts [Track][dev.brahmkshatriya.echo.models.Track] items from each returned [FeedPage][dev.brahmkshatriya.echo.models.FeedPage] and paginates subsequent pages into the player queue via [FeedPage.nextCursor][dev.brahmkshatriya.echo.models.FeedPage.nextCursor].
+ * @property customFeed Shared target [FeedRef] used when custom search/sort/filter omit their own `feed`.
+ * @property showPlayAndShuffle Whether to show Play All / Shuffle buttons (defaults to `false`).
+ * @property customTracks Optional paged [FeedRef] resolved via `feeds { ... }` when tapping Play/Shuffle (when [showPlayAndShuffle] is `true`).
+ * @see FeedQuery
+ * @see FeedRef
+ * @see dev.brahmkshatriya.echo.dsl.DynamicFeedsScope
  */
 @Serializable
 public data class FeedButtons(
@@ -413,150 +374,117 @@ public data class FeedButtons(
 /**
  * Single cursor-paginated response page returned by feeds, searches, track lists, and lyrics queries.
  *
- * Not directly `@Serializable` (use individual model types or your own DTO if caching to storage;
- * Echo serializes [FeedPage][dev.brahmkshatriya.echo.models.FeedPage] across the Wasm wire protocol automatically).
+ * Echo passes `cursor = null` on page 1; return `nextCursor != null` to paginate or `null` at the
+ * end. Optionally return [tabs] or [buttons] on page 1 when discovered dynamically from the response.
+ * Build pages via [toFeedPage] or [toMediaFeedPage] (see [toFeedPage] for an example).
  *
- * ### Pagination contract
- * - Echo passes `cursor = null` for the initial page.
- * - Return `nextCursor != null` to allow loading more items as the user scrolls; return
- *   `nextCursor = null` when the last page is reached.
- * - Optionally attach [tabs][dev.brahmkshatriya.echo.models.FeedPage.tabs], [buttons][dev.brahmkshatriya.echo.models.FeedPage.buttons], or [background][dev.brahmkshatriya.echo.models.FeedPage.background] (typically on the first page) when a feed
- *   discovers tabs dynamically from the page response instead of registering `tabs(...)` / `tabs { ... }` up front.
- *
- * ```kotlin
- * val items = response.items.map { StandardFeedItem.Media(it) }
- * items.toFeedPage(
- *     nextCursor = response.nextOffset?.toString(),
- *     buttons = FeedButtons(showPlayAndShuffle = true),
- *     background = response.bannerUrl?.toImageSource(),
- * )
- * ```
- *
- * @param T Item element type carried by this page (typically [StandardFeedItem][dev.brahmkshatriya.echo.models.StandardFeedItem], [Track][dev.brahmkshatriya.echo.models.Track], or [Lyrics][dev.brahmkshatriya.echo.models.Lyrics]).
- * @property items Ordered items in the current page.
- * @property nextCursor Opaque cursor token for the next page, or `null` if no further pages exist.
- * @property tabs Optional dynamic tabs associated with this feed response.
- * @property buttons Optional header action button configuration; `null` uses Echo's defaults.
- * @property background Optional backdrop artwork shown behind the feed header.
+ * @param T Item element type ([FeedItem], [Track], or [Lyrics]).
+ * @property items Ordered items in this page.
+ * @property nextCursor Opaque cursor token for the next page, or `null` when complete.
+ * @property tabs Optional dynamic tabs returned alongside the page.
+ * @property buttons Optional header action bar configuration (`null` uses Echo's defaults).
  * @see toFeedPage
+ * @see toMediaFeedPage
+ * @see FeedButtons
  */
 public data class FeedPage<out T : Any>(
     public val items: List<T>,
     public val nextCursor: String? = null,
     public val tabs: List<Tab>? = null,
     public val buttons: FeedButtons? = null,
-    public val background: ImageSource? = null,
 ) {
     /**
-     * Transforms each item in [items][dev.brahmkshatriya.echo.models.FeedPage.items] with [transform] while preserving [nextCursor][dev.brahmkshatriya.echo.models.FeedPage.nextCursor], [tabs][dev.brahmkshatriya.echo.models.FeedPage.tabs],
-     * [buttons][dev.brahmkshatriya.echo.models.FeedPage.buttons], and [background][dev.brahmkshatriya.echo.models.FeedPage.background].
+     * Transforms each item in [items] with [transform] while preserving [nextCursor], [tabs], and [buttons].
      *
      * ```kotlin
-     * val trackPage: FeedPage<Track> = api.playlistTracks(id, cursor)
-     * val feedPage = trackPage.mapItems(StandardFeedItem::Media)
+     * val trackPage: FeedPage<Track> = listOf(track("t-1", "Midnight")).toFeedPage("p2")
+     * val feedPage: FeedPage<FeedItem> = trackPage.mapItems(FeedItem::Media)
      * ```
-     *
-     * @param R Target element type.
-     * @param transform Mapping function applied to every item in [items][dev.brahmkshatriya.echo.models.FeedPage.items].
-     * @return A new [FeedPage][dev.brahmkshatriya.echo.models.FeedPage] containing the mapped items.
      */
     public inline fun <R : Any> mapItems(transform: (T) -> R): FeedPage<R> = FeedPage(
         items = items.map(transform),
         nextCursor = nextCursor,
         tabs = tabs,
         buttons = buttons,
-        background = background,
     )
 }
 
 /**
- * Converts a [List] of items into a [FeedPage][dev.brahmkshatriya.echo.models.FeedPage].
+ * Wraps this [List] into a cursor-paginated [FeedPage].
  *
  * ```kotlin
- * page { _, cursor ->
- *     val res = api.fetchTracks(cursor)
- *     res.tracks
- *         .map { StandardFeedItem.Media(it) }
- *         .toFeedPage(nextCursor = res.nextCursor)
- * }
+ * val tracks = listOf(track("t-1", "Midnight"))
+ * val page = tracks.map(FeedItem::Media).toFeedPage(
+ *     nextCursor = "page-2",
+ *     buttons = FeedButtons(showPlayAndShuffle = true),
+ * )
  * ```
  *
- * @param nextCursor Opaque pagination cursor for the subsequent page, or `null` when complete.
- * @param tabs Optional dynamic tabs returned alongside the page.
- * @param buttons Optional feed header button configuration.
- * @param background Optional feed header backdrop image.
- * @return A [FeedPage][dev.brahmkshatriya.echo.models.FeedPage] wrapping this list.
+ * @see FeedPage
+ * @see toMediaFeedPage
  */
 public fun <T : Any> List<T>.toFeedPage(
     nextCursor: String? = null,
     tabs: List<Tab>? = null,
     buttons: FeedButtons? = null,
-    background: ImageSource? = null,
 ): FeedPage<T> = FeedPage(
     items = this,
     nextCursor = nextCursor,
     tabs = tabs,
     buttons = buttons,
-    background = background,
 )
 
 /**
- * Base marker interface for elements rendered inside an Echo feed page.
+ * Serializable building blocks for Home, Library, Search, Media, and Dynamic feeds.
  *
- * Cross-platform Wasm extensions return [StandardFeedItem][dev.brahmkshatriya.echo.models.StandardFeedItem] instances; native Compose extensions
- * can mix [StandardFeedItem][dev.brahmkshatriya.echo.models.StandardFeedItem] with custom Compose entries.
- */
-public interface FeedItem {
-    /** Unique identifier used for list diffing/keys within a feed page. */
-    public val id: String
-}
-
-/**
- * Serializable building blocks used to compose Home, Library, Search, Media, and Dynamic feeds.
- *
- * ### Available feed item types
- * - [Section][dev.brahmkshatriya.echo.models.StandardFeedItem.Section]: titled carousel or grid of mixed [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] cards (supports optional `more` [FeedRef][dev.brahmkshatriya.echo.models.FeedRef])
- * - [TrackList][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList]: titled shelf styled specifically for [Track][dev.brahmkshatriya.echo.models.Track] entries (supports optional `more` [FeedRef][dev.brahmkshatriya.echo.models.FeedRef])
- * - [Categories][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories]: titled shelf grouping clickable [Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category] tiles
- * - [Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category]: standalone category/genre tile linking to a [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] (or non-clickable label when `feed = null`)
- * - [Media][dev.brahmkshatriya.echo.models.StandardFeedItem.Media]: single [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] row (common in search results and library lists)
- * - [Header][dev.brahmkshatriya.echo.models.StandardFeedItem.Header]: section header divider between items
- *
- * Wrap your items with [List.toFeedPage][dev.brahmkshatriya.echo.models.toFeedPage]:
+ * - [Section] / [toSection]: titled carousel or grid of mixed [MediaItem] cards (optional `more` [FeedRef])
+ * - [TrackList] / [toTrackList]: titled shelf styled specifically for [Track]s (optional `more` [FeedRef])
+ * - [Categories] & [Category]: browseable genre/mood tiles linking to [FeedRef]s (or static labels when `feed = null`)
+ * - [Media] / [toFeedItem]: single [MediaItem] row (common in search and library lists)
+ * - [Header]: section header divider
+ * - [Custom]: inline declarative Material3 UI block (via [echoUi][dev.brahmkshatriya.echo.dsl.echoUi] or [renderCustomFeedItem][dev.brahmkshatriya.echo.dsl.EchoServices.renderCustomFeedItem])
  *
  * ```kotlin
- * val header = StandardFeedItem.Header("welcome", "Discover")
- * val featured = StandardFeedItem.Section(
- *     id = "featured",
- *     title = "Featured Releases",
- *     items = featuredAlbums,
- *     more = FeedRef("featured", title = "All Featured"),
- * )
- * val trending = StandardFeedItem.TrackList(
- *     id = "trending",
- *     title = "Trending Now",
- *     tracks = trendingTracks,
- * )
- * val chill = StandardFeedItem.Category(
- *     id = "chill",
- *     title = "Chill",
- *     backgroundColor = "#3B82F6",
- *     feed = FeedRef("mood:chill", title = "Chill"),
- * )
- * val moods = StandardFeedItem.Categories(
- *     id = "moods",
- *     title = "Moods & Genres",
- *     layout = StandardFeedItem.Layout.Grid,
- *     categories = listOf(chill),
- * )
- * listOf(header, featured, trending, moods).toFeedPage(nextCursor)
+ * val song = track("t-1", "Midnight") { artist("a-1", "Nova") }
+ * val release = album("al-1", "Night Drive")
+ * val page = listOf(
+ *     FeedItem.Header("welcome", "Discover"),
+ *     listOf(release).toSection("featured", "Featured", more = FeedRef("featured", "All Featured")),
+ *     listOf(song).toTrackList("trending", "Trending Now"),
+ *     FeedItem.Categories(
+ *         id = "moods",
+ *         title = "Moods & Genres",
+ *         layout = FeedItem.Layout.Grid,
+ *         categories = listOf(
+ *             FeedItem.Category(
+ *                 id = "chill",
+ *                 title = "Chill",
+ *                 image = CategoryImage.Angled("https://cdn.example.com/chill.jpg".toImageSource()),
+ *                 backgroundColor = CategoryColor.Custom("#3B82F6"),
+ *                 feed = FeedRef("mood:chill", "Chill"),
+ *             ),
+ *         ),
+ *     ),
+ *     song.toFeedItem(),
+ * ).toFeedPage()
  * ```
+ *
+ * @see FeedPage
+ * @see toFeedPage
+ * @see toSection
+ * @see toTrackList
+ * @see toFeedItem
+ * @see toMediaFeedPage
+ * @see dev.brahmkshatriya.echo.dsl.FeedScope
  */
+@OptIn(ExperimentalSerializationApi::class)
+@JsonClassDiscriminator("#class")
 @Serializable
-public sealed interface StandardFeedItem : FeedItem {
-    /**
-     * Arrangement of items inside a [Section][dev.brahmkshatriya.echo.models.StandardFeedItem.Section], [TrackList][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList], or [Categories][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories] shelf.
-     */
+public sealed interface FeedItem {
+    /** Unique identifier used for list diffing/keys within a feed page. */
+    public val id: String
+
+    /** Arrangement of items inside a [Section], [TrackList], or [Categories] shelf. */
     @Serializable
     public enum class Layout {
         /** Horizontally scrollable carousel row. */
@@ -566,29 +494,8 @@ public sealed interface StandardFeedItem : FeedItem {
     }
 
     /**
-     * Shelf displaying a titled group of mixed [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] cards (tracks, albums, artists, playlists, radios).
-     *
-     * When [more][dev.brahmkshatriya.echo.models.StandardFeedItem.Section.more] is non-null, Echo renders a "More" button that opens [more][dev.brahmkshatriya.echo.models.StandardFeedItem.Section.more] through
-     * [dev.brahmkshatriya.echo.dsl.EchoScope.feeds].
-     *
-     * ```kotlin
-     * StandardFeedItem.Section(
-     *     id = "new_releases",
-     *     title = "New Releases",
-     *     subtitle = "Updated daily",
-     *     layout = StandardFeedItem.Layout.Horizontal,
-     *     items = albums,
-     *     more = FeedRef(id = "new_releases", title = "New Releases"),
-     * )
-     * ```
-     *
-     * @property id Unique shelf identifier.
-     * @property title Section heading displayed above the items.
-     * @property subtitle Optional secondary text shown beneath [title][dev.brahmkshatriya.echo.models.StandardFeedItem.Section.title].
-     * @property layout Visual arrangement (`Horizontal` carousel by default, or `Grid`).
-     * @property items Media items displayed in the shelf.
-     * @property more Optional [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] for a full "More" page.
-     * @property extras Arbitrary provider metadata attached to this shelf.
+     * Titled shelf of mixed [MediaItem] cards; optional [more] opens a full page via `feeds { ... }`.
+     * See [FeedItem] and [toSection] for examples.
      */
     @Serializable
     public data class Section(
@@ -599,28 +506,11 @@ public sealed interface StandardFeedItem : FeedItem {
         public val items: List<MediaItem>,
         public val more: FeedRef? = null,
         public val extras: Map<String, String> = emptyMap(),
-    ) : StandardFeedItem
+    ) : FeedItem
 
     /**
-     * Shelf displaying a titled list of [Track][dev.brahmkshatriya.echo.models.Track] entries (rendered with track/index styling rather
-     * than generic media cards; use [Section][dev.brahmkshatriya.echo.models.StandardFeedItem.Section] when mixing media item types).
-     *
-     * ```kotlin
-     * StandardFeedItem.TrackList(
-     *     id = "top_tracks",
-     *     title = "Top Tracks",
-     *     tracks = tracks,
-     *     more = FeedRef(id = "top_tracks", title = "Top 50"),
-     * )
-     * ```
-     *
-     * @property id Unique shelf identifier.
-     * @property title Section heading displayed above the tracks.
-     * @property subtitle Optional secondary text shown beneath [title][dev.brahmkshatriya.echo.models.StandardFeedItem.TrackList.title].
-     * @property layout Visual arrangement (`Horizontal` by default, or `Grid`).
-     * @property tracks Tracks rendered in this shelf.
-     * @property more Optional [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] for a full "More" page.
-     * @property extras Arbitrary provider metadata attached to this shelf.
+     * Titled shelf styled specifically for [Track] entries; use [Section] for mixed media types.
+     * See [FeedItem] and [toTrackList] for examples.
      */
     @Serializable
     public data class TrackList(
@@ -631,35 +521,11 @@ public sealed interface StandardFeedItem : FeedItem {
         public val tracks: List<Track>,
         public val more: FeedRef? = null,
         public val extras: Map<String, String> = emptyMap(),
-    ) : StandardFeedItem
+    ) : FeedItem
 
     /**
-     * Shelf grouping multiple browseable [Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category] tiles (for genres, moods, charts, etc.).
-     *
-     * ```kotlin
-     * val tiles = genres.map { genre ->
-     *     StandardFeedItem.Category(
-     *         id = genre.id,
-     *         title = genre.name,
-     *         image = genre.iconUrl?.toImageSource(),
-     *         feed = FeedRef("genre:${genre.id}", title = genre.name),
-     *     )
-     * }
-     * StandardFeedItem.Categories(
-     *     id = "genres",
-     *     title = "Browse Genres",
-     *     layout = StandardFeedItem.Layout.Grid,
-     *     categories = tiles,
-     * )
-     * ```
-     *
-     * @property id Unique shelf identifier.
-     * @property title Section heading.
-     * @property subtitle Optional secondary text shown beneath [title][dev.brahmkshatriya.echo.models.StandardFeedItem.Categories.title].
-     * @property layout Visual arrangement (`Horizontal` by default, or `Grid`).
-     * @property categories Category tiles displayed inside the shelf.
-     * @property more Optional [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] for viewing all categories.
-     * @property extras Arbitrary provider metadata attached to this shelf.
+     * Shelf grouping browseable [Category] tiles (genres, moods, charts).
+     * See [FeedItem] for an example.
      */
     @Serializable
     public data class Categories(
@@ -670,107 +536,134 @@ public sealed interface StandardFeedItem : FeedItem {
         public val categories: List<Category>,
         public val more: FeedRef? = null,
         public val extras: Map<String, String> = emptyMap(),
-    ) : StandardFeedItem
+    ) : FeedItem
 
     /**
-     * Single category tile or inline section header.
+     * Single category tile opening [feed] via `feeds { ... }` when tapped (or a non-clickable label
+     * when `feed == null`). See [FeedItem] for an example.
      *
-     * If [feed][dev.brahmkshatriya.echo.models.StandardFeedItem.Category.feed] is non-null, tapping the tile navigates to the feed resolved by
-     * [dev.brahmkshatriya.echo.dsl.EchoScope.feeds]. If [feed][dev.brahmkshatriya.echo.models.StandardFeedItem.Category.feed] is `null`, the category acts as a
-     * non-clickable label/header.
-     *
-     * ```kotlin
-     * StandardFeedItem.Category(
-     *     id = "rock",
-     *     title = "Rock",
-     *     backgroundColor = "#DC2626",
-     *     image = "https://cdn.example.com/rock.jpg".toImageSource(),
-     *     feed = FeedRef(id = "genre:rock", title = "Rock"),
-     * )
-     * ```
-     *
-     * @property id Unique category identifier.
-     * @property title Category label.
-     * @property subtitle Optional secondary description.
-     * @property image Optional thumbnail image.
-     * @property backgroundColor Optional background tint hex color (`#RRGGBB` or `#AARRGGBB`).
-     * @property feed Optional child [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] opened when the category is tapped.
-     * @property extras Arbitrary provider metadata.
-     * @property actions Explicit [ItemAction][dev.brahmkshatriya.echo.models.ItemAction] affordances supported for this category (for example `ItemAction.Play`, `ItemAction.Share`, `ItemAction.Follow`).
+     * @property image Optional thumbnail artwork and placement ([CategoryImage.Start] or [CategoryImage.Angled]).
+     * @property backgroundColor Tile background tint mode ([CategoryColor.None] by default, [CategoryColor.Auto],
+     * or [CategoryColor.Custom]).
      */
     @Serializable
     public data class Category(
         override val id: String,
         override val title: String,
         override val subtitle: String? = null,
-        public val image: ImageSource? = null,
-        public val backgroundColor: String? = null,
+        public val image: CategoryImage? = null,
+        public val backgroundColor: CategoryColor = CategoryColor.None,
         public val feed: FeedRef? = null,
         override val extras: Map<String, String> = emptyMap(),
         override val actions: Set<ItemAction> = emptySet(),
-    ) : StandardFeedItem, Actionable
+    ) : FeedItem, Actionable
 
     /**
-     * Standalone [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] row rendered directly inside a feed (commonly used in search results
-     * or library lists).
+     * Standalone [MediaItem] row (common in search results and library lists).
      *
-     * Note that [id][dev.brahmkshatriya.echo.models.StandardFeedItem.Media.id] delegates directly to `item.id`; if a single page mixes different
-     * [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] types (e.g., a `Track` and an `Album`) whose provider IDs overlap numerically,
-     * prefix their IDs (such as `"track:1"` vs `"album:1"`) to keep [FeedItem.id][dev.brahmkshatriya.echo.models.FeedItem.id] unique.
-     *
-     * ```kotlin
-     * val items = tracks.map(StandardFeedItem::Media)
-     * items.toFeedPage(nextCursor = nextCursor)
-     * ```
-     *
-     * @property item Underlying [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] (`Track`, `Album`, `Artist`, `Playlist`, or `Radio`).
+     * [id] delegates to `item.id`; if one page mixes media types with overlapping numeric IDs,
+     * prefix them (e.g., `"track:1"` vs `"album:1"`) to keep feed keys unique.
+     * See [FeedItem], [toFeedItem], and [toMediaFeedPage].
      */
     @Serializable
-    public data class Media(public val item: MediaItem) : StandardFeedItem {
+    public data class Media(public val item: MediaItem) : FeedItem {
         override val id: String
             get() = item.id
     }
 
-    /**
-     * Standalone section header divider rendered between feed items.
-     *
-     * ```kotlin
-     * StandardFeedItem.Header(
-     *     id = "liked_header",
-     *     title = "Liked Tracks",
-     *     subtitle = "42 tracks",
-     * )
-     * ```
-     *
-     * @property id Unique header identifier.
-     * @property title Header text.
-     * @property subtitle Optional secondary caption.
-     */
+    /** Standalone section header divider rendered between feed items. See [FeedItem]. */
     @Serializable
     public data class Header(
         override val id: String,
         public val title: String,
         public val subtitle: String? = null,
-    ) : StandardFeedItem
+    ) : FeedItem
+
+    /**
+     * Inline declarative Material3 UI block rendered inside a feed page.
+     * Build inline with [echoUi][dev.brahmkshatriya.echo.dsl.echoUi] or render an interactive
+     * registered block via [renderCustomFeedItem][dev.brahmkshatriya.echo.dsl.EchoServices.renderCustomFeedItem].
+     */
+    @Serializable
+    public data class Custom(
+        override val id: String,
+        public val root: EchoUiNode,
+        public val surfaceId: String? = null,
+    ) : FeedItem
 }
 
 /**
- * Autocomplete suggestion item returned by [dev.brahmkshatriya.echo.dsl.SearchFeatureScope.suggestions].
+ * Background tint mode for a [FeedItem.Category] tile.
  *
- * ```kotlin
- * suggestions {
- *     load { query ->
- *         val queries = api.suggest(query).map(QuickSearchItem::Query)
- *         val direct = api.topMatch(query)?.let(QuickSearchItem::Media)
- *         queries + listOfNotNull(direct)
- *     }
- *     delete { item ->
- *         if (item is QuickSearchItem.Query && item.isHistory) {
- *             api.deleteHistory(item.query)
- *         }
- *     }
- * }
- * ```
+ * - [None]: neutral surface tile without background tinting (default).
+ * - [Auto]: automatically tinted from [FeedItem.Category.image] if present, or deterministically seeded from the category.
+ * - [Custom]: tinted using an explicit `#RRGGBB` or `#AARRGGBB` [hex][Custom.hex] color string.
+ */
+@Serializable(with = CategoryColorSerializer::class)
+public sealed interface CategoryColor {
+    /** Neutral surface tile without background tinting. */
+    public data object None : CategoryColor
+
+    /** Automatically derive the tile tint from the category image or a deterministic seed. */
+    public data object Auto : CategoryColor
+
+    /**
+     * Explicit hex color tint.
+     *
+     * @property hex Color string in `#RRGGBB` or `#AARRGGBB` format.
+     */
+    public data class Custom(public val hex: String) : CategoryColor
+}
+
+/** Wire serializer for [CategoryColor], encoding `"none"`, `"auto"`, or the raw hex string. */
+public object CategoryColorSerializer : KSerializer<CategoryColor> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("dev.brahmkshatriya.echo.models.CategoryColor", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: CategoryColor) {
+        when (value) {
+            CategoryColor.None -> encoder.encodeString("none")
+            CategoryColor.Auto -> encoder.encodeString("auto")
+            is CategoryColor.Custom -> encoder.encodeString(value.hex)
+        }
+    }
+
+    override fun deserialize(decoder: Decoder): CategoryColor {
+        val raw = decoder.decodeString().trim()
+        return when {
+            raw.isEmpty() || raw.equals("none", ignoreCase = true) -> CategoryColor.None
+            raw.equals("auto", ignoreCase = true) -> CategoryColor.Auto
+            else -> CategoryColor.Custom(raw)
+        }
+    }
+}
+
+/**
+ * Thumbnail artwork and placement inside a [FeedItem.Category] tile.
+ *
+ * - [Start]: square thumbnail placed at the inline start before the category text.
+ * - [Angled]: tilted thumbnail tucked into the bottom-end corner.
+ */
+@Serializable
+public sealed interface CategoryImage {
+    /** Underlying [ImageSource] rendered for the category tile. */
+    public val source: ImageSource
+
+    /** Square thumbnail placed at the inline start before the category text. */
+    @Serializable
+    public data class Start(override val source: ImageSource) : CategoryImage
+
+    /** Tilted thumbnail tucked into the bottom-end corner. */
+    @Serializable
+    public data class Angled(override val source: ImageSource) : CategoryImage
+}
+
+/**
+ * Autocomplete or search-history suggestion returned by
+ * [SearchSuggestionsScope.load][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope.load]
+ * (see [SearchSuggestionsScope][dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope] for an example).
+ *
+ * @see dev.brahmkshatriya.echo.dsl.SearchSuggestionsScope
  */
 @Serializable
 public sealed interface QuickSearchItem {

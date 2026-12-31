@@ -11,7 +11,6 @@ import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.asException
 import dev.brahmkshatriya.echo.models.toFeedPage
@@ -21,7 +20,7 @@ import kotlin.random.Random
 
 internal suspend fun OfflineExtensionBackend.loadTrack(partial: Track): Track {
     val indexed = controller.database.getTrack(partial.id) ?: return partial
-    return controller.toEchoTrack(indexed, fetchArtistImagesNow = true)
+    return controller.toEchoTrack(indexed)
 }
 
 internal suspend fun OfflineExtensionBackend.trackRelatedPage(
@@ -36,10 +35,10 @@ internal suspend fun OfflineExtensionBackend.trackRelatedPage(
     if (albumId != null) {
         val albumTracks = controller.database.loadAlbumTracks(albumId).filter { it.id != indexed.id }
         if (albumTracks.isNotEmpty()) {
-            items += StandardFeedItem.TrackList(
+            items += FeedItem.TrackList(
                 id = "track:more-album",
                 title = "More from ${indexed.albumTitle ?: "this album"}",
-                tracks = albumTracks.take(12).map { controller.toEchoTrack(it) },
+                tracks = controller.toEchoTracks(albumTracks.take(12)),
             )
         }
     }
@@ -49,10 +48,10 @@ internal suspend fun OfflineExtensionBackend.trackRelatedPage(
             .filter { t -> t.id != indexed.id && t.artists.any { it.id == primaryArtist.id } }
             .take(12)
         if (artistTracks.isNotEmpty()) {
-            items += StandardFeedItem.TrackList(
+            items += FeedItem.TrackList(
                 id = "track:more-artist",
                 title = "More by ${primaryArtist.name}",
-                tracks = artistTracks.map { controller.toEchoTrack(it) },
+                tracks = controller.toEchoTracks(artistTracks),
                 more = FeedRef(
                     id = FEED_ARTIST_TRACKS,
                     title = "Songs by ${primaryArtist.name}",
@@ -66,7 +65,7 @@ internal suspend fun OfflineExtensionBackend.trackRelatedPage(
 
 internal suspend fun OfflineExtensionBackend.loadAlbum(partial: Album): Album {
     val indexed = controller.database.getAlbum(partial.id) ?: return partial
-    return controller.toEchoAlbum(indexed, fetchArtistImagesNow = true)
+    return controller.toEchoAlbum(indexed)
 }
 
 internal suspend fun OfflineExtensionBackend.albumTracksPage(
@@ -75,7 +74,7 @@ internal suspend fun OfflineExtensionBackend.albumTracksPage(
 ): FeedPage<Track> {
     val tracks = controller.database.loadAlbumTracks(album.id)
     val (slice, nextCursor) = slicePage(tracks, cursor, pageSize = 100)
-    return slice.map { controller.toEchoTrack(it) }.toFeedPage(nextCursor = nextCursor)
+    return controller.toEchoTracks(slice).toFeedPage(nextCursor = nextCursor)
 }
 
 internal suspend fun OfflineExtensionBackend.albumRelatedPage(
@@ -89,17 +88,17 @@ internal suspend fun OfflineExtensionBackend.albumRelatedPage(
         .filter { a -> a.id != indexed.id && a.artists.any { it.id == primaryArtist.id } }
     if (otherAlbums.isEmpty()) return emptyList<FeedItem>().toFeedPage()
     return listOf(
-        StandardFeedItem.Section(
+        FeedItem.Section(
             id = "album:more-by-artist",
             title = "More by ${primaryArtist.name}",
-            items = otherAlbums.map { controller.toEchoAlbum(it) },
+            items = controller.toEchoAlbums(otherAlbums),
         ),
     ).toFeedPage()
 }
 
 internal suspend fun OfflineExtensionBackend.loadArtist(partial: Artist): Artist {
     val indexed = controller.database.getArtist(partial.id) ?: return partial
-    return controller.toEchoArtist(indexed, fetchNow = true)
+    return controller.toEchoArtist(indexed)
 }
 
 internal suspend fun OfflineExtensionBackend.artistFeedPage(
@@ -114,10 +113,10 @@ internal suspend fun OfflineExtensionBackend.artistFeedPage(
     }
     val items = mutableListOf<FeedItem>()
     if (artistTracks.isNotEmpty()) {
-        items += StandardFeedItem.TrackList(
+        items += FeedItem.TrackList(
             id = "artist:songs",
             title = "Songs",
-            tracks = artistTracks.take(15).map { controller.toEchoTrack(it) },
+            tracks = controller.toEchoTracks(artistTracks.take(15)),
             more = if (artistTracks.size > 15) {
                 FeedRef(
                     id = FEED_ARTIST_TRACKS,
@@ -130,10 +129,10 @@ internal suspend fun OfflineExtensionBackend.artistFeedPage(
         )
     }
     if (artistAlbums.isNotEmpty()) {
-        items += StandardFeedItem.Section(
+        items += FeedItem.Section(
             id = "artist:albums",
             title = "Albums",
-            items = artistAlbums.map { controller.toEchoAlbum(it) },
+            items = controller.toEchoAlbums(artistAlbums),
         )
     }
     return items.toFeedPage()
@@ -142,9 +141,10 @@ internal suspend fun OfflineExtensionBackend.artistFeedPage(
 // ---- Playlists & Editing ----
 
 internal suspend fun OfflineExtensionBackend.loadPlaylist(partial: Playlist): Playlist {
-    val tracksById = controller.database.loadTracksById()
     if (partial.id == LIKED_PLAYLIST_ID) {
-        return buildLikedPlaylist(tracksById) ?: Playlist(
+        val likedIds = controller.database.listLikedTrackIds()
+        val tracksById = controller.database.getTracksByIds(likedIds)
+        return buildLikedPlaylist(tracksById, likedIds) ?: Playlist(
             id = LIKED_PLAYLIST_ID,
             title = "Liked Songs",
             subtitle = "0 songs",
@@ -154,6 +154,7 @@ internal suspend fun OfflineExtensionBackend.loadPlaylist(partial: Playlist): Pl
         )
     }
     val indexed = controller.database.getPlaylist(partial.id) ?: return partial
+    val tracksById = controller.database.getTracksByIds(indexed.trackIds)
     return controller.toEchoPlaylist(indexed, tracksById)
 }
 
@@ -165,12 +166,14 @@ internal suspend fun OfflineExtensionBackend.playlistTracksPage(
     val tracksById = controller.database.getTracksByIds(trackIds)
     val ordered = trackIds.mapNotNull { tracksById[it] }
     val (slice, nextCursor) = slicePage(ordered, cursor, pageSize = 100)
-    return slice.map { controller.toEchoTrack(it) }.toFeedPage(nextCursor = nextCursor)
+    return controller.toEchoTracks(slice).toFeedPage(nextCursor = nextCursor)
 }
 
 internal suspend fun OfflineExtensionBackend.editablePlaylists(track: Track?): List<Pair<Playlist, Boolean>> {
-    val tracksById = controller.database.loadTracksById()
-    return controller.database.listPlaylists().map { indexed ->
+    val playlists = controller.database.listPlaylists()
+    val neededIds = playlists.flatMapTo(hashSetOf()) { it.trackIds }
+    val tracksById = controller.database.getTracksByIds(neededIds)
+    return playlists.map { indexed ->
         val echoPlaylist = controller.toEchoPlaylist(indexed, tracksById)
         val contains = track != null && track.id in indexed.trackIds
         echoPlaylist to contains
@@ -219,18 +222,18 @@ internal suspend fun OfflineExtensionBackend.removeTracksFromPlaylist(
     playlist: Playlist,
     indices: List<Int>,
 ) {
-    val liveTracksById = controller.database.loadTracksById()
     if (playlist.id == LIKED_PLAYLIST_ID) {
-        val likedIds = controller.database.listLikedTrackIds().filter { it in liveTracksById }
+        val rawLikedIds = controller.database.listLikedTrackIds()
+        val liveTracksById = controller.database.getTracksByIds(rawLikedIds)
+        val likedIds = rawLikedIds.filter { it in liveTracksById }
         indices.mapNotNull { likedIds.getOrNull(it) }.forEach { id ->
             controller.database.setTrackLiked(id, liked = false)
         }
         return
     }
-    val existing = controller.database.getPlaylist(playlist.id)
-        ?.trackIds
-        .orEmpty()
-        .filter { it in liveTracksById }
+    val rawIds = controller.database.getPlaylist(playlist.id)?.trackIds.orEmpty()
+    val liveTracksById = controller.database.getTracksByIds(rawIds)
+    val existing = rawIds.filter { it in liveTracksById }
     val dropSet = indices.toSet()
     val next = existing.filterIndexed { idx, _ -> idx !in dropSet }
     controller.database.replacePlaylistTracks(playlist.id, next)
@@ -242,11 +245,9 @@ internal suspend fun OfflineExtensionBackend.movePlaylistTrack(
     toIndex: Int,
 ) {
     if (playlist.id == LIKED_PLAYLIST_ID) return
-    val liveTracksById = controller.database.loadTracksById()
-    val existing = controller.database.getPlaylist(playlist.id)
-        ?.trackIds
-        .orEmpty()
-        .filterTo(mutableListOf()) { it in liveTracksById }
+    val rawIds = controller.database.getPlaylist(playlist.id)?.trackIds.orEmpty()
+    val liveTracksById = controller.database.getTracksByIds(rawIds)
+    val existing = rawIds.filterTo(mutableListOf()) { it in liveTracksById }
     if (fromIndex !in existing.indices || toIndex !in existing.indices) return
     val moved = existing.removeAt(fromIndex)
     existing.add(toIndex, moved)
@@ -268,7 +269,7 @@ internal fun createOfflineRadio(item: Actionable): Radio {
         is Album -> "album"
         is Artist -> "artist"
         is Playlist -> "playlist"
-        is StandardFeedItem.Category -> "category"
+        is FeedItem.Category -> "category"
         else -> "library"
     }
     val baseTitle = item.title?.takeIf { it.isNotBlank() } ?: "Local"
@@ -277,7 +278,7 @@ internal fun createOfflineRadio(item: Actionable): Radio {
         is Album -> item.cover
         is Artist -> item.cover
         is Playlist -> item.cover
-        is StandardFeedItem.Category -> item.image
+        is FeedItem.Category -> item.image?.source
         else -> null
     }
     val seedRng = Random.nextLong().toString()
@@ -285,7 +286,7 @@ internal fun createOfflineRadio(item: Actionable): Radio {
         put("seedKind", seedKind)
         put("seedId", item.id)
         put("rng", seedRng)
-        if (item is StandardFeedItem.Category) {
+        if (item is FeedItem.Category) {
             item.feed?.extras?.get("genre")?.let { put("genre", it) }
             item.feed?.extras?.get("path")?.let { put("path", it) }
         }
@@ -311,7 +312,7 @@ internal suspend fun OfflineExtensionBackend.radioTracksPage(
     val rng = Random(rngSeed)
     val ordered = buildRadioTrackPool(allTracks, station, rng)
     val (slice, nextCursor) = slicePage(ordered, cursor, pageSize = 50)
-    return slice.map { controller.toEchoTrack(it) }.toFeedPage(nextCursor = nextCursor)
+    return controller.toEchoTracks(slice).toFeedPage(nextCursor = nextCursor)
 }
 
 private suspend fun OfflineExtensionBackend.buildRadioTrackPool(
@@ -436,10 +437,11 @@ internal suspend fun OfflineExtensionBackend.lyricsForTrack(
     val primaryArtist = track.artists.firstOrNull()?.name?.trim()?.lowercase()
     if (normalizedTitle.isEmpty()) return emptyList<Lyrics>().toFeedPage()
 
-    val candidate = controller.database.loadAllTracks().firstOrNull { local ->
-        (local.hasEmbeddedLyrics || local.sidecarLrcPath != null) &&
-            local.title.trim().lowercase() == normalizedTitle &&
-            (primaryArtist == null || local.artistNames.lowercase().contains(primaryArtist))
-    } ?: return emptyList<Lyrics>().toFeedPage()
+    val candidate = controller.database.findTracksByTitleArtist(
+        title = normalizedTitle,
+        artist = primaryArtist,
+        requireLyrics = true,
+        limit = 5,
+    ).firstOrNull() ?: return emptyList<Lyrics>().toFeedPage()
     return controller.loadTrackLyrics(candidate.id).toFeedPage()
 }

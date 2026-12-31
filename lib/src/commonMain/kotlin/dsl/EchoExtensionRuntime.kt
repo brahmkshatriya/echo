@@ -9,13 +9,26 @@ import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.Chapter
+import dev.brahmkshatriya.echo.models.CliCommandInput
+import dev.brahmkshatriya.echo.models.CliCommandResult
+import dev.brahmkshatriya.echo.models.CliCommandSpec
 import dev.brahmkshatriya.echo.models.CustomActionSpec
 import dev.brahmkshatriya.echo.models.DeepLinkTarget
+import dev.brahmkshatriya.echo.models.EchoError
+import dev.brahmkshatriya.echo.models.EchoPlayerDeckConfig
+import dev.brahmkshatriya.echo.models.EchoPlayerDeckCreated
+import dev.brahmkshatriya.echo.models.EchoPlayerDeckPollResult
+import dev.brahmkshatriya.echo.models.EchoPlayerEngineDescriptor
+import dev.brahmkshatriya.echo.models.EchoPlayerSource
+import dev.brahmkshatriya.echo.models.EchoUiActionResponse
+import dev.brahmkshatriya.echo.models.EchoUiSurface
 import dev.brahmkshatriya.echo.models.ExtensionEvent
+import dev.brahmkshatriya.echo.models.asException
 import dev.brahmkshatriya.echo.models.ExtensionInfo
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
+import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
 import dev.brahmkshatriya.echo.models.Playlist
@@ -35,7 +48,7 @@ import kotlinx.coroutines.flow.Flow
  * Shared runtime dispatch contract implemented by both in-process [EchoRuntimeInstance] and
  * sandboxed Wasm `LoadedWasmEchoExtension` instances.
  */
-public interface EchoExtensionRuntime<out F : FeedItem> {
+public interface EchoExtensionRuntime {
     public val info: ExtensionInfo
     public val capabilities: Set<Capability>
     public val settingsSchema: List<SettingSchemaItem>
@@ -43,6 +56,14 @@ public interface EchoExtensionRuntime<out F : FeedItem> {
     public val customActions: List<CustomActionSpec>
     public val trackerScope: TrackerScope?
     public val trackerProgressIntervalMs: Long?
+    public val playerEngineDescriptor: EchoPlayerEngineDescriptor?
+        get() = null
+    public val cliCommands: List<CliCommandSpec>
+        get() = emptyList()
+    public val hasSettingChangeListeners: Boolean
+        get() = false
+    public val maxWorkers: Int
+        get() = 1
 
     public suspend fun start()
     public suspend fun stop()
@@ -53,38 +74,38 @@ public interface EchoExtensionRuntime<out F : FeedItem> {
     public suspend fun setNetworkState(state: NetworkState)
 
     public suspend fun homeTabs(): List<Tab>
-    public suspend fun homePage(tab: Tab? = null, cursor: String? = null): FeedPage<F>
+    public suspend fun homePage(tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     public suspend fun libraryTabs(): List<Tab>
-    public suspend fun libraryPage(tab: Tab? = null, cursor: String? = null): FeedPage<F>
+    public suspend fun libraryPage(tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     public suspend fun quickSearch(query: String): List<QuickSearchItem>
     public suspend fun deleteQuickSearch(item: QuickSearchItem)
     public suspend fun searchTabs(query: String): List<Tab>
-    public suspend fun searchResults(query: String, tab: Tab? = null, cursor: String? = null): FeedPage<F>
+    public suspend fun searchResults(query: String, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     public suspend fun loadFeedTabs(ref: FeedRef): List<Tab>
-    public suspend fun loadFeed(ref: FeedRef, tab: Tab? = null, cursor: String? = null): FeedPage<F>
+    public suspend fun loadFeed(ref: FeedRef, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     public suspend fun loadTrack(track: Track): Track
     public suspend fun resolveStream(track: Track, streamable: Streamable): StreamMedia
     public suspend fun loadTrackChapters(track: Track): List<Chapter>
     public suspend fun loadTrackFeedTabs(track: Track): List<Tab>
-    public suspend fun loadTrackFeed(track: Track, tab: Tab? = null, cursor: String? = null): FeedPage<F>
+    public suspend fun loadTrackFeed(track: Track, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     public suspend fun loadAlbum(album: Album): Album
     public suspend fun loadAlbumTracks(album: Album, cursor: String? = null): FeedPage<Track>
     public suspend fun loadAlbumFeedTabs(album: Album): List<Tab>
-    public suspend fun loadAlbumFeed(album: Album, tab: Tab? = null, cursor: String? = null): FeedPage<F>
+    public suspend fun loadAlbumFeed(album: Album, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     public suspend fun loadArtist(artist: Artist): Artist
     public suspend fun loadArtistFeedTabs(artist: Artist): List<Tab>
-    public suspend fun loadArtistFeed(artist: Artist, tab: Tab? = null, cursor: String? = null): FeedPage<F>
+    public suspend fun loadArtistFeed(artist: Artist, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     public suspend fun loadPlaylist(playlist: Playlist): Playlist
     public suspend fun loadPlaylistTracks(playlist: Playlist, cursor: String? = null): FeedPage<Track>
     public suspend fun loadPlaylistFeedTabs(playlist: Playlist): List<Tab>
-    public suspend fun loadPlaylistFeed(playlist: Playlist, tab: Tab? = null, cursor: String? = null): FeedPage<F>
+    public suspend fun loadPlaylistFeed(playlist: Playlist, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
     public suspend fun editablePlaylists(track: Track?): List<Pair<Playlist, Boolean>>
     public suspend fun createPlaylist(title: String, description: String? = null): Playlist
     public suspend fun deletePlaylist(playlist: Playlist)
@@ -110,12 +131,12 @@ public interface EchoExtensionRuntime<out F : FeedItem> {
     public suspend fun setHidden(item: Actionable, hidden: Boolean)
     public suspend fun shareUrl(item: Actionable): String
     public suspend fun resolveLink(url: String): DeepLinkTarget?
+    public suspend fun loadImage(id: String): ImageSource? = null
     public suspend fun invokeCustomAction(id: String, context: ActionContext)
 
-    public suspend fun notifyAccountChanged(account: Account?)
+    public suspend fun notifyAccountChanged(account: Account?, secrets: Map<String, String> = emptyMap())
     public suspend fun completeWebLogin(id: String, result: WebViewResult): AuthResult
     public suspend fun submitFormLogin(id: String, values: Map<String, String>): AuthResult
-    public suspend fun completeOAuthLogin(id: String, callbackUrl: String, code: String? = null): AuthResult
 
     public suspend fun lyricsForTrack(track: Track, cursor: String? = null): FeedPage<Lyrics>
     public suspend fun searchLyrics(query: String, cursor: String? = null): FeedPage<Lyrics>
@@ -128,5 +149,57 @@ public interface EchoExtensionRuntime<out F : FeedItem> {
     public suspend fun trackerMarkThresholdMs(details: TrackPlaybackDetails): Long
     public suspend fun trackerMark(details: TrackPlaybackDetails)
 
-    public fun openEventStreamFlow(): Flow<ExtensionEvent>
+    public fun openBackgroundEventsFlow(): Flow<ExtensionEvent>
+
+    public suspend fun loadUiSurface(surfaceId: String, payload: String? = null): EchoUiSurface? = null
+
+    public suspend fun invokeUiAction(
+        surfaceId: String,
+        actionId: String,
+        payload: String? = null,
+        values: Map<String, String> = emptyMap(),
+    ): EchoUiActionResponse = EchoUiActionResponse(refresh = false)
+
+    public suspend fun playerCreateDeck(config: EchoPlayerDeckConfig): EchoPlayerDeckCreated =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerLoad(
+        deckId: String,
+        source: EchoPlayerSource,
+        playWhenReady: Boolean = false,
+        uriOverride: String? = null,
+    ): Unit = throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerPlay(deckId: String): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerPause(deckId: String): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerStop(deckId: String): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerSeekTo(deckId: String, positionMs: Long): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerSetVolume(deckId: String, volume: Double): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerSetMuted(deckId: String, muted: Boolean): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerSetSpeed(deckId: String, speed: Double): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerSetAudioOutput(deckId: String, deviceId: String?): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerPollState(deckId: String): EchoPlayerDeckPollResult =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun playerCloseDeck(deckId: String): Unit =
+        throw EchoError.NotSupported.asException("Extension does not provide a player engine")
+
+    public suspend fun invokeCliCommand(input: CliCommandInput): CliCommandResult =
+        throw EchoError.NotSupported.asException("Extension does not provide CLI commands")
 }

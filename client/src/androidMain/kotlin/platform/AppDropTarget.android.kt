@@ -1,7 +1,6 @@
 package dev.brahmkshatriya.echo.app.platform
 
 import android.app.Activity
-import android.content.ClipData
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
@@ -11,29 +10,39 @@ import android.view.DragEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.platform.LocalContext
 import dev.brahmkshatriya.echo.app.playback.guessAudioMimeType
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private data class AndroidClipItemSnapshot(
+    val uri: Uri?,
+    val text: String?,
+    val htmlText: String?,
+)
 
 @Composable
 internal actual fun rememberPlatformDropExtractor(
     onCancelHover: () -> Unit,
 ): PlatformDropExtractor {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val permissionHolder = remember { AndroidDropPermissionHolder() }
 
     DisposableEffect(permissionHolder) {
         onDispose { permissionHolder.release() }
     }
 
-    return remember(context, permissionHolder) {
+    return remember(context, scope, permissionHolder) {
         PlatformDropExtractor { event, onResult ->
-            extractAndroidDrop(context, event, permissionHolder, onResult)
+            extractAndroidDrop(context, scope, event, permissionHolder, onResult)
         }
     }
 }
@@ -54,6 +63,7 @@ private class AndroidDropPermissionHolder {
 
 private fun extractAndroidDrop(
     context: Context,
+    scope: CoroutineScope,
     event: DragAndDropEvent,
     permissionHolder: AndroidDropPermissionHolder,
     onResult: (List<DroppedItem>) -> Unit,
@@ -61,9 +71,19 @@ private fun extractAndroidDrop(
     val dragEvent = event.toAndroidDragEvent()
     val clipData = dragEvent.clipData ?: return false
 
-    val hasContentUri = (0 until clipData.itemCount).any { index ->
-        clipData.getItemAt(index).uri?.scheme.equals("content", ignoreCase = true)
+    val snapshots = buildList(clipData.itemCount) {
+        for (index in 0 until clipData.itemCount) {
+            val item = clipData.getItemAt(index)
+            add(
+                AndroidClipItemSnapshot(
+                    uri = item.uri,
+                    text = item.text?.toString(),
+                    htmlText = item.htmlText,
+                ),
+            )
+        }
     }
+    val hasContentUri = snapshots.any { it.uri?.scheme.equals("content", ignoreCase = true) }
     if (hasContentUri) {
         val permissions = requestDropPermissions(context, dragEvent)
         if (permissions != null) {
@@ -72,12 +92,16 @@ private fun extractAndroidDrop(
     }
 
     val appContext = context.applicationContext
-    val items = buildList {
-        for (index in 0 until clipData.itemCount) {
-            addAll(extractClipItem(appContext, clipData.getItemAt(index)))
+    scope.launch {
+        val items = withContext(Dispatchers.IO) {
+            buildList {
+                for (snapshot in snapshots) {
+                    addAll(extractClipSnapshot(appContext, snapshot))
+                }
+            }
         }
+        onResult(items)
     }
-    onResult(items)
     return true
 }
 
@@ -98,12 +122,12 @@ private fun Context.findHostingActivity(): Activity? {
     return null
 }
 
-private fun extractClipItem(context: Context, item: ClipData.Item): List<DroppedItem> {
+private fun extractClipSnapshot(context: Context, item: AndroidClipItemSnapshot): List<DroppedItem> {
     val uri = item.uri
     if (uri != null) {
         return listOf(extractUriItem(context, uri))
     }
-    val text = item.text?.toString()
+    val text = item.text
     if (!text.isNullOrBlank()) {
         return parseDroppedTextItems(text)
     }

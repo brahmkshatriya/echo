@@ -1,76 +1,26 @@
 plugins {
-    alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.kotlinxSerialization)
-    alias(libs.plugins.composeMultiplatform)
-    alias(libs.plugins.composeNative)
-    alias(libs.plugins.composeCompiler)
-    alias(libs.plugins.androidKMPLibrary)
+    id("dev.brahmkshatriya.echo.wasm")
 }
 
 group = property("GROUP").toString() + ".extensions"
 version = property("VERSION").toString()
 
-kotlin {
-    compilerOptions {
-        freeCompilerArgs.add("-Xexpect-actual-classes")
-        freeCompilerArgs.addAll(
-            listOf(
-                "ExperimentalMaterial3Api",
-                "ExperimentalMaterial3ExpressiveApi",
-            ).map { "-opt-in=androidx.compose.material3.$it" },
-        )
-    }
+echoExtensionRepo {
+    packageId = "dev.brahmkshatriya.echo.builtin.offline"
+    version = "0.1.0"
+    versionCode = 1
+    minEchoVersion = "0.0.1"
+    author("Echo Team")
+    license = "GPL-3.0"
 
-    desktopNative()
-    iosArm64()
-
-    wasmJs {
-        browser()
-    }
-
-    android {
-        androidResources.enable = true
-    }
-
-    sourceSets {
-        val nativeMain = create("nativeMain") {
-            dependsOn(commonMain.get())
-        }
-
-        commonMain.dependencies {
-            implementation(projects.client)
-            implementation(libs.bundles.compose)
-            api(libs.kmpstorage.db)
-        }
-
-        commonTest.dependencies {
-            implementation(kotlin("test"))
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.kotlinxCoroutines.get()}")
-        }
-
-        androidMain.dependencies {
-            implementation(libs.androidx.activity.compose)
-        }
-
-        desktopNativeMain {
-            dependsOn(nativeMain)
-            dependencies {
-                implementation(libs.compose.native.desktop)
-            }
-        }
-
-        iosArm64Main {
-            dependsOn(nativeMain)
-        }
-
-        create("appleMain") {
-            dependsOn(nativeMain)
+    extension("echo-offline") {
+        name = "Offline"
+        description = "Local music, tags, lyrics & playlists."
+        icon = "icon.png"
+        tags("Offline", "Local", "Audio", "Lyrics")
+        permissions {
+            http("api.deezer.com", "*.dzcdn.net", "itunes.apple.com", "*.mzstatic.com")
+            files()
         }
     }
-}
-
-compose.resources {
-    publicResClass = false
-    packageOfResClass = "echo.offline.generated.resources"
-    generateResClass = always
 }

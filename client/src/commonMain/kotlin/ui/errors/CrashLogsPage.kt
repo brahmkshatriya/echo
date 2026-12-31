@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CardElevation
@@ -193,11 +193,12 @@ internal fun CrashLogsPage(
         }
     }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState(key = "crash-logs")
     val compactWindow = isCompactListWindow()
     val scrollBehavior = rememberResponsiveTopAppBarScrollBehavior(
         listState = listState,
         hideWhenCompact = compactWindow,
+        persistKey = "crash-logs",
     )
     val fabExpanded by remember(listState, scrollBehavior) {
         derivedStateOf {

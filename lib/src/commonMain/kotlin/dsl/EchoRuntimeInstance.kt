@@ -9,15 +9,27 @@ import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.Chapter
+import dev.brahmkshatriya.echo.models.CliCommandInput
+import dev.brahmkshatriya.echo.models.CliCommandResult
+import dev.brahmkshatriya.echo.models.CliCommandSpec
 import dev.brahmkshatriya.echo.models.CustomActionSpec
 import dev.brahmkshatriya.echo.models.DeepLinkTarget
 import dev.brahmkshatriya.echo.models.EchoError
+import dev.brahmkshatriya.echo.models.EchoPlayerDeckConfig
+import dev.brahmkshatriya.echo.models.EchoPlayerDeckCreated
+import dev.brahmkshatriya.echo.models.EchoPlayerDeckPollResult
+import dev.brahmkshatriya.echo.models.EchoPlayerEngineDescriptor
+import dev.brahmkshatriya.echo.models.EchoPlayerSource
+import dev.brahmkshatriya.echo.models.EchoUiActionResponse
+import dev.brahmkshatriya.echo.models.EchoUiSurface
+import dev.brahmkshatriya.echo.models.EchoUiSurfaceId
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.ExtensionEventReader
 import dev.brahmkshatriya.echo.models.ExtensionInfo
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
+import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
 import dev.brahmkshatriya.echo.models.Playlist
@@ -47,14 +59,14 @@ internal fun unsupported(message: String? = null): Nothing =
 internal fun <T : Any> T?.requireSupported(message: String? = null): T =
     this ?: unsupported(message)
 
-internal suspend fun <A, F : FeedItem> BoundFeed<A, F>?.loadTabsOrEmpty(arg: A): List<Tab> =
+internal suspend fun <A> BoundFeed<A>?.loadTabsOrEmpty(arg: A): List<Tab> =
     this?.tabs(arg) ?: emptyList()
 
-internal suspend fun <A, F : FeedItem> BoundFeed<A, F>?.loadPageOrUnsupported(
+internal suspend fun <A> BoundFeed<A>?.loadPageOrUnsupported(
     arg: A,
     tab: Tab?,
     cursor: String?,
-): FeedPage<F> = this?.page(arg, tab, cursor) ?: unsupported()
+): FeedPage<FeedItem> = this?.page(arg, tab, cursor) ?: unsupported()
 
 internal suspend fun ToggleActionRegistrar?.requireToggleCheck(item: Actionable): Boolean =
     this?.checkHandler.requireSupported()(item)
@@ -64,30 +76,21 @@ internal suspend fun ToggleActionRegistrar?.requireToggleSet(item: Actionable, a
 }
 
 /**
- * Live instantiated Echo extension backing host dispatch (both direct in-process native usage and
- * sandboxed Wasm CBOR bridges).
+ * Live instantiated Echo extension backing host dispatch and sandboxed Wasm CBOR bridges.
  *
- * Extension tests interact with this instance through `myExtension.test(start = true) { ... }`
- * (from `dev.brahmkshatriya.echo:test`), where `extension` is the instantiated [EchoRuntimeInstance][dev.brahmkshatriya.echo.dsl.EchoRuntimeInstance]:
- *
- * ```kotlin
- * myExtension.test(start = true) {
- *     val tabs = extension.homeTabs()
- *     val page = extension.homePage(tabs.firstOrNull())
- *     val results = extension.searchResults("synthwave")
- * }
- * ```
+ * For testing extensions without running the Echo app, use `ExtensionDefinition.test(start = true) { ... }`
+ * from `dev.brahmkshatriya.echo:test`.
  *
  * @property info Extension runtime metadata.
- * @property capabilities Inferred set of [Capability][dev.brahmkshatriya.echo.models.Capability] flags registered inside [extension][dev.brahmkshatriya.echo.dsl.extension] (or `nativeExtension`).
- * @property settingsSchema Declarative [SettingSchemaItem][dev.brahmkshatriya.echo.models.SettingSchemaItem] tree emitted for Echo's settings UI.
- * @property authMethods Registered [AuthMethodSpec][dev.brahmkshatriya.echo.models.AuthMethodSpec] flows shown on the login screen.
- * @property customActions Registered [CustomActionSpec][dev.brahmkshatriya.echo.models.CustomActionSpec] menu entries.
- * @property trackerScope Playback observation scope declared via `tracker { scope = ... }`, or `null` if no tracker is registered.
+ * @property capabilities Inferred [Capability] flags registered inside [extension].
+ * @property settingsSchema Declarative [SettingSchemaItem] tree emitted for Echo's settings UI.
+ * @property authMethods Registered [AuthMethodSpec] flows shown on the login screen.
+ * @property customActions Registered [CustomActionSpec] menu entries.
+ * @property trackerScope Playback observation scope declared via `tracker { scope = ... }`, or `null`.
  */
-public class EchoRuntimeInstance<out F : FeedItem> private constructor(
-    private val runtime: BuiltEchoRuntime<F>,
-) : EchoExtensionRuntime<F> {
+public class EchoRuntimeInstance private constructor(
+    private val runtime: BuiltEchoRuntime,
+) : EchoExtensionRuntime {
     override val info: ExtensionInfo = runtime.info
     override val capabilities: Set<Capability> = runtime.capabilities
     override val settingsSchema: List<SettingSchemaItem> = runtime.settingsSchema
@@ -95,6 +98,11 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
     override val customActions: List<CustomActionSpec> = runtime.customActions
     override val trackerScope: TrackerScope? = runtime.trackerScope
     override val trackerProgressIntervalMs: Long? = runtime.trackerProgressIntervalMs
+    override val playerEngineDescriptor: EchoPlayerEngineDescriptor? = runtime.playerReg?.descriptor
+    override val cliCommands: List<CliCommandSpec> = runtime.cliCommands
+    override val hasSettingChangeListeners: Boolean
+        get() = runtime.settingChangeListeners.isNotEmpty() || runtime.settingEntries.values.any { it.hasListeners }
+    override val maxWorkers: Int = runtime.maxWorkers
 
     private inline fun <reified M : RegisteredAuthMethod> requireAuthMethod(
         id: String,
@@ -123,11 +131,13 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
     /**
      * Applies a host-pushed setting update. When [encodedValue] is non-null, updates the snapshot
      * and notifies matching [SettingProperty.onChange][dev.brahmkshatriya.echo.dsl.SettingProperty.onChange] listeners; when `null`, removes [key]
-     * (reverting `.value` to its default) without invoking `onChange`.
+     * (reverting `.value` to its default) and invokes matching `SettingProperty.onChange` listeners
+     * with the property's default value, followed by any global `settings.onChange` listeners.
      */
     public suspend fun applySettingSnapshotUpdate(key: String, encodedValue: String?) {
         if (encodedValue == null) {
             runtime.settingsSnapshot.remove(key)
+            runtime.settingEntries[key]?.notifyResetToDefault()
         } else {
             runtime.settingsSnapshot.put(key, encodedValue)
             runtime.settingEntries[key]?.notifyFromRaw(encodedValue)
@@ -156,7 +166,7 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         runtime.homeReg.loadTabsOrEmpty(Unit)
 
     /** Loads a page of the Home feed for [tab] and [cursor]. */
-    override suspend fun homePage(tab: Tab?, cursor: String?): FeedPage<F> =
+    override suspend fun homePage(tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         runtime.homeReg.loadPageOrUnsupported(Unit, tab, cursor)
 
     /** Loads tabs registered for the Library feed (empty list if none). */
@@ -164,7 +174,7 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         runtime.libraryReg.loadTabsOrEmpty(Unit)
 
     /** Loads a page of the Library feed for [tab] and [cursor]. */
-    override suspend fun libraryPage(tab: Tab?, cursor: String?): FeedPage<F> =
+    override suspend fun libraryPage(tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         runtime.libraryReg.loadPageOrUnsupported(Unit, tab, cursor)
 
     /** Requests autocomplete/history search suggestions for [query]. */
@@ -185,7 +195,7 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         query: String,
         tab: Tab?,
         cursor: String?,
-    ): FeedPage<F> = runtime.searchReg?.feed.loadPageOrUnsupported(query, tab, cursor)
+    ): FeedPage<FeedItem> = runtime.searchReg?.feed.loadPageOrUnsupported(query, tab, cursor)
 
     /** Loads tabs registered for dynamic child feed [ref] (empty list if none). */
     override suspend fun loadFeedTabs(ref: FeedRef): List<Tab> =
@@ -196,7 +206,7 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         ref: FeedRef,
         tab: Tab?,
         cursor: String?,
-    ): FeedPage<F> = runtime.feedsReg.loadPageOrUnsupported(ref, tab, cursor)
+    ): FeedPage<FeedItem> = runtime.feedsReg.loadPageOrUnsupported(ref, tab, cursor)
 
     /** Loads full metadata (and [Track.streamables][dev.brahmkshatriya.echo.models.Track.streamables] when streaming is supported) for [track]. */
     override suspend fun loadTrack(track: Track): Track =
@@ -215,7 +225,7 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         runtime.trackReg?.feed.loadTabsOrEmpty(track)
 
     /** Loads related shelves beneath [track]. */
-    override suspend fun loadTrackFeed(track: Track, tab: Tab?, cursor: String?): FeedPage<F> =
+    override suspend fun loadTrackFeed(track: Track, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         runtime.trackReg?.feed.loadPageOrUnsupported(track, tab, cursor)
 
     /** Loads full metadata for [album]. */
@@ -231,7 +241,7 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         runtime.albumReg?.feed.loadTabsOrEmpty(album)
 
     /** Loads related shelves beneath [album]. */
-    override suspend fun loadAlbumFeed(album: Album, tab: Tab?, cursor: String?): FeedPage<F> =
+    override suspend fun loadAlbumFeed(album: Album, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         runtime.albumReg?.feed.loadPageOrUnsupported(album, tab, cursor)
 
     /** Loads full metadata for [artist]. */
@@ -243,7 +253,7 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         runtime.artistReg?.feed.loadTabsOrEmpty(artist)
 
     /** Loads cursor-paginated shelves for [artist]. */
-    override suspend fun loadArtistFeed(artist: Artist, tab: Tab?, cursor: String?): FeedPage<F> =
+    override suspend fun loadArtistFeed(artist: Artist, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         runtime.artistReg?.feed.loadPageOrUnsupported(artist, tab, cursor)
 
     /** Loads full metadata for [playlist]. */
@@ -259,7 +269,7 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         runtime.playlistReg?.feed.loadTabsOrEmpty(playlist)
 
     /** Loads related shelves beneath [playlist]. */
-    override suspend fun loadPlaylistFeed(playlist: Playlist, tab: Tab?, cursor: String?): FeedPage<F> =
+    override suspend fun loadPlaylistFeed(playlist: Playlist, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         runtime.playlistReg?.feed.loadPageOrUnsupported(playlist, tab, cursor)
 
     /** Lists editable playlists along with whether [track] is currently included in each. */
@@ -267,42 +277,54 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         runtime.playlistReg?.editRegistrar?.editablePlaylistsHandler.requireSupported()(track)
 
     /** Creates a new user playlist. */
-    override suspend fun createPlaylist(title: String, description: String?): Playlist =
-        runtime.playlistReg?.editRegistrar?.createHandler.requireSupported()(title, description)
+    override suspend fun createPlaylist(title: String, description: String?): Playlist {
+        val created = runtime.playlistReg?.editRegistrar?.createHandler.requireSupported()(title, description)
+        runtime.playlistReg?.editRegistrar?.changedListener?.invoke(created)
+        return created
+    }
 
     /** Deletes [playlist]. */
     override suspend fun deletePlaylist(playlist: Playlist) {
         runtime.playlistReg?.editRegistrar?.deleteHandler.requireSupported()(playlist)
+        runtime.playlistReg?.editRegistrar?.changedListener?.invoke(playlist)
     }
 
     /** Edits title/description metadata of [playlist]. */
     override suspend fun editPlaylistMetadata(playlist: Playlist, title: String, description: String?) {
         runtime.playlistReg?.editRegistrar?.editMetadataHandler.requireSupported()(playlist, title, description)
+        runtime.playlistReg?.editRegistrar?.changedListener?.invoke(
+            playlist.copy(title = title, description = description),
+        )
     }
 
     /** Adds [newTracks] at [index] inside [playlist]. */
     override suspend fun addPlaylistTracks(playlist: Playlist, existing: List<Track>, index: Int, newTracks: List<Track>) {
         runtime.playlistReg?.editRegistrar?.addTracksHandler.requireSupported()(playlist, existing, index, newTracks)
+        runtime.playlistReg?.editRegistrar?.changedListener?.invoke(playlist)
     }
 
     /** Removes tracks at [indices] from [playlist]. */
     override suspend fun removePlaylistTracks(playlist: Playlist, existing: List<Track>, indices: List<Int>) {
         runtime.playlistReg?.editRegistrar?.removeTracksHandler.requireSupported()(playlist, existing, indices)
+        runtime.playlistReg?.editRegistrar?.changedListener?.invoke(playlist)
     }
 
     /** Moves a track inside [playlist] from [fromIndex] to [toIndex]. */
     override suspend fun movePlaylistTrack(playlist: Playlist, existing: List<Track>, fromIndex: Int, toIndex: Int) {
         runtime.playlistReg?.editRegistrar?.moveTrackHandler.requireSupported()(playlist, existing, fromIndex, toIndex)
+        runtime.playlistReg?.editRegistrar?.changedListener?.invoke(playlist)
     }
 
     /** Replaces cover art bytes for [playlist]. */
     override suspend fun editPlaylistCover(playlist: Playlist, bytes: ByteArray, mimeType: String) {
         runtime.playlistReg?.editRegistrar?.editCoverHandler.requireSupported()(playlist, bytes, mimeType)
+        runtime.playlistReg?.editRegistrar?.changedListener?.invoke(playlist)
     }
 
     /** Updates public/private visibility of [playlist]. */
     override suspend fun editPlaylistPrivacy(playlist: Playlist, isPrivate: Boolean) {
         runtime.playlistReg?.editRegistrar?.editPrivacyHandler.requireSupported()(playlist, isPrivate)
+        runtime.playlistReg?.editRegistrar?.changedListener?.invoke(playlist)
     }
 
     /** Invokes registered `playlists { editing { onChanged { ... } } }` listeners. */
@@ -369,10 +391,10 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         entry.second(context)
     }
 
-    /** Notifies registered `auth { onAccountChanged }` listeners with the new [account] (or `null`). */
-    override suspend fun notifyAccountChanged(account: Account?) {
+    /** Notifies registered `auth { onAccountChanged }` listeners with the new [account] (or `null`) and its decrypted [secrets]. */
+    override suspend fun notifyAccountChanged(account: Account?, secrets: Map<String, String>) {
         val reg = runtime.authReg ?: return
-        for (listener in reg.accountChangedListeners) listener(account)
+        for (listener in reg.accountChangedListeners) listener(account, secrets)
     }
 
     /** Completes a registered [AuthMethodSpec.WebLogin][dev.brahmkshatriya.echo.models.AuthMethodSpec.WebLogin] method identified by [id]. */
@@ -382,10 +404,6 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
     /** Submits form values for a registered [AuthMethodSpec.FormLogin][dev.brahmkshatriya.echo.models.AuthMethodSpec.FormLogin] method identified by [id]. */
     override suspend fun submitFormLogin(id: String, values: Map<String, String>): AuthResult =
         requireAuthMethod<RegisteredAuthMethod.Form>(id, "formLogin").handler(values)
-
-    /** Completes a registered [AuthMethodSpec.OAuthLogin][dev.brahmkshatriya.echo.models.AuthMethodSpec.OAuthLogin] callback identified by [id]. */
-    override suspend fun completeOAuthLogin(id: String, callbackUrl: String, code: String?): AuthResult =
-        requireAuthMethod<RegisteredAuthMethod.OAuth>(id, "oauthLogin").handler(callbackUrl, code)
 
     /** Loads cursor-paginated lyrics candidates for [track]. */
     override suspend fun lyricsForTrack(track: Track, cursor: String?): FeedPage<Lyrics> =
@@ -428,29 +446,122 @@ public class EchoRuntimeInstance<out F : FeedItem> private constructor(
         runtime.trackerReg?.markHandler.requireSupported()(details)
     }
 
-    /** Opens a streaming [ExtensionEventReader][dev.brahmkshatriya.echo.models.ExtensionEventReader] registered via `eventStream { ... }`. */
-    public suspend fun openEventStream(): ExtensionEventReader =
-        runtime.eventStreamOpener.requireSupported("Extension does not provide an event stream")()
+    /** Opens a persistent background [ExtensionEventReader][dev.brahmkshatriya.echo.models.ExtensionEventReader] registered via `backgroundEvents { ... }`. */
+    public suspend fun openBackgroundEvents(): ExtensionEventReader =
+        runtime.backgroundEventsOpener.requireSupported("Extension does not provide background events")()
 
-    /** Opens the extension's `eventStream { ... }` as a cold [Flow][kotlinx.coroutines.flow.Flow] that closes on completion or cancellation. */
-    override fun openEventStreamFlow(): Flow<ExtensionEvent> = flow {
-        emitAll(openEventStream().asFlow())
+    /** Opens the extension's `backgroundEvents { ... }` as a cold [Flow][kotlinx.coroutines.flow.Flow] that closes on completion or cancellation. */
+    override fun openBackgroundEventsFlow(): Flow<ExtensionEvent> = flow {
+        emitAll(openBackgroundEvents().asFlow())
     }
 
     /** Resolves an incoming deep-link [url] to a [DeepLinkTarget][dev.brahmkshatriya.echo.models.DeepLinkTarget], or `null` if unhandled. */
     override suspend fun resolveLink(url: String): DeepLinkTarget? =
         runtime.linkResolver.requireSupported()(url)
 
+    /** Lazily resolves an [ImageSource.Custom][dev.brahmkshatriya.echo.models.ImageSource.Custom] key [id] to a concrete [ImageSource][dev.brahmkshatriya.echo.models.ImageSource], or `null` if unavailable. */
+    override suspend fun loadImage(id: String): ImageSource? =
+        runtime.imageLoader.requireSupported()(id)?.takeUnless { it is ImageSource.Custom }
+
+    private fun findCustomLoginMethod(surfaceId: String): Pair<RegisteredAuthMethod.Custom, String?>? {
+        val [methodId, step] = EchoUiSurfaceId.parseAuthSurface(surfaceId) ?: return null
+        val method = runtime.authReg?.methods?.get(methodId) as? RegisteredAuthMethod.Custom
+            ?: return null
+        return method to step
+    }
+
+    override suspend fun loadUiSurface(surfaceId: String, payload: String?): EchoUiSurface? {
+        findCustomLoginMethod(surfaceId)?.let { [method, step] ->
+            return method.renderSurface(surfaceId, step, payload)
+        }
+        return runtime.uiReg?.renderSurface(surfaceId, payload)
+    }
+
+    override suspend fun invokeUiAction(
+        surfaceId: String,
+        actionId: String,
+        payload: String?,
+        values: Map<String, String>,
+    ): EchoUiActionResponse {
+        findCustomLoginMethod(surfaceId)?.let { [method, step] ->
+            return method.invokeAction(step, actionId, payload, values)
+        }
+        return runtime.uiReg?.invokeAction(surfaceId, actionId, payload, values)
+            ?: EchoUiActionResponse(refresh = false)
+    }
+
+    override suspend fun playerCreateDeck(config: EchoPlayerDeckConfig): EchoPlayerDeckCreated =
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .createDeckHandler(config)
+
+    override suspend fun playerLoad(
+        deckId: String,
+        source: EchoPlayerSource,
+        playWhenReady: Boolean,
+        uriOverride: String?,
+    ) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .loadHandler(deckId, source, playWhenReady, uriOverride)
+    }
+
+    override suspend fun playerPlay(deckId: String) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .playHandler(deckId)
+    }
+
+    override suspend fun playerPause(deckId: String) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .pauseHandler(deckId)
+    }
+
+    override suspend fun playerStop(deckId: String) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .stopHandler(deckId)
+    }
+
+    override suspend fun playerSeekTo(deckId: String, positionMs: Long) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .seekToHandler(deckId, positionMs)
+    }
+
+    override suspend fun playerSetVolume(deckId: String, volume: Double) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .setVolumeHandler(deckId, volume)
+    }
+
+    override suspend fun playerSetMuted(deckId: String, muted: Boolean) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .setMutedHandler(deckId, muted)
+    }
+
+    override suspend fun playerSetSpeed(deckId: String, speed: Double) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .setSpeedHandler(deckId, speed)
+    }
+
+    override suspend fun playerSetAudioOutput(deckId: String, deviceId: String?) {
+        val reg = runtime.playerReg.requireSupported("Extension does not provide a player engine")
+        reg.setAudioOutputHandler?.invoke(deckId, deviceId)
+    }
+
+    override suspend fun playerPollState(deckId: String): EchoPlayerDeckPollResult =
+        runtime.playerReg?.pollStateHandler
+            .requireSupported("Player engine does not implement Wasm pollState")(deckId)
+
+    override suspend fun playerCloseDeck(deckId: String) {
+        runtime.playerReg.requireSupported("Extension does not provide a player engine")
+            .closeDeckHandler(deckId)
+    }
+
+    override suspend fun invokeCliCommand(input: CliCommandInput): CliCommandResult =
+        runtime.cliReg.requireSupported("Extension does not provide CLI commands").invoke(input)
+
     internal companion object {
-        fun <F : FeedItem> create(
+        fun create(
             services: EchoHostServices,
-            configure: EchoScope<F>.() -> Unit,
+            configure: EchoScope.() -> Unit,
             extraCapabilities: Set<Capability> = emptySet(),
-            validateFeedItem: (FeedItem) -> F = {
-                @Suppress("UNCHECKED_CAST")
-                it as F
-            },
-        ): EchoRuntimeInstance<F> =
-            EchoRuntimeInstance(EchoRuntimeBuilder<F>(services, extraCapabilities, validateFeedItem).build(configure))
+        ): EchoRuntimeInstance =
+            EchoRuntimeInstance(EchoRuntimeBuilder(services, extraCapabilities).build(configure))
     }
 }

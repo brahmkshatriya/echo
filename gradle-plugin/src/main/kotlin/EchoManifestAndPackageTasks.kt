@@ -29,11 +29,15 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
+import com.github.luben.zstd.Zstd
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.zip.CRC32
 import java.util.zip.Deflater
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
+import java.util.zip.ZipFile
 import javax.inject.Inject
 
 @DisableCachingByDefault(because = "Generates manifest.json with SHA-256 digests")
@@ -60,10 +64,6 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
     abstract val sdkVersion: Property<String>
 
     @get:Input
-    @get:Optional
-    abstract val abiVersion: Property<String>
-
-    @get:Input
     abstract val authors: ListProperty<EchoAuthorConfig>
 
     @get:Input
@@ -79,14 +79,6 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
     abstract val license: Property<String>
 
     @get:Input
-    @get:Optional
-    abstract val sharedStorage: Property<Boolean>
-
-    @get:Input
-    @get:Optional
-    abstract val sharedCredentials: Property<Boolean>
-
-    @get:Input
     internal abstract val extensionSnapshots: ListProperty<EchoExtensionSnapshot>
 
     @get:InputFile
@@ -96,18 +88,19 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
 
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NONE)
-    abstract val platformArtifactFiles: ConfigurableFileCollection
+    abstract val driverArtifactFiles: ConfigurableFileCollection
 
-    /**
-     * Native platform artifact descriptors formatted as `<platformKey>\t<archivePath>\t<sourceFilePath>`.
-     */
     @get:Input
     @get:Optional
-    abstract val platformArtifactSpecs: ListProperty<String>
+    abstract val driverSpecs: ListProperty<EchoDriverSpec>
 
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val assetDirectories: ConfigurableFileCollection
+
+    @get:Classpath
+    @get:Optional
+    abstract val runtimeClasspath: ConfigurableFileCollection
 
     @get:OutputFile
     abstract val outputManifest: RegularFileProperty
@@ -136,15 +129,11 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
         val runtime = runtimeKind.get()
 
         val assetFiles = collectAssetFiles(assetDirectories.files)
-        val wasmSha = if (runtime == "wasm") {
-            val wasm = wasmFile.orNull?.asFile
-                ?: throw GradleException("Missing compiled extension.wasm for manifest generation")
-            sha256Hex(wasm)
-        } else {
-            null
-        }
-
-        val platformArtifacts = collectPlatformArtifacts()
+        val wasm = wasmFile.orNull?.asFile
+            ?: throw GradleException("Missing compiled extension.wasm for manifest generation")
+        val wasmSha = sha256Hex(wasm)
+        val runtimeId = resolveRuntimeIdFromClasspath(runtimeClasspath.files)
+        val driverArtifacts = collectDriverArtifacts()
 
         val manifestJson = buildJsonObject {
             put("schemaVersion", 1)
@@ -152,29 +141,20 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
             put("version", ver)
             put("versionCode", code)
             put("runtime", runtime)
-            put("protocolVersion", 1)
+            put("protocolVersion", 2)
             put("minEchoVersion", minVer)
             put("sdkVersion", sdkVersion.orNull?.let(::JsonPrimitive) ?: JsonNull)
-            put("abiVersion", abiVersion.orNull?.let(::JsonPrimitive) ?: JsonNull)
+            put("runtimeId", runtimeId?.let(::JsonPrimitive) ?: JsonNull)
             put("authors", buildJsonArray { authors.get().forEach { add(buildAuthorJson(it)) } })
             put("repoUrl", repoUrl.orNull?.let(::JsonPrimitive) ?: JsonNull)
             put("updateUrl", updateUrl.orNull?.let(::JsonPrimitive) ?: JsonNull)
             put("license", license.orNull?.let(::JsonPrimitive) ?: JsonNull)
-            if (runtime == "wasm") {
-                put(
-                    "sharedPermissions",
-                    buildJsonObject {
-                        put("storage", sharedStorage.getOrElse(false))
-                        put("credentials", sharedCredentials.getOrElse(false))
-                    },
-                )
-            }
-            put("artifacts", buildArtifactsJson(wasmSha, platformArtifacts))
+            put("artifacts", buildArtifactsJson(wasmSha, driverArtifacts))
             put(
                 "extensions",
                 buildJsonArray {
                     snapshots.forEach { snapshot ->
-                        add(buildExtensionJson(snapshot, runtime, assetFiles))
+                        add(buildExtensionJson(snapshot, assetFiles))
                     }
                 },
             )
@@ -190,70 +170,92 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
         put("url", author.url?.let(::JsonPrimitive) ?: JsonNull)
     }
 
-    private data class PlatformArtifactDigest(
+    private data class DriverArtifactDigest(
+        val kind: String,
         val archivePath: String,
         val sha256: String,
+        val entryClass: String?,
+        val args: List<String>,
+        val extraFiles: Map<String, String>,
     )
 
-    private fun collectPlatformArtifacts(): Map<String, PlatformArtifactDigest> {
-        val specs = platformArtifactSpecs.orNull.orEmpty()
+    private fun collectDriverArtifacts(): Map<String, DriverArtifactDigest> {
+        val specs = driverSpecs.orNull.orEmpty()
         if (specs.isEmpty()) return emptyMap()
-        val result = linkedMapOf<String, PlatformArtifactDigest>()
+        val result = linkedMapOf<String, DriverArtifactDigest>()
         for (spec in specs) {
-            val parts = spec.split('\t')
-            if (parts.size != 3) {
-                throw GradleException("Invalid platformArtifactSpecs entry: '$spec'")
-            }
-            val platformKey = parts[0].trim()
-            val archivePath = parts[1].trim()
-            val sourceFile = File(parts[2])
+            val sourceFile = File(spec.sourcePath)
             if (!sourceFile.isFile) {
-                throw GradleException("Missing native platform artifact for '$platformKey': $sourceFile")
+                throw GradleException("Missing driver artifact for '${spec.platform}': $sourceFile")
             }
-            result[platformKey] = PlatformArtifactDigest(
-                archivePath = archivePath,
+            val extraHashes = linkedMapOf<String, String>()
+            for ((archiveRel, extraSrc) in spec.extraFiles.toSortedMap()) {
+                val extraFile = File(extraSrc)
+                if (!extraFile.isFile) {
+                    throw GradleException("Missing extra driver file for '${spec.platform}': $extraFile")
+                }
+                extraHashes[archiveRel] = sha256Hex(extraFile)
+            }
+            result[spec.platform] = DriverArtifactDigest(
+                kind = spec.kind,
+                archivePath = spec.archivePath,
                 sha256 = sha256Hex(sourceFile),
+                entryClass = spec.entryClass,
+                args = spec.args,
+                extraFiles = extraHashes,
             )
         }
         return result
     }
 
     private fun buildArtifactsJson(
-        wasmSha: String?,
-        platformArtifacts: Map<String, PlatformArtifactDigest>,
+        wasmSha: String,
+        driverArtifacts: Map<String, DriverArtifactDigest>,
     ): JsonElement = buildJsonObject {
-        val wasmArtifact: JsonElement = if (wasmSha != null) {
+        put(
+            "wasm",
             buildJsonObject {
                 put("path", "artifacts/extension.wasm")
                 put("sha256", wasmSha)
                 put("signature", JsonNull)
-            }
-        } else {
-            JsonNull
+            },
+        )
+        if (driverArtifacts.isNotEmpty()) {
+            put("drivers", buildDriverArtifactsJson(driverArtifacts))
         }
-        put("wasm", wasmArtifact)
-        put("platforms", buildPlatformArtifactsJson(platformArtifacts))
     }
 
-    private fun buildPlatformArtifactsJson(
-        platformArtifacts: Map<String, PlatformArtifactDigest>,
+    private fun buildDriverArtifactsJson(
+        driverArtifacts: Map<String, DriverArtifactDigest>,
     ): JsonElement = buildJsonObject {
-        for (entry in platformArtifacts.entries) {
-            val digest = entry.value
+        for (entry in driverArtifacts.entries.sortedBy { it.key }) {
+            put(entry.key, buildSingleDriverArtifactJson(entry.value))
+        }
+    }
+
+    private fun buildSingleDriverArtifactJson(digest: DriverArtifactDigest): JsonElement = buildJsonObject {
+        put("kind", digest.kind)
+        put("path", digest.archivePath)
+        put("sha256", digest.sha256)
+        digest.entryClass?.let { put("entryClass", it) }
+        if (digest.args.isNotEmpty()) {
+            put("args", buildJsonArray { digest.args.forEach(::add) })
+        }
+        if (digest.extraFiles.isNotEmpty()) {
             put(
-                entry.key,
+                "extraFiles",
                 buildJsonObject {
-                    put("path", digest.archivePath)
-                    put("sha256", digest.sha256)
-                    put("signature", JsonNull)
+                    for (extra in digest.extraFiles.entries) {
+                        put(extra.key, extra.value)
+                    }
                 },
             )
         }
+        put("signature", JsonNull)
     }
 
     private fun buildExtensionJson(
         snapshot: EchoExtensionSnapshot,
-        runtime: String,
         assetFiles: Map<String, File>,
     ): JsonElement {
         val manifestIcon = snapshot.icon?.let { rawIcon -> resolveIconAssetPath(rawIcon, assetFiles) }
@@ -268,9 +270,7 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
             if (normalizedLinks.isNotEmpty()) {
                 put("links", buildJsonArray { normalizedLinks.forEach { add(buildLinkRuleJson(it)) } })
             }
-            if (runtime == "wasm") {
-                put("permissions", buildPermissionsJson(snapshot))
-            }
+            put("permissions", buildPermissionsJson(snapshot))
         }
     }
 
@@ -285,8 +285,6 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
         put("webSocket", buildJsonArray { snapshot.webSocket.forEach(::add) })
         put("tcp", buildJsonArray { snapshot.tcp.forEach(::add) })
         put("udp", buildJsonArray { snapshot.udp.forEach(::add) })
-        put("storage", snapshot.storage)
-        put("credentials", snapshot.credentials)
         put("webView", buildJsonArray { snapshot.webView.forEach(::add) })
         put(
             "extensions",
@@ -295,6 +293,12 @@ abstract class GenerateEchoManifestTask : DefaultTask() {
                 put("ids", buildJsonArray { snapshot.crossExtensionIds.forEach(::add) })
             },
         )
+        if (snapshot.nativeDriver) {
+            put("nativeDriver", true)
+        }
+        if (snapshot.files) {
+            put("files", true)
+        }
     }
 }
 
@@ -333,24 +337,19 @@ abstract class PackageEchoArchiveTask : DefaultTask() {
 
         val assetFiles = collectAssetFiles(assetDirectories.files)
         val extraEntries = parseExtraEntries()
-        ZipOutputStream(FileOutputStream(outArchive)).use { zos ->
-            zos.setLevel(Deflater.BEST_COMPRESSION)
-            fun putFileEntry(path: String, file: File) {
-                zos.putNextEntry(ZipEntry(path).apply { time = 0L })
-                file.inputStream().use { input -> input.copyTo(zos) }
-                zos.closeEntry()
-            }
-
-            putFileEntry("manifest.json", manifest)
+        FileOutputStream(outArchive).use { fos ->
+            val zip = DeterministicEchoZipWriter(fos)
+            zip.writeEntry("manifest.json", manifest.readBytes(), allowZstd = false)
             wasmFile.orNull?.asFile?.let { wasm ->
-                putFileEntry("artifacts/extension.wasm", wasm)
+                zip.writeEntry("artifacts/extension.wasm", wasm.readBytes(), allowZstd = true)
             }
             for (entry in extraEntries) {
-                putFileEntry(entry.first, entry.second)
+                zip.writeEntry(entry.first, entry.second.readBytes(), allowZstd = true)
             }
             for ((key, value) in assetFiles.toSortedMap()) {
-                putFileEntry("assets/$key", value)
+                zip.writeEntry("assets/$key", value.readBytes(), allowZstd = true)
             }
+            zip.finish()
         }
     }
 
@@ -454,25 +453,7 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
                         webSocket("ws.example.com")
                         tcp("stream.example.com:9000")
                         udp("224.0.0.251:5353")
-                        storage()
                     }
-                }
-            }
-            ```
-
-            ## Gradle DSL (Native, no sandbox permissions)
-            ```kotlin
-            plugins {
-                id("dev.brahmkshatriya.echo.native")
-            }
-
-            echoExtensionRepo {
-                packageId = "com.example.nativeext"
-                version = "1.0.0"
-                versionCode = 1
-                minEchoVersion = "0.0.1"
-                extension("my_ext") {
-                    name = "My Native Extension"
                 }
             }
             ```
@@ -484,12 +465,15 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
                 val hq by settings.switch("hq", "High Quality", default = true)
                 home {
                     feed {
-                        page { _, _ -> emptyList<StandardFeedItem>().toFeedPage() }
+                        page { _, _ -> emptyList<FeedItem>().toFeedPage() }
                     }
                 }
                 search {
                     feed { q ->
-                        page { _, _ -> emptyList<StandardFeedItem>().toFeedPage() }
+                        page { _, _ ->
+                            val song = track("t-1", q)
+                            listOf(song).toMediaFeedPage()
+                        }
                     }
                 }
                 tracks {
@@ -499,32 +483,91 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
             }
             ```
 
-            ## Ktor WebSockets, TCP & UDP
-            Wasm extensions link against Ktor (`ktor-client-wasi` and `ktor-network`) provided by the Echo host runtime:
+            ## Date & Time (`kotlinx-datetime`)
+            Wasm extensions have `kotlinx-datetime` (including IANA time zone data via `kotlinx-datetime-zoneinfo`)
+            provided out of the box by the Echo host runtime:
             ```kotlin
-            // WebSockets (add ktor-websockets dependency and permissions { webSocket("ws.example.com") })
+            val now = kotlin.time.Clock.System.now()
+            val nyDate = now.toLocalDateTime(TimeZoneContext.System.get("America/New_York")).date
+            val parsed = LocalDate.parse("2026-12-30")
+            ```
+
+            ## Custom Dependencies
+            Any additional Kotlin Multiplatform (`wasmWasi`) dependencies added to `commonMain` or `wasmWasiMain`
+            `implementation(...)` are automatically bundled into `extension.wasm` inside your `.ewasm` package,
+            while shared Echo host runtime libraries stay dynamically linked.
+
+            ## HTTP, Redirects, Timeouts, Proxies & Streaming
+            `http` is a host-managed Ktor `HttpClient` (`expectSuccess = false`, host-enforced redirects and
+            `permissions { http(...) }`).
+            - **Disable redirects:** `val noRedirect = http.config { followRedirects = false }` (close in `onStop`).
+            - **Per-request timeouts:** `val timed = http.config { install(HttpTimeout) { requestTimeoutMillis = 15_000 } }`
+              (`HttpTimeout.INFINITE_TIMEOUT_MS` is preserved for streaming requests).
+            - **Large responses & uploads:** Bodies up to 1 MiB transfer inline; larger responses,
+              chunked streams, and SSE (`text/event-stream` / NDJSON) stream incrementally without
+              waiting for 1 MiB, and uploads over 1 MiB stream in chunks up to 128 MiB.
+            - **Custom proxy:** Create a dedicated `HttpClient { engine { proxy = ProxyBuilder.http(Url("...")) } }`
+              (close in `onStop`). For proxied audio/video playback, pass `proxyUrl` on `StreamMedia.Http` / `toStreamMedia`.
+
+            ## Ktor WebSockets, TCP & UDP
+            Wasm extensions link against Ktor (`ktor-client-wasi` with `WebSockets`, plus `ktor-network`)
+            provided by the Echo host runtime (no extra dependency required):
+            ```kotlin
+            // WebSockets (requires permissions { webSocket("ws.example.com") })
             val wsClient = http.config { install(WebSockets) }
             onStop { wsClient.close() }
-            wsClient.webSocket("wss://ws.example.com/events") {
-                send("ping")
-            }
+            // Inside any suspend handler:
+            // wsClient.webSocket("wss://ws.example.com/events") { send("ping") }
 
             // TCP / UDP (requires permissions { tcp(...); udp(...) }; throws UnsupportedOperationException on Web/wasmJs)
-            val selector = SelectorManager(Dispatchers.Default)
-            val tcp = aSocket(selector).tcp().connect("stream.example.com", 9000)
-            val udp = aSocket(selector).udp().bind(InetSocketAddress("0.0.0.0", 0))
+            // val selector = SelectorManager(Dispatchers.Default)
+            // val tcp = aSocket(selector).tcp().connect("stream.example.com", 9000)
+            // val udp = aSocket(selector).udp().bind(InetSocketAddress("0.0.0.0", 0))
             ```
+
+            ## Parallel Workers, Hibernation & Runtime Limits
+            - **Parallel workers:** Set `workers = 2..4` inside `extension { ... }` to let Echo run
+              independent read/feed/search/image calls across multiple isolated Wasm VMs in parallel.
+              Persist shared state via `storage`, `accounts`, or `settings` rather than mutable singletons.
+            - **Idle hibernation:** Echo hibernates idle workers (45 s foreground, 8 s player, 5 s background)
+              unless `backgroundEvents` is registered. Hibernation also closes any launched native driver
+              (relaunched lazily on the next `driver.call(...)`). `onStart` runs on every cold start and
+              hibernation wake. `settings.onChange` automatically wakes hibernated extensions, and
+              `onSelected` replays on wake while selected.
+            - **Runtime ceilings:** 128 MiB linear memory per VM on native targets (64 MiB default on Web);
+              45 s per-invocation CPU timeout (paused during host HTTP and streaming chunks, WebSocket/TCP/UDP,
+              WebView, native driver, `EchoFiles`, and interactive UI waits; `backgroundEvents` uses unbounded
+              wait between events); 3.5 s `onStop` timeout; 16 MiB CBOR frame limit for non-streaming RPC
+              payloads; 256 concurrent `SeekableByteStream` handles; 56 concurrent guest async host-call slots
+              (64 host HTTP slots on native and Web; excess calls queue cleanly).
+            - **Versioned runtimes (`runtimeId`):** Each `.ewasm` records `runtimeId` in `manifest.json`. Echo
+              bundles the latest runtime, keeps previously used runtimes in local storage across app updates,
+              and downloads older runtimes on demand via jsDelivr / GitHub (`brahmkshatriya/echo` `runtime-index`).
+
+            ## Third-Party Native Drivers (Desktop, Android, Web)
+            Extensions can bundle platform native drivers via `echoExtensionRepo { drivers { ... } }` together
+            with `permissions { nativeDriver() }`:
+            - `desktopProcess(platform, executable, ...)`: executable speaking 4-byte length-prefixed CBOR over
+              loopback TCP (`--port`, `--parent-pid`, and `ECHO_DRIVER_TOKEN` env var).
+            - `androidDex(file = ..., entryClass = ...)`: R8-shrunk DEX `.jar` implementing
+              `dev.brahmkshatriya.echo.host.EchoAndroidDriver` (built with `registerEchoAndroidDriverDexTask`
+              for KMP Android or `com.android.library` modules; `.so` files in `extraFiles` are staged on the
+              native library search path).
+            - `webJs(file = ...)`: ES module `.mjs` exporting `call(method, arg)` and optional `close()`
+              (`extraFiles` are not staged on Web; return plain strings, JSON-serializable objects, or CBOR
+              `Uint8Array` when preserving whole-number floats).
+            - iOS does not support third-party native drivers; check `driver.isAvailable` before calling.
 
             ## Push Events & Streaming
             Echo automatically invalidates the affected playlist and/or Library after direct `playlist.editing`
             mutations (`create`, `delete`, `editMetadata`, `addTracks`, `removeTracks`, `moveTrack`, `editCover`,
             `editPrivacy`). Emit `ExtensionEvent.FeedInvalidated` via `events.emit(...)` (or yield it from
-            `eventStream { ... }`) for indirect side effects (like liking a track updating a virtual Liked Songs
+            `backgroundEvents { ... }`) for indirect side effects (like liking a track updating a virtual Liked Songs
             playlist), custom actions, or background/remote changes:
             - `Scope.All`: invalidates and reloads all feeds and open media pages (`feedId` ignored)
             - `Scope.Home`: invalidates and reloads Home (`feedId` ignored)
             - `Scope.Library`: invalidates and reloads Library (`feedId` ignored)
-            - `Scope.Playlist`: invalidates and reloads an open playlist page (`feedId` = playlist ID, or `null` for all playlists)
+            - `Scope.MediaItem`: invalidates and reloads an open media detail page (`Track`, `Album`, `Artist`, `Playlist`, or `Radio`), any feed displaying that item ID, and cached Library pages (`feedId` = item ID, or `null` for all media items)
             - `Scope.Dynamic`: invalidates and reloads an open dynamic `FeedRef` page (`feedId` = `FeedRef.id`, or `null` for all dynamic feeds)
 
             ```kotlin
@@ -533,8 +576,8 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
             events.emit(ExtensionEvent.FeedInvalidated(ExtensionEvent.FeedInvalidated.Scope.Library))
             events.emit(
                 ExtensionEvent.FeedInvalidated(
-                    scope = ExtensionEvent.FeedInvalidated.Scope.Playlist,
-                    feedId = playlist.id,
+                    scope = ExtensionEvent.FeedInvalidated.Scope.MediaItem,
+                    feedId = "pl-1",
                 ),
             )
             events.emit(
@@ -544,11 +587,12 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
                 ),
             )
 
-            // Other push events: AuthStateChanged, Progress, LiveMetadata, Custom
-            events.emit(ExtensionEvent.AuthStateChanged(requiresReauth = true, message = "Session expired"))
+            // Other push events: Progress, LiveMetadata, UiInvalidated
+            // To request re-authentication, use accounts.requestReauth(...)
+            accounts.requestReauth(message = "Session expired")
 
-            // Pull-driven streaming event source collected automatically by the host while loaded
-            eventStream {
+            // Persistent background event source (keeps the extension running once started)
+            backgroundEvents {
                 object : ExtensionEventReader {
                     override suspend fun next(): ExtensionEvent? = null
                 }
@@ -623,4 +667,212 @@ internal fun normalizeLinkRules(
         }
         EchoLinkRuleConfig(scheme = scheme, host = host, pathPrefix = pathPrefix)
     }.distinct()
+}
+
+private const val RUNTIME_RESOURCE_PREFIX = "echo/nanowasm/runtime/"
+
+internal fun resolveRuntimeIdFromClasspath(files: Iterable<File>): String? {
+    for (file in files.sortedBy(File::getAbsolutePath)) {
+        if (!file.exists()) continue
+        if (file.isDirectory) {
+            val runtimeDir = File(file, RUNTIME_RESOURCE_PREFIX)
+            val manifestFile = File(runtimeDir, "runtime.tsv")
+            if (!manifestFile.isFile) continue
+            return computeRuntimeIdFromLines(manifestFile.readText()) { moduleFile ->
+                File(runtimeDir, moduleFile).takeIf(File::isFile)?.readBytes()
+            }
+        } else if (file.name.endsWith(".jar", ignoreCase = true)) {
+            ZipFile(file).use { zip ->
+                val manifestEntry = zip.getEntry("${RUNTIME_RESOURCE_PREFIX}runtime.tsv") ?: return@use
+                val manifestText = zip.getInputStream(manifestEntry).use { it.readBytes().decodeToString() }
+                val id = computeRuntimeIdFromLines(manifestText) { moduleFile ->
+                    val entry = zip.getEntry("$RUNTIME_RESOURCE_PREFIX$moduleFile") ?: return@computeRuntimeIdFromLines null
+                    zip.getInputStream(entry).use { it.readBytes() }
+                }
+                if (id != null) return id
+            }
+        }
+    }
+    return null
+}
+
+internal fun computeRuntimeIdFromLines(
+    manifestText: String,
+    readModuleBytes: (fileName: String) -> ByteArray?,
+): String? {
+    val entries = mutableListOf<Pair<String, String>>()
+    for (rawLine in manifestText.lineSequence()) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("#")) continue
+        val parts = line.split('\t')
+        if (parts.size != 2) return null
+        entries += parts[0] to parts[1]
+    }
+    if (entries.isEmpty()) return null
+    val digest = MessageDigest.getInstance("SHA-256")
+    fun shaHex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    val canonical = buildString {
+        for (entry in entries) {
+            val bytes = readModuleBytes(entry.second) ?: return null
+            append(entry.first).append('\t').append(entry.second).append('\t').append(shaHex(bytes)).append('\n')
+        }
+    }
+    val hashHex = digest.digest(canonical.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    return "rt-${hashHex.take(16)}"
+}
+
+private const val ZIP_METHOD_STORED = 0
+private const val ZIP_METHOD_DEFLATE = 8
+private const val ZIP_METHOD_ZSTD = 93
+private const val ZIP_UTF8_FLAG = 0x0800
+private const val ZSTD_PACK_LEVEL = 19
+
+private class DeterministicEchoZipWriter(
+    private val out: OutputStream,
+) {
+    private class CentralRecord(
+        val nameBytes: ByteArray,
+        val method: Int,
+        val versionNeeded: Int,
+        val crc: Long,
+        val compressedSize: Long,
+        val uncompressedSize: Long,
+        val localOffset: Long,
+    )
+
+    private class CompressedEntry(
+        val method: Int,
+        val payload: ByteArray,
+    )
+
+    private val records = mutableListOf<CentralRecord>()
+    private var offset = 0L
+
+    fun writeEntry(path: String, raw: ByteArray, allowZstd: Boolean) {
+        val nameBytes = path.toByteArray(Charsets.UTF_8)
+        val crc = CRC32().apply { update(raw) }.value
+        val compressed = pickBestCompression(raw, allowZstd)
+        val method = compressed.method
+        val payload = compressed.payload
+        val versionNeeded = if (method == ZIP_METHOD_ZSTD) 63 else 20
+        val localOffset = offset
+
+        val header = ByteArrayOutputStream(30 + nameBytes.size)
+        writeU32(header, 0x04034b50L)
+        writeU16(header, versionNeeded)
+        writeU16(header, ZIP_UTF8_FLAG)
+        writeU16(header, method)
+        writeU16(header, 0)
+        writeU16(header, 0)
+        writeU32(header, crc)
+        writeU32(header, payload.size.toLong())
+        writeU32(header, raw.size.toLong())
+        writeU16(header, nameBytes.size)
+        writeU16(header, 0)
+        header.write(nameBytes)
+
+        val headerBytes = header.toByteArray()
+        out.write(headerBytes)
+        out.write(payload)
+        offset += headerBytes.size.toLong() + payload.size.toLong()
+
+        records += CentralRecord(
+            nameBytes = nameBytes,
+            method = method,
+            versionNeeded = versionNeeded,
+            crc = crc,
+            compressedSize = payload.size.toLong(),
+            uncompressedSize = raw.size.toLong(),
+            localOffset = localOffset,
+        )
+    }
+
+    fun finish() {
+        val cdStart = offset
+        val cd = ByteArrayOutputStream()
+        for (rec in records) {
+            writeU32(cd, 0x02014b50L)
+            writeU16(cd, rec.versionNeeded)
+            writeU16(cd, rec.versionNeeded)
+            writeU16(cd, ZIP_UTF8_FLAG)
+            writeU16(cd, rec.method)
+            writeU16(cd, 0)
+            writeU16(cd, 0)
+            writeU32(cd, rec.crc)
+            writeU32(cd, rec.compressedSize)
+            writeU32(cd, rec.uncompressedSize)
+            writeU16(cd, rec.nameBytes.size)
+            writeU16(cd, 0)
+            writeU16(cd, 0)
+            writeU16(cd, 0)
+            writeU16(cd, 0)
+            writeU32(cd, 0L)
+            writeU32(cd, rec.localOffset)
+            cd.write(rec.nameBytes)
+        }
+        val cdBytes = cd.toByteArray()
+        out.write(cdBytes)
+
+        val eocd = ByteArrayOutputStream(22)
+        writeU32(eocd, 0x06054b50L)
+        writeU16(eocd, 0)
+        writeU16(eocd, 0)
+        writeU16(eocd, records.size)
+        writeU16(eocd, records.size)
+        writeU32(eocd, cdBytes.size.toLong())
+        writeU32(eocd, cdStart)
+        writeU16(eocd, 0)
+        out.write(eocd.toByteArray())
+        out.flush()
+    }
+
+    private fun pickBestCompression(raw: ByteArray, allowZstd: Boolean): CompressedEntry {
+        if (raw.isEmpty()) return CompressedEntry(ZIP_METHOD_STORED, raw)
+        var bestMethod = ZIP_METHOD_STORED
+        var bestPayload = raw
+
+        val deflated = rawDeflateBest(raw)
+        if (deflated.size < bestPayload.size) {
+            bestMethod = ZIP_METHOD_DEFLATE
+            bestPayload = deflated
+        }
+        if (allowZstd && raw.size >= 64) {
+            val zstdBytes = runCatching { Zstd.compress(raw, ZSTD_PACK_LEVEL) }.getOrNull()
+            if (zstdBytes != null && zstdBytes.size < bestPayload.size) {
+                bestMethod = ZIP_METHOD_ZSTD
+                bestPayload = zstdBytes
+            }
+        }
+        return CompressedEntry(bestMethod, bestPayload)
+    }
+
+    private fun rawDeflateBest(raw: ByteArray): ByteArray {
+        val deflater = Deflater(Deflater.BEST_COMPRESSION, true)
+        return try {
+            deflater.setInput(raw)
+            deflater.finish()
+            val out = ByteArrayOutputStream(raw.size)
+            val buf = ByteArray(16 * 1024)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } finally {
+            deflater.end()
+        }
+    }
+
+    private fun writeU16(out: ByteArrayOutputStream, value: Int) {
+        out.write(value and 0xFF)
+        out.write((value ushr 8) and 0xFF)
+    }
+
+    private fun writeU32(out: ByteArrayOutputStream, value: Long) {
+        out.write((value and 0xFFL).toInt())
+        out.write(((value ushr 8) and 0xFFL).toInt())
+        out.write(((value ushr 16) and 0xFFL).toInt())
+        out.write(((value ushr 24) and 0xFFL).toInt())
+    }
 }

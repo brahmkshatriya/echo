@@ -1,6 +1,8 @@
 package dev.brahmkshatriya.echo.models
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonClassDiscriminator
 
 /**
  * Calendar date with optional month and day precision, used for release dates and playlist timestamps.
@@ -27,19 +29,24 @@ public data class PartialDate(
 /**
  * Image reference rendered as artwork, banners, avatars, or category thumbnails in Echo.
  *
- * ### Available image sources
- * - [Url][dev.brahmkshatriya.echo.models.ImageSource.Url] (or [String.toImageSource][dev.brahmkshatriya.echo.models.toImageSource]): remote HTTP/HTTPS image with optional request headers
- * - [Uri][dev.brahmkshatriya.echo.models.ImageSource.Uri]: platform `file://` or Android `content://` URI
- * - [Asset][dev.brahmkshatriya.echo.models.ImageSource.Asset]: image bundled in the extension package's `assets/` directory
- * - [Bytes][dev.brahmkshatriya.echo.models.ImageSource.Bytes]: in-memory PNG/JPEG/WebP bytes
- * - [HexColor][dev.brahmkshatriya.echo.models.ImageSource.HexColor]: solid `#RRGGBB` / `#AARRGGBB` swatch
+ * - [Url] (or [toImageSource]): remote HTTP/HTTPS image with optional headers and cropping
+ * - [Uri]: platform `file://` or Android `content://` URI
+ * - [Asset]: image bundled under the extension package's `assets/` directory
+ * - [Custom]: lazy image ID resolved on demand via `images { load { ... } }` ([ImagesFeatureScope][dev.brahmkshatriya.echo.dsl.ImagesFeatureScope])
+ * - [Bytes]: in-memory PNG/JPEG/WebP bytes
+ * - [HexColor]: solid `#RRGGBB` / `#AARRGGBB` swatch
  *
  * ```kotlin
- * val cover = "https://cdn.example.com/art.jpg".toImageSource()
+ * val cover = "https://cdn.example.com/art.jpg".toImageSource(
+ *     headers = mapOf("Referer" to "https://example.com"),
+ *     crop = true,
+ * )
  * val bundled = ImageSource.Asset("assets/placeholder.png")
+ * val lazy = ImageSource.Custom("cover:t-1")
  * ```
  *
  * @see toImageSource
+ * @see dev.brahmkshatriya.echo.dsl.ImagesFeatureScope
  */
 @Serializable
 public sealed interface ImageSource {
@@ -72,6 +79,9 @@ public sealed interface ImageSource {
     /**
      * Image asset bundled inside the extension package archive.
      *
+     * Bundled non-icon assets larger than 512 KiB are skipped by Echo's asset cache; keep embedded
+     * artwork compact or serve larger images via [Url] or [Custom].
+     *
      * @property path Archive-relative asset path (typically placed under the extension project's
      * `assets/` directory, e.g., `"assets/cover.png"`).
      * @property crop Whether the image should be center-cropped rather than fit.
@@ -79,6 +89,27 @@ public sealed interface ImageSource {
     @Serializable
     public data class Asset(
         public val path: String,
+        public val crop: Boolean = false,
+    ) : ImageSource
+
+    /**
+     * Extension-defined lazy image reference resolved on demand via `images { load { id -> ... } }`
+     * ([Capability.CustomImage][dev.brahmkshatriya.echo.models.Capability.CustomImage]).
+     *
+     * Echo only invokes the extension when the image is actually rendered, allowing on-demand
+     * lookups, decrypted covers, or synthesized raw [Bytes][dev.brahmkshatriya.echo.models.ImageSource.Bytes]
+     * without blocking metadata or playback calls.
+     *
+     * Resolved results (including `null`) are cached in a 256-entry / 12 MiB LRU cache that is
+     * cleared on settings updates, `FeedInvalidated(Scope.All)`, and offline-to-online transitions.
+     * OS media notifications only display [Url] and [Uri] artwork, not [Custom] or [Bytes].
+     *
+     * @property id Extension-defined image key passed to `images { load { id -> ... } }`.
+     * @property crop Whether the image should be center-cropped rather than letterboxed/fit.
+     */
+    @Serializable
+    public data class Custom(
+        public val id: String,
         public val crop: Boolean = false,
     ) : ImageSource
 
@@ -118,18 +149,8 @@ public sealed interface ImageSource {
 }
 
 /**
- * Convenience helper converting an image URL string into an [ImageSource.Url][dev.brahmkshatriya.echo.models.ImageSource.Url].
- *
- * ```kotlin
- * val artwork = "https://cdn.example.com/cover.jpg".toImageSource(
- *     headers = mapOf("Referer" to "https://example.com"),
- *     crop = true,
- * )
- * ```
- *
- * @param headers Optional HTTP headers required to fetch the image.
- * @param crop Whether the host UI should center-crop the artwork.
- * @return An [ImageSource.Url][dev.brahmkshatriya.echo.models.ImageSource.Url] pointing to this string URL.
+ * Convenience helper converting an image URL string into an [ImageSource.Url].
+ * See [ImageSource] for an example.
  */
 public fun String.toImageSource(
     headers: Map<String, String> = emptyMap(),
@@ -140,9 +161,11 @@ public fun String.toImageSource(
  * Common contract for Echo entities that can advertise [ItemAction][dev.brahmkshatriya.echo.models.ItemAction]s
  * and be targeted by `actions { like / save / follow / hide / share }` and `radio { from }` handlers:
  * - [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] ([Track][dev.brahmkshatriya.echo.models.Track], [Album][dev.brahmkshatriya.echo.models.Album], [Artist][dev.brahmkshatriya.echo.models.Artist], [Playlist][dev.brahmkshatriya.echo.models.Playlist], [Radio][dev.brahmkshatriya.echo.models.Radio])
- * - [StandardFeedItem.Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category]
+ * - [FeedItem.Category][dev.brahmkshatriya.echo.models.FeedItem.Category]
  * - [FeedRef][dev.brahmkshatriya.echo.models.FeedRef]
  */
+@OptIn(ExperimentalSerializationApi::class)
+@JsonClassDiscriminator("#class")
 @Serializable
 public sealed interface Actionable {
     /** Unique identifier within the extension. */
@@ -168,7 +191,7 @@ public sealed interface Actionable {
 
 /**
  * UI action affordances advertised by an [Actionable][dev.brahmkshatriya.echo.models.Actionable] entity
- * ([MediaItem][dev.brahmkshatriya.echo.models.MediaItem], [StandardFeedItem.Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category],
+ * ([MediaItem][dev.brahmkshatriya.echo.models.MediaItem], [FeedItem.Category][dev.brahmkshatriya.echo.models.FeedItem.Category],
  * or [FeedRef][dev.brahmkshatriya.echo.models.FeedRef]) when the extension also registers the matching
  * capability handler.
  *
@@ -242,21 +265,17 @@ public enum class SkipBehavior {
 }
 
 /**
- * Time-bounded section within a [Track][dev.brahmkshatriya.echo.models.Track] (for podcast chapters, timestamps, or sponsor/intro segments).
+ * Time-bounded section within a [Track] (podcast chapters, timestamps, or intro/sponsor skip
+ * segments). Returned by [TrackFeatureScope.chapters][dev.brahmkshatriya.echo.dsl.TrackFeatureScope.chapters] (see there for an example).
  *
- * ```kotlin
- * chapters { track ->
- *     listOf(
- *         Chapter("Intro", 0L, 15_000L, SkipBehavior.Skip),
- *         Chapter("Main Topic", 15_000L, 600_000L),
- *     )
- * }
- * ```
+ * [SkipBehavior.Skip] and [SkipBehavior.Ask] only trigger when [endMs] is non-null and strictly
+ * greater than [startMs].
  *
  * @property name Display title of the chapter or segment.
- * @property startMs Segment start timestamp in milliseconds from the start of the track.
- * @property endMs Optional segment end timestamp in milliseconds.
- * @property skip Optional skip hint applied during playback (useful for intros or sponsor segments).
+ * @property startMs Segment start timestamp in milliseconds.
+ * @property endMs Optional segment end timestamp in milliseconds (required and `> startMs` for skip behaviors).
+ * @property skip Skip behavior applied on entry ([SkipBehavior.None] by default).
+ * @see dev.brahmkshatriya.echo.dsl.TrackFeatureScope.chapters
  */
 @Serializable
 public data class Chapter(
@@ -284,10 +303,8 @@ public enum class PlatformKind {
  */
 @Serializable
 public enum class RuntimeTier {
-    /** Sandboxed Kotlin/Wasm-WASI module executed by Wasmtime. */
+    /** Sandboxed Kotlin/Wasm-WASI module executed by NanoWasm. */
     Wasm,
-    /** Trusted native extension compiled alongside Echo with optional Compose/player hooks. */
-    Native,
 }
 
 /**
@@ -315,7 +332,7 @@ public enum class NetworkState {
  * @property version Extension semantic version string.
  * @property echoVersion Echo host version string reported to this extension instance.
  * @property platform Host platform running this extension.
- * @property runtime Execution tier (`Wasm` or `Native`).
+ * @property runtime Execution tier ([RuntimeTier.Wasm]).
  */
 @Serializable
 public data class ExtensionInfo(
@@ -329,12 +346,11 @@ public data class ExtensionInfo(
 )
 
 /**
- * Discrete capabilities an extension registers on [dev.brahmkshatriya.echo.dsl.EchoScope] (or
- * `NativeEchoScope`).
+ * Discrete capabilities an extension registers on [dev.brahmkshatriya.echo.dsl.EchoScope].
  *
  * Capabilities are inferred automatically from the handlers configured inside `extension { ... }`
- * (or `nativeExtension { ... }` for Compose/player capabilities) and advertised to both the Echo
- * host UI and authorized sibling extensions via [dev.brahmkshatriya.echo.dsl.EchoExtensions].
+ * and advertised to both the Echo host UI and authorized sibling extensions via
+ * [dev.brahmkshatriya.echo.dsl.EchoExtensions].
  */
 @Serializable
 public enum class Capability {
@@ -344,33 +360,33 @@ public enum class Capability {
     LibraryFeed,
     /** Advertised by `search { feed { ... } }`; enables catalog search and qualifies the extension as a selectable content source. */
     SearchFeed,
-    /** Advertised by `search { suggestions { suggest { ... } } }`; enables search-as-you-type suggestions. */
+    /** Advertised by `search { suggestions { load { ... } } }`; enables search-as-you-type suggestions. */
     QuickSearch,
     /** Advertised by `feeds { feed { ... } }`; enables paginated "See more" / dynamic [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] feeds. */
     DynamicFeeds,
-    /** Advertised by `tracks { load { ... } }` (or `TrackHandler`); resolves full [Track][dev.brahmkshatriya.echo.models.Track] metadata and qualifies as a content source. */
+    /** Advertised by `tracks { load { ... } }`; resolves full [Track][dev.brahmkshatriya.echo.models.Track] metadata and qualifies as a content source. */
     TrackLoad,
-    /** Advertised by `tracks { stream { ... } }` (or `TrackStreamHandler`); resolves [Streamable][dev.brahmkshatriya.echo.models.Streamable] entries into playable [StreamMedia][dev.brahmkshatriya.echo.models.StreamMedia] and qualifies as a content source. */
+    /** Advertised by `tracks { stream { ... } }`; resolves [Streamable][dev.brahmkshatriya.echo.models.Streamable] entries into playable [StreamMedia][dev.brahmkshatriya.echo.models.StreamMedia] and qualifies as a content source. */
     TrackStream,
-    /** Advertised by `tracks { chapters { ... } }` (or `TrackChaptersHandler`); supplies track chapters/markers. */
+    /** Advertised by `tracks { chapters { ... } }`; supplies track chapters/markers. */
     TrackChapters,
-    /** Advertised by `tracks { feed { ... } }` (or `TrackFeedHandler`); supplies related-content feeds on a track screen. */
+    /** Advertised by `tracks { feed { ... } }`; supplies related-content feeds on a track screen. */
     TrackFeed,
-    /** Advertised by `albums { load { ... } }` (or `AlbumHandler`); resolves full [Album][dev.brahmkshatriya.echo.models.Album] details. */
+    /** Advertised by `albums { load { ... } }`; resolves full [Album][dev.brahmkshatriya.echo.models.Album] details. */
     AlbumLoad,
-    /** Advertised by `albums { tracks { ... } }` (or `AlbumHandler`); loads paginated album tracks. */
+    /** Advertised by `albums { tracks { ... } }`; loads paginated album tracks. */
     AlbumTracks,
-    /** Advertised by `albums { feed { ... } }` (or `AlbumFeedHandler`); supplies related feeds on an album screen. */
+    /** Advertised by `albums { feed { ... } }`; supplies related feeds on an album screen. */
     AlbumFeed,
-    /** Advertised by `artists { load { ... } }` (or `ArtistHandler`); resolves full [Artist][dev.brahmkshatriya.echo.models.Artist] profiles. */
+    /** Advertised by `artists { load { ... } }`; resolves full [Artist][dev.brahmkshatriya.echo.models.Artist] profiles. */
     ArtistLoad,
-    /** Advertised by `artists { feed { ... } }` (or `ArtistFeedHandler`); supplies sections/discography on an artist screen. */
+    /** Advertised by `artists { feed { ... } }`; supplies sections/discography on an artist screen. */
     ArtistFeed,
-    /** Advertised by `playlists { load { ... } }` (or `PlaylistHandler`); resolves full [Playlist][dev.brahmkshatriya.echo.models.Playlist] details. */
+    /** Advertised by `playlists { load { ... } }`; resolves full [Playlist][dev.brahmkshatriya.echo.models.Playlist] details. */
     PlaylistLoad,
-    /** Advertised by `playlists { tracks { ... } }` (or `PlaylistHandler`); loads paginated playlist tracks. */
+    /** Advertised by `playlists { tracks { ... } }`; loads paginated playlist tracks. */
     PlaylistTracks,
-    /** Advertised by `playlists { feed { ... } }` (or `PlaylistFeedHandler`); supplies related feeds on a playlist screen. */
+    /** Advertised by `playlists { feed { ... } }`; supplies related feeds on a playlist screen. */
     PlaylistFeed,
     /** Advertised when `playlists { editing { ... } }` registers at least one of `editablePlaylists`, `create`, `delete`, `editMetadata`, `addTracks`, `removeTracks`, or `moveTrack`. */
     PlaylistEdit,
@@ -392,32 +408,30 @@ public enum class Capability {
     Share,
     /** Advertised by `actions { custom(...) }`; adds custom overflow-menu actions. */
     CustomActions,
-    /** Advertised when `auth { ... }` registers at least one `webLogin`, `formLogin`, or `oauthLogin` method. */
+    /** Advertised when `auth { ... }` registers at least one `webLogin`, `formLogin`, or `customLogin` method. */
     Auth,
-    /** Advertised by `lyrics { forTrack { ... } }` (or `LyricsForTrackHandler`); matches lyrics for a playing track. */
+    /** Advertised by `lyrics { forTrack { ... } }`; matches lyrics for a playing track. */
     LyricsForTrack,
-    /** Advertised by `lyrics { search { ... } }` (or `LyricsSearchHandler`); supports free-text lyrics search. */
+    /** Advertised by `lyrics { search { ... } }`; supports free-text lyrics search. */
     LyricsSearch,
-    /** Advertised by `tracker { onTrackChanged/onPlayingChanged }` (or `TrackerPlaybackHandler`); receives playback state callbacks. */
+    /** Advertised by `tracker { onTrackChanged/onPlayingChanged/onSeek/onProgress }`; receives playback state callbacks. */
     Tracker,
-    /** Advertised by `tracker { mark { ... } }` (or `TrackerMarkHandler`); receives scrobble/play-mark callbacks. */
+    /** Advertised by `tracker { mark { ... } }`; receives scrobble/play-mark callbacks. */
     TrackerMark,
-    /** Advertised by `eventStream { ... }`; exposes a pull-based stream of [ExtensionEvent][dev.brahmkshatriya.echo.models.ExtensionEvent]s. */
-    EventStream,
-    /** Advertised by `links { resolve { ... } }` (or `LinkHandler`); resolves external HTTP/HTTPS/custom-scheme URLs to a [DeepLinkTarget][dev.brahmkshatriya.echo.models.DeepLinkTarget]. */
+    /**
+     * Advertised by `backgroundEvents { ... }`; opens a persistent background stream of
+     * [ExtensionEvent][dev.brahmkshatriya.echo.models.ExtensionEvent]s and keeps the extension
+     * running in the background once started (disabling idle hibernation).
+     */
+    BackgroundEvents,
+    /** Advertised by `links { resolve { ... } }`; resolves external HTTP/HTTPS/custom-scheme URLs to a [DeepLinkTarget][dev.brahmkshatriya.echo.models.DeepLinkTarget]. */
     DeepLink,
-    /** Native-only: advertises Compose-backed feed rendering (`nativeExtension { ... }`). */
-    ComposeFeed,
-    /** Native-only: advertises custom Compose screens (`nativeExtension { screen(...) }`). */
-    CustomScreens,
-    /** Native-only: advertises custom Compose settings UI (`nativeExtension { settingsUi { ... } }`). */
-    CustomSettingsUi,
-    /** Native-only: advertises custom Compose authentication UI (`nativeExtension { authUi(...) }`). */
-    CustomAuthUi,
-    /** Native-only: advertises a custom playback engine (`nativeExtension { playerEngine(...) }`). */
+    /** Advertised by `images { load { ... } }`; lazily resolves [ImageSource.Custom][dev.brahmkshatriya.echo.models.ImageSource.Custom] references on demand. */
+    CustomImage,
+    /** Advertises a custom playback engine (`player(...)`). */
     PlayerEngine,
-    /** Native-only: advertises a custom Compose player overlay (`nativeExtension { playerOverlay(...) }`). */
-    PlayerUiOverlay,
+    /** Advertised by `cli { ... }`; registers extension-specific interactive CLI subcommands. */
+    Cli,
 }
 
 /**
@@ -441,22 +455,21 @@ public data class RemoteExtensionInfo(
 
 /**
  * Structured error taxonomy transmitted safely across the Wasm CBOR bridge and mapped to host UI
- * flows via [EchoException][dev.brahmkshatriya.echo.models.EchoException].
+ * flows via [EchoException].
  *
- * ### Available error variants (throw via [asException][dev.brahmkshatriya.echo.models.asException])
- * - [LoginRequired][dev.brahmkshatriya.echo.models.EchoError.LoginRequired]: session missing/expired; prompts user sign-in
- * - [Unauthorized][dev.brahmkshatriya.echo.models.EchoError.Unauthorized]: denied by remote provider or host permission policy
- * - [NotSupported][dev.brahmkshatriya.echo.models.EchoError.NotSupported]: unsupported operation or parameter
- * - [RegionLocked][dev.brahmkshatriya.echo.models.EchoError.RegionLocked]: geo-blocked content
- * - [RateLimited][dev.brahmkshatriya.echo.models.EchoError.RateLimited]: throttled upstream (optional `retryAfterMs`)
- * - [Network][dev.brahmkshatriya.echo.models.EchoError.Network]: HTTP/transport error (optional `statusCode` & `message`)
- * - [Custom][dev.brahmkshatriya.echo.models.EchoError.Custom]: provider-specific error (`code` & optional `message`)
+ * Throw any variant with [asException]:
  *
  * ```kotlin
- * if (response.status.value == 401) {
- *     throw EchoError.LoginRequired.asException("Session expired")
+ * val statusCode = 401
+ * when (statusCode) {
+ *     401 -> throw EchoError.LoginRequired.asException("Session expired")
+ *     429 -> throw EchoError.RateLimited(retryAfterMs = 5_000L).asException()
+ *     !in 200..299 -> throw EchoError.Network(statusCode).asException()
  * }
  * ```
+ *
+ * @see asException
+ * @see EchoException
  */
 @Serializable
 public sealed class EchoError {
@@ -515,11 +528,15 @@ public sealed class EchoError {
  * Construct instances with [EchoError.asException][dev.brahmkshatriya.echo.models.asException].
  *
  * @property error Structured [EchoError][dev.brahmkshatriya.echo.models.EchoError] payload preserved across the host/guest wire boundary.
+ * @property guestExceptionType Optional simple class name of the original exception thrown inside a Wasm guest.
+ * @property guestStackTrace Optional truncated stack trace captured inside a Wasm guest before crossing the CBOR bridge.
  */
 public class EchoException(
     public val error: EchoError,
     message: String = error.defaultMessage(),
     cause: Throwable? = null,
+    public val guestExceptionType: String? = null,
+    public val guestStackTrace: String? = null,
 ) : RuntimeException(message, cause)
 
 /**
@@ -536,19 +553,11 @@ public fun EchoError.defaultMessage(): String = when (this) {
 }
 
 /**
- * Wraps this [EchoError][dev.brahmkshatriya.echo.models.EchoError] in an [EchoException][dev.brahmkshatriya.echo.models.EchoException] ready to be thrown from any extension handler.
+ * Wraps this [EchoError] in an [EchoException] ready to throw from any extension handler.
+ * See [EchoError] for an example.
  *
- * ```kotlin
- * when (val code = resp.status.value) {
- *     401 -> throw EchoError.LoginRequired.asException("Session expired")
- *     429 -> throw EchoError.RateLimited(retryAfterMs = 5_000L).asException()
- *     !in 200..299 -> throw EchoError.Network(code).asException()
- * }
- * ```
- *
- * @param message Optional custom diagnostic message (defaults to [defaultMessage][dev.brahmkshatriya.echo.models.defaultMessage]).
- * @param cause Optional underlying exception (preserved locally; stripped if serialized across Wasm).
- * @return An [EchoException][dev.brahmkshatriya.echo.models.EchoException] wrapping `this`.
+ * @param message Optional diagnostic message (defaults to [defaultMessage]).
+ * @param cause Optional underlying exception (preserved locally; exception type and truncated stack trace are forwarded across the Wasm wire).
  */
 public fun EchoError.asException(message: String = defaultMessage(), cause: Throwable? = null): EchoException =
     EchoException(this, message, cause)

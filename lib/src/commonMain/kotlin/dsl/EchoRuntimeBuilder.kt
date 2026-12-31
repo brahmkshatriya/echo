@@ -2,24 +2,61 @@ package dev.brahmkshatriya.echo.dsl
 
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.Capability
+import dev.brahmkshatriya.echo.models.CliCommandSpec
 import dev.brahmkshatriya.echo.models.CustomActionSpec
 import dev.brahmkshatriya.echo.models.DeepLinkTarget
+import dev.brahmkshatriya.echo.models.EchoUiSurfaceId
 import dev.brahmkshatriya.echo.models.ExtensionEventReader
 import dev.brahmkshatriya.echo.models.ExtensionInfo
 import dev.brahmkshatriya.echo.models.FeedItem
-import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
+import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.NetworkState
 import dev.brahmkshatriya.echo.models.SettingSchemaItem
-import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.TrackerScope
 import io.ktor.client.HttpClient
-
 import kotlin.concurrent.Volatile
 
 internal class MutableEchoNetwork(@Volatile override var state: NetworkState) : EchoNetwork
 
-internal class BuiltEchoRuntime<out F : FeedItem>(
+internal class BoundEchoServices(
+    private val host: EchoHostServices,
+    override val network: EchoNetwork,
+) : EchoServices {
+    internal var uiRegistrarProvider: (() -> DeclarativeUiRegistrar?)? = null
+
+    override val info: ExtensionInfo get() = host.info
+    override val http: HttpClient get() = host.http
+    override val storage: EchoStorage get() = host.storage
+    override val accounts: EchoAccounts get() = host.accounts
+    override val messages: EchoMessages get() = host.messages
+    override val webView: EchoWebView get() = host.webView
+    override val extensions: EchoExtensions get() = host.extensions
+    override val log: EchoLogger get() = host.log
+    override val events: EchoEventEmitter get() = host.events
+    override val packageStorage: EchoStorage get() = host.packageStorage
+    override val driver: EchoNativeDriver get() = host.driver
+    override val files: EchoFiles get() = host.files
+
+    override suspend fun renderCustomFeedItem(
+        blockId: String,
+        itemId: String,
+        payload: String?,
+    ): FeedItem.Custom? {
+        val reg = uiRegistrarProvider?.invoke() ?: return null
+        val cleanBlockId = blockId.trim()
+        if (cleanBlockId.isEmpty()) return null
+        val surfaceId = EchoUiSurfaceId.block(cleanBlockId)
+        val surface = reg.renderSurface(surfaceId, payload) ?: return null
+        return FeedItem.Custom(
+            id = itemId,
+            root = surface.root,
+            surfaceId = surfaceId,
+        )
+    }
+}
+
+internal class BuiltEchoRuntime(
     val info: ExtensionInfo,
     val capabilities: Set<Capability>,
     val settingsSchema: List<SettingSchemaItem>,
@@ -35,109 +72,108 @@ internal class BuiltEchoRuntime<out F : FeedItem>(
     val onStartHooks: List<suspend () -> Unit>,
     val onStopHooks: List<suspend () -> Unit>,
     val onSelectedHooks: List<suspend () -> Unit>,
-    val homeReg: BoundFeed<Unit, F>?,
-    val libraryReg: BoundFeed<Unit, F>?,
-    val searchReg: SearchBinding<F>?,
-    val feedsReg: BoundFeed<FeedRef, F>?,
-    val trackReg: TrackBinding<F>?,
-    val albumReg: AlbumBinding<F>?,
-    val artistReg: ArtistBinding<F>?,
-    val playlistReg: PlaylistBinding<F>?,
+    val homeReg: BoundFeed<Unit>?,
+    val libraryReg: BoundFeed<Unit>?,
+    val searchReg: SearchBinding?,
+    val feedsReg: BoundFeed<FeedRef>?,
+    val trackReg: TrackBinding?,
+    val albumReg: AlbumBinding?,
+    val artistReg: ArtistBinding?,
+    val playlistReg: PlaylistBinding?,
     val radioReg: RadioBinding?,
     val actionsReg: ActionsRegistrar?,
     val authReg: AuthRegistrar?,
     val lyricsReg: LyricsRegistrar?,
     val trackerReg: TrackerRegistrar?,
-    val eventStreamOpener: (suspend () -> ExtensionEventReader)?,
+    val backgroundEventsOpener: (suspend () -> ExtensionEventReader)?,
     val linkResolver: (suspend (String) -> DeepLinkTarget?)?,
+    val imageLoader: (suspend (String) -> ImageSource?)?,
+    val uiReg: DeclarativeUiRegistrar?,
+    val playerReg: EchoPlayerEngineBinding?,
+    val cliReg: CliRegistrar?,
+    val cliCommands: List<CliCommandSpec>,
+    val maxWorkers: Int,
 )
 
-internal fun <A, F : FeedItem> FeedScope<F>.bindFeed(
-    arg: A,
-    tabsLoader: suspend (A) -> List<Tab>,
-    pageLoader: suspend (A, Tab?, String?) -> FeedPage<F>,
-) {
-    tabs { tabsLoader(arg) }
-    page { tab, cursor -> pageLoader(arg, tab, cursor) }
-}
-
-internal fun <A, F : FeedItem> FeedScope<F>.bindValidatedFeed(
-    arg: A,
-    tabsLoader: suspend (A) -> List<Tab>,
-    pageLoader: suspend (A, Tab?, String?) -> FeedPage<FeedItem>,
-    validateFeedItem: (FeedItem) -> F,
-) {
-    tabs { tabsLoader(arg) }
-    page { tab, cursor ->
-        val page = pageLoader(arg, tab, cursor)
-        FeedPage(
-            items = page.items.map(validateFeedItem),
-            nextCursor = page.nextCursor,
-            tabs = page.tabs,
-            buttons = page.buttons,
-            background = page.background,
-        )
-    }
-}
-
-internal class EchoRuntimeBuilder<F : FeedItem>(
+internal class EchoRuntimeBuilder private constructor(
     private val services: EchoHostServices,
+    private val networkImpl: MutableEchoNetwork,
+    private val boundServices: BoundEchoServices,
     private val extraCapabilities: Set<Capability>,
-    private val validateFeedItem: (FeedItem) -> F,
-) : EchoScope<F> {
+) : EchoScope, EchoServices by boundServices {
+    constructor(
+        services: EchoHostServices,
+        extraCapabilities: Set<Capability>,
+    ) : this(
+        services = services,
+        networkImpl = MutableEchoNetwork(services.initialNetworkState),
+        extraCapabilities = extraCapabilities,
+    )
+
+    private constructor(
+        services: EchoHostServices,
+        networkImpl: MutableEchoNetwork,
+        extraCapabilities: Set<Capability>,
+    ) : this(
+        services = services,
+        networkImpl = networkImpl,
+        boundServices = BoundEchoServices(services, networkImpl),
+        extraCapabilities = extraCapabilities,
+    )
+
     private val snapshot = SettingsSnapshotStore(services.initialSettings)
     private val settingEntries = linkedMapOf<String, RegisteredSettingEntry<*>>()
     private val settingActions = linkedMapOf<String, suspend () -> Unit>()
-    private val settingKeys = linkedSetOf<String>()
+    private val settingValueKeys = linkedSetOf<String>()
+    private val settingContainerKeys = linkedSetOf<String>()
     private val settingChangeListeners = mutableListOf<suspend (String, String?) -> Unit>()
     private val schemaItems = mutableListOf<SettingSchemaItem>()
     private val dslErrors = mutableListOf<String>()
     private val extensionId = services.info.id
+    private val uiRegistrar = DeclarativeUiRegistrar(boundServices, dslErrors)
     private val settingsRegistrar = SettingsRegistrar(
+        services = boundServices,
         snapshot = snapshot,
         entries = settingEntries,
         actions = settingActions,
-        allKeys = settingKeys,
+        valueKeys = settingValueKeys,
+        containerKeys = settingContainerKeys,
         onAnyChange = settingChangeListeners,
         writeSetting = services.writeSetting,
         schemaTarget = schemaItems,
+        uiRegistrar = uiRegistrar,
         dslErrors = dslErrors,
     )
-    private val networkImpl = MutableEchoNetwork(services.initialNetworkState)
+
+    init {
+        boundServices.uiRegistrarProvider = { uiRegistrar }
+    }
 
     private val onStartHooks = mutableListOf<suspend () -> Unit>()
     private val onStopHooks = mutableListOf<suspend () -> Unit>()
     private val onSelectedHooks = mutableListOf<suspend () -> Unit>()
 
-    private var homeReg: BoundFeed<Unit, F>? = null
-    private var libraryReg: BoundFeed<Unit, F>? = null
-    private var searchReg: SearchBinding<F>? = null
-    private var feedsReg: BoundFeed<FeedRef, F>? = null
-    private var trackReg: TrackBinding<F>? = null
-    private var albumReg: AlbumBinding<F>? = null
-    private var artistReg: ArtistBinding<F>? = null
-    private var playlistReg: PlaylistBinding<F>? = null
+    private var homeReg: BoundFeed<Unit>? = null
+    private var libraryReg: BoundFeed<Unit>? = null
+    private var searchReg: SearchBinding? = null
+    private var feedsReg: BoundFeed<FeedRef>? = null
+    private var trackReg: TrackBinding? = null
+    private var albumReg: AlbumBinding? = null
+    private var artistReg: ArtistBinding? = null
+    private var playlistReg: PlaylistBinding? = null
     private var radioReg: RadioBinding? = null
     private var actionsReg: ActionsRegistrar? = null
     private var authReg: AuthRegistrar? = null
     private var lyricsReg: LyricsRegistrar? = null
     private var trackerReg: TrackerRegistrar? = null
-    private var eventStreamOpener: (suspend () -> ExtensionEventReader)? = null
+    private var backgroundEventsOpener: (suspend () -> ExtensionEventReader)? = null
     private var linkReg: LinksRegistrar? = null
+    private var imagesReg: ImagesRegistrar? = null
+    private var playerReg: EchoPlayerEngineBinding? = null
+    private var cliReg: CliRegistrar? = null
 
-    override val info: ExtensionInfo = services.info
-    override val http: HttpClient = services.http
     override val settings: SettingsScope = settingsRegistrar
-    override val storage: EchoStorage = services.storage
-    override val credentials: EchoCredentials = services.credentials
-    override val messages: EchoMessages = services.messages
-    override val webView: EchoWebView = services.webView
-    override val extensions: EchoExtensions = services.extensions
-    override val network: EchoNetwork = networkImpl
-    override val log: EchoLogger = services.log
-    override val events: EchoEventEmitter = services.events
-    override val packageStorage: EchoStorage? = services.packageStorage
-    override val packageCredentials: EchoCredentials? = services.packageCredentials
+    override var workers: Int = 1
 
     override fun onStart(block: suspend () -> Unit) {
         onStartHooks += block
@@ -151,18 +187,19 @@ internal class EchoRuntimeBuilder<F : FeedItem>(
         onSelectedHooks += block
     }
 
-    override fun home(block: FeedFeatureScope<F>.() -> Unit) {
-        val reg = FeedFeatureRegistrar<F>("home").apply(block)
+    override fun home(block: FeedFeatureScope.() -> Unit) {
+        val reg = FeedFeatureRegistrar(boundServices, "home").apply(block)
         homeReg = reg.build(dslErrors)
     }
 
-    override fun library(block: FeedFeatureScope<F>.() -> Unit) {
-        val reg = FeedFeatureRegistrar<F>("library").apply(block)
+    override fun library(block: FeedFeatureScope.() -> Unit) {
+        val reg = FeedFeatureRegistrar(boundServices, "library").apply(block)
         libraryReg = reg.build(dslErrors)
     }
 
-    override fun search(block: SearchFeatureScope<F>.() -> Unit) {
-        val reg = SearchRegistrar<F>(
+    override fun search(block: SearchFeatureScope.() -> Unit) {
+        val reg = SearchRegistrar(
+            services = boundServices,
             extensionId = extensionId,
             dslErrors = dslErrors,
             suggestionsLoader = searchReg?.suggestionsLoader,
@@ -171,162 +208,93 @@ internal class EchoRuntimeBuilder<F : FeedItem>(
         searchReg = reg.build()
     }
 
-    override fun feeds(block: DynamicFeedsScope<F>.() -> Unit) {
-        val reg = DynamicFeedsRegistrar<F>(extensionId).apply(block)
+    override fun feeds(block: DynamicFeedsScope.() -> Unit) {
+        val reg = DynamicFeedsRegistrar(boundServices, extensionId).apply(block)
         feedsReg = reg.build(dslErrors)
     }
 
-    override fun tracks(block: TrackFeatureScope<F>.() -> Unit) {
-        val reg = TrackRegistrar<F>(extensionId).apply(block)
+    override fun tracks(block: TrackFeatureScope.() -> Unit) {
+        val reg = TrackRegistrar(boundServices, extensionId).apply(block)
         trackReg = reg.build(dslErrors)
     }
 
-    override fun tracks(handler: TrackHandler) {
-        val validator = validateFeedItem
-        tracks {
-            load(handler::load)
-            if (handler is TrackStreamHandler) {
-                stream(handler::stream)
-            }
-            if (handler is TrackChaptersHandler) {
-                chapters(handler::chapters)
-            }
-            if (handler is TrackFeedHandler<*>) {
-                feed { track -> bindValidatedFeed(track, handler::feedTabs, handler::feed, validator) }
-            }
-        }
-    }
-
-    override fun albums(block: AlbumFeatureScope<F>.() -> Unit) {
-        val reg = AlbumRegistrar<F>(extensionId).apply(block)
+    override fun albums(block: AlbumFeatureScope.() -> Unit) {
+        val reg = AlbumRegistrar(boundServices, extensionId).apply(block)
         albumReg = reg.build(dslErrors)
     }
 
-    override fun albums(handler: AlbumHandler) {
-        val validator = validateFeedItem
-        albums {
-            load(handler::load)
-            tracks(handler::tracks)
-            if (handler is AlbumFeedHandler<*>) {
-                feed { album -> bindValidatedFeed(album, handler::feedTabs, handler::feed, validator) }
-            }
-        }
-    }
-
-    override fun artists(block: ArtistFeatureScope<F>.() -> Unit) {
-        val reg = ArtistRegistrar<F>(extensionId).apply(block)
+    override fun artists(block: ArtistFeatureScope.() -> Unit) {
+        val reg = ArtistRegistrar(boundServices, extensionId).apply(block)
         artistReg = reg.build(dslErrors)
     }
 
-    override fun artists(handler: ArtistHandler<F>) {
-        artists {
-            load(handler::load)
-            feed { artist -> bindFeed(artist, handler::feedTabs, handler::feed) }
-        }
-    }
-
-    override fun playlists(block: PlaylistFeatureScope<F>.() -> Unit) {
-        val reg = PlaylistRegistrar<F>(extensionId).apply(block)
+    override fun playlists(block: PlaylistFeatureScope.() -> Unit) {
+        val reg = PlaylistRegistrar(boundServices, extensionId).apply(block)
         playlistReg = reg.build(dslErrors)
     }
 
-    override fun playlists(handler: PlaylistHandler) {
-        val validator = validateFeedItem
-        playlists {
-            load(handler::load)
-            tracks(handler::tracks)
-            if (handler is PlaylistFeedHandler<*>) {
-                feed { playlist -> bindValidatedFeed(playlist, handler::feedTabs, handler::feed, validator) }
-            }
-        }
-    }
-
     override fun radio(block: RadioFeatureScope.() -> Unit) {
-        val reg = RadioRegistrar().apply(block)
+        val reg = RadioRegistrar(boundServices).apply(block)
         radioReg = reg.build(dslErrors)
     }
 
-    override fun radio(handler: RadioHandler) {
-        radio {
-            from(handler::from)
-            tracks(handler::tracks)
-        }
-    }
-
     override fun actions(block: ActionsFeatureScope.() -> Unit) {
-        val reg = actionsReg ?: ActionsRegistrar(dslErrors).also { actionsReg = it }
+        val reg = actionsReg ?: ActionsRegistrar(boundServices, dslErrors).also { actionsReg = it }
         reg.apply(block)
     }
 
     override fun auth(block: AuthFeatureScope.() -> Unit) {
-        val reg = authReg ?: AuthRegistrar(dslErrors).also { authReg = it }
+        val reg = authReg ?: AuthRegistrar(boundServices, dslErrors).also { authReg = it }
         reg.apply(block)
     }
 
     override fun lyrics(block: LyricsFeatureScope.() -> Unit) {
-        val reg = lyricsReg ?: LyricsRegistrar(dslErrors).also { lyricsReg = it }
+        val reg = lyricsReg ?: LyricsRegistrar(boundServices, dslErrors).also { lyricsReg = it }
         reg.apply(block)
-    }
-
-    override fun lyrics(handler: LyricsHandler) {
-        lyrics {
-            if (handler is LyricsForTrackHandler) {
-                forTrack(handler::forTrack)
-            }
-            if (handler is LyricsSearchHandler) {
-                search(handler::search)
-            }
-            if (handler is LyricsLoadHandler) {
-                load(handler::load)
-            }
-        }
     }
 
     override fun tracker(block: TrackerFeatureScope.() -> Unit) {
-        val reg = trackerReg ?: TrackerRegistrar(dslErrors).also { trackerReg = it }
+        val reg = trackerReg ?: TrackerRegistrar(boundServices, dslErrors).also { trackerReg = it }
         reg.apply(block)
     }
 
-    override fun tracker(handler: TrackerHandler) {
-        tracker {
-            scope = handler.scope
-            if (handler is TrackerPlaybackHandler) {
-                onTrackChanged(handler::onTrackChanged)
-                onPlayingChanged(handler::onPlayingChanged)
-                onSeek(handler::onSeek)
-                handler.progressIntervalMs?.let { interval ->
-                    onProgress(interval, handler::onProgress)
-                }
-            }
-            if (handler is TrackerMarkHandler) {
-                mark {
-                    thresholdMs(handler::markThresholdMs)
-                    handle(handler::mark)
-                }
-            }
-        }
-    }
-
-    override fun eventStream(open: suspend () -> ExtensionEventReader) {
-        eventStreamOpener = open
+    override fun backgroundEvents(open: suspend () -> ExtensionEventReader) {
+        backgroundEventsOpener = open
     }
 
     override fun links(block: LinksFeatureScope.() -> Unit) {
-        val reg = linkReg ?: LinksRegistrar(dslErrors).also { linkReg = it }
+        val reg = linkReg ?: LinksRegistrar(boundServices, dslErrors).also { linkReg = it }
         reg.apply(block)
     }
 
-    override fun links(handler: LinkHandler) {
-        links {
-            resolve(handler::resolve)
-        }
+    override fun images(block: ImagesFeatureScope.() -> Unit) {
+        val reg = imagesReg ?: ImagesRegistrar(boundServices, dslErrors).also { imagesReg = it }
+        reg.apply(block)
     }
 
-    fun build(configure: EchoScope<F>.() -> Unit): BuiltEchoRuntime<F> {
+    override fun ui(block: EchoUiScope.() -> Unit) {
+        uiRegistrar.apply(block)
+    }
+
+    override fun player(id: String, name: String, block: EchoPlayerEngineScope.() -> Unit) {
+        val reg = EchoPlayerEngineRegistrar(boundServices, id, name).apply(block)
+        playerReg = reg.build(dslErrors)
+    }
+
+    override fun cli(block: CliFeatureScope.() -> Unit) {
+        val reg = cliReg ?: CliRegistrar(boundServices, services.cliSession, dslErrors).also { cliReg = it }
+        reg.apply(block)
+    }
+
+    fun build(configure: EchoScope.() -> Unit): BuiltEchoRuntime {
         this.configure()
+        if (workers !in 1..4) {
+            dslErrors += "workers must be in 1..4 (got $workers)"
+        }
         lyricsReg?.validate()
         trackerReg?.validate()
         linkReg?.validate()
+        imagesReg?.validate()
         if (dslErrors.isNotEmpty()) {
             throw EchoDslException(extensionId, dslErrors.toList())
         }
@@ -359,8 +327,14 @@ internal class EchoRuntimeBuilder<F : FeedItem>(
             authReg = authReg,
             lyricsReg = lyricsReg,
             trackerReg = trackerReg,
-            eventStreamOpener = eventStreamOpener,
+            backgroundEventsOpener = backgroundEventsOpener,
             linkResolver = linkReg?.resolver,
+            imageLoader = imagesReg?.loader,
+            uiReg = uiRegistrar.takeIf { it.hasAnySurface },
+            playerReg = playerReg,
+            cliReg = cliReg,
+            cliCommands = cliReg?.specs.orEmpty(),
+            maxWorkers = workers,
         )
     }
 
@@ -404,7 +378,7 @@ internal class EchoRuntimeBuilder<F : FeedItem>(
     }
 
     private fun addPlaylistCapabilities(
-        playlist: PlaylistBinding<F>,
+        playlist: PlaylistBinding,
         inferred: MutableSet<Capability>,
     ) {
         inferred += Capability.PlaylistLoad
@@ -434,7 +408,10 @@ internal class EchoRuntimeBuilder<F : FeedItem>(
             if (it.hasPlaybackHandler) inferred += Capability.Tracker
             if (it.hasMarkHandler) inferred += Capability.TrackerMark
         }
-        if (eventStreamOpener != null) inferred += Capability.EventStream
+        if (backgroundEventsOpener != null) inferred += Capability.BackgroundEvents
         if (linkReg?.resolver != null) inferred += Capability.DeepLink
+        if (imagesReg?.loader != null) inferred += Capability.CustomImage
+        if (playerReg != null) inferred += Capability.PlayerEngine
+        if (cliReg?.hasCommands == true) inferred += Capability.Cli
     }
 }

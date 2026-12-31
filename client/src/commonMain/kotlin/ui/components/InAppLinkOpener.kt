@@ -14,7 +14,10 @@ import dev.brahmkshatriya.echo.app.extensions.ExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.ui.Feed
+import dev.brahmkshatriya.echo.app.ui.LocalAppActivityStatus
+import dev.brahmkshatriya.echo.app.ui.LocalDesktopUnmountGuard
 import dev.brahmkshatriya.echo.app.ui.Media
+import dev.brahmkshatriya.echo.app.ui.withUnmountBlockedOrRun
 import dev.brahmkshatriya.echo.app.ui.errors.AppErrorReporter
 import dev.brahmkshatriya.echo.app.ui.errors.LocalAppErrorReporter
 import dev.brahmkshatriya.echo.app.ui.errors.report
@@ -151,6 +154,8 @@ internal fun rememberInAppLinkOpener(
     val currentNavKey = LocalCurrentNavKey.current
     val snackbarHostState = LocalSnackbarHostState.current
     val errorReporter = LocalAppErrorReporter.current
+    val activityStatus = LocalAppActivityStatus.current
+    val unmountGuard = LocalDesktopUnmountGuard.current
     val uriHandler = LocalUriHandler.current
     val currentBeforeNavigate by rememberUpdatedState(onBeforeNavigate)
 
@@ -181,6 +186,8 @@ internal fun rememberInAppLinkOpener(
         currentNavKey,
         snackbarHostState,
         errorReporter,
+        activityStatus,
+        unmountGuard,
         preferredExtensionId,
         openExternal,
         resolveJobHolder,
@@ -193,11 +200,26 @@ internal fun rememberInAppLinkOpener(
             }
             resolveJobHolder.job?.cancel()
             resolveJobHolder.job = extensionComponent.launchOnUiScope {
-                val resolved = resolveInAppCandidate(
-                    extensionComponent = extensionComponent,
-                    url = url,
-                    preferredExtensionId = preferredExtensionId,
-                )
+                val result = if (activityStatus != null) {
+                    activityStatus.runActivity("Opening link…") {
+                        resolveInAppCandidate(extensionComponent, url, preferredExtensionId)
+                    }
+                } else {
+                    unmountGuard.withUnmountBlockedOrRun {
+                        resolveInAppCandidate(extensionComponent, url, preferredExtensionId)
+                    }
+                }
+                val resolved = result.getOrElse { err ->
+                    reportErrorOrSnackbar(
+                        errorReporter = errorReporter,
+                        snackbarHostState = snackbarHostState,
+                        error = err,
+                        fallbackMessage = "Could not open link",
+                        header = "Link Error",
+                        extensionId = preferredExtensionId,
+                    )
+                    return@launchOnUiScope
+                }
                 if (resolved == null) {
                     openExternal(url)
                     return@launchOnUiScope
@@ -222,15 +244,17 @@ private suspend fun resolveInAppCandidate(
     extensionComponent: ExtensionComponent,
     url: String,
     preferredExtensionId: String?,
-): ExtensionComponent.ResolvedDeepLink? = try {
-    extensionComponent.tryResolveInAppLink(
-        rawUrl = url,
-        preferredExtensionId = preferredExtensionId,
+): Result<ExtensionComponent.ResolvedDeepLink?> = try {
+    Result.success(
+        extensionComponent.tryResolveInAppLink(
+            rawUrl = url,
+            preferredExtensionId = preferredExtensionId,
+        ),
     )
 } catch (e: CancellationException) {
     throw e
-} catch (_: Throwable) {
-    null
+} catch (err: Throwable) {
+    Result.failure(err)
 }
 
 private suspend fun dispatchOrNavigateResolvedLink(

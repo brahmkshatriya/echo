@@ -59,6 +59,8 @@ internal sealed interface SettingsSearchTarget {
     data class Extension(
         val extensionId: String,
         val targetKey: String? = null,
+        val pageKeyPath: List<String> = emptyList(),
+        val pageTitle: String? = null,
     ) : SettingsSearchTarget
 
     data object ExtensionsList : SettingsSearchTarget
@@ -104,34 +106,34 @@ private val AppSectionShortcutEntries: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         id = "section:player",
         title = "Player",
-        subtitle = "Playback, engine, loudness & audio settings",
+        subtitle = null,
         breadcrumb = "Settings",
-        keywords = listOf("playback", "audio", "engine", "sound", "music"),
+        keywords = listOf("playback", "audio", "engine", "sound", "music", "loudness"),
         icon = Res.drawable.ic_play_circle,
         target = SettingsSearchTarget.Section(AppSettingsSection.Player),
     ),
     SettingsSearchEntry(
         id = "section:look",
         title = "Look and Feel",
-        subtitle = "Theme, colors, player style & motion",
+        subtitle = null,
         breadcrumb = "Settings",
-        keywords = listOf("appearance", "theme", "ui", "colors", "visuals", "animations"),
+        keywords = listOf("appearance", "theme", "ui", "colors", "visuals", "animations", "motion"),
         icon = Res.drawable.ic_palette,
         target = SettingsSearchTarget.Section(AppSettingsSection.LookAndFeel),
     ),
     SettingsSearchEntry(
         id = "section:other",
         title = "Other",
-        subtitle = "System links, caches, history & backup",
+        subtitle = null,
         breadcrumb = "Settings",
-        keywords = listOf("storage", "cache", "backup", "export", "import", "reset", "system"),
+        keywords = listOf("storage", "cache", "backup", "export", "import", "reset", "system", "links", "history", "logs"),
         icon = Res.drawable.ic_more_horiz,
         target = SettingsSearchTarget.Section(AppSettingsSection.Other),
     ),
     SettingsSearchEntry(
         id = "section:extensions",
         title = "Extensions",
-        subtitle = "Manage installed music, lyrics, tracker & player extensions",
+        subtitle = null,
         breadcrumb = "Settings",
         keywords = listOf("plugins", "addons", "stores", "install", "update"),
         icon = Res.drawable.ic_extension,
@@ -148,7 +150,7 @@ private fun playerSettingsEntries(
         SettingsSearchEntry(
             id = "player:current-engine",
             title = "Current player",
-            subtitle = "Choose which player extension handles audio and video playback",
+            subtitle = "Pick your playback engine",
             breadcrumb = "Player · Player engine",
             keywords = listOf("player engine", "backend", "switch player", "kmplayer", "mpv"),
             icon = Res.drawable.ic_play_circle,
@@ -159,7 +161,7 @@ private fun playerSettingsEntries(
         SettingsSearchEntry(
             id = "player:stream-quality",
             title = "Stream quality",
-            subtitle = "Choose auto, highest, balanced, or data saver bitrate",
+            subtitle = "Auto, highest, balanced, or data saver",
             breadcrumb = "Player · Playback",
             keywords = listOf("bitrate", "audio quality", "auto", "adaptive", "network", "highest", "balanced", "lowest", "data saver"),
             icon = Res.drawable.ic_play_circle,
@@ -170,7 +172,7 @@ private fun playerSettingsEntries(
         SettingsSearchEntry(
             id = "player:audio-fade",
             title = "Audio fade",
-            subtitle = "Crossfade smoothly between tracks",
+            subtitle = "Crossfade between tracks",
             breadcrumb = "Player · Playback",
             keywords = listOf("crossfade", "gapless", "fade", "seconds", "transition"),
             icon = Res.drawable.ic_play_circle,
@@ -182,7 +184,7 @@ private fun playerSettingsEntries(
             SettingsSearchEntry(
                 id = "player:audio-output",
                 title = "Audio output",
-                subtitle = "Choose where Echo routes audio playback",
+                subtitle = "Output device",
                 breadcrumb = "Player · Audio",
                 keywords = listOf("device", "speaker", "headphones", "dac", "routing"),
                 icon = Res.drawable.ic_play_circle,
@@ -193,10 +195,10 @@ private fun playerSettingsEntries(
     add(
         SettingsSearchEntry(
             id = "player:keep-queue",
-            title = "Keep player queue",
-            subtitle = "Restore your player queue when reopening the app",
+            title = "Keep queue",
+            subtitle = "Remember queue on restart",
             breadcrumb = "Player · Behavior",
-            keywords = listOf("resume", "restore", "queue", "playlist", "startup"),
+            keywords = listOf("keep player queue", "resume", "restore", "queue", "playlist", "startup"),
             icon = Res.drawable.ic_play_circle,
             target = SettingsSearchTarget.Section(AppSettingsSection.Player, "player-keep-queue"),
         ),
@@ -205,10 +207,10 @@ private fun playerSettingsEntries(
         add(
             SettingsSearchEntry(
                 id = "player:stop-on-remove",
-                title = "Stop player",
-                subtitle = "Stop playback when the app is removed from recents",
+                title = "Stop on swipe",
+                subtitle = "Kill music when swiped from recents",
                 breadcrumb = "Player · Behavior",
-                keywords = listOf("recents", "swipe", "service", "notification", "background"),
+                keywords = listOf("stop player", "recents", "swipe", "service", "notification", "background"),
                 icon = Res.drawable.ic_play_circle,
                 target = SettingsSearchTarget.Section(AppSettingsSection.Player, "player-stop-on-remove"),
             ),
@@ -217,10 +219,10 @@ private fun playerSettingsEntries(
     add(
         SettingsSearchEntry(
             id = "player:auto-radio",
-            title = "Auto-start radio",
-            subtitle = "Queue similar tracks automatically after playing a single song",
+            title = "Auto-radio",
+            subtitle = "Queue more tracks before silence wins",
             breadcrumb = "Player · Behavior",
-            keywords = listOf("autoplay", "radio", "similar", "queue"),
+            keywords = listOf("auto-start radio", "autoplay", "radio", "similar", "queue"),
             icon = Res.drawable.ic_play_circle,
             target = SettingsSearchTarget.Section(AppSettingsSection.Player, "player-auto-radio"),
         ),
@@ -229,7 +231,7 @@ private fun playerSettingsEntries(
         SettingsSearchEntry(
             id = "player:replay-gain-mode",
             title = "ReplayGain",
-            subtitle = "Normalize track or album loudness during playback",
+            subtitle = "Level track or album loudness",
             breadcrumb = "Player · Loudness",
             keywords = listOf("loudness", "normalization", "volume", "track gain", "album gain"),
             icon = Res.drawable.ic_play_circle,
@@ -241,7 +243,7 @@ private fun playerSettingsEntries(
             SettingsSearchEntry(
                 id = "player:replay-gain-preamp",
                 title = "Preamp",
-                subtitle = "Adjust gain applied to streams with ReplayGain data",
+                subtitle = "Extra gain for tagged tracks",
                 breadcrumb = "Player · Loudness",
                 keywords = listOf("replaygain", "db", "gain", "boost", "loudness"),
                 icon = Res.drawable.ic_play_circle,
@@ -252,7 +254,7 @@ private fun playerSettingsEntries(
             SettingsSearchEntry(
                 id = "player:replay-gain-fallback-preamp",
                 title = "Untagged preamp",
-                subtitle = "Adjust loudness for streams without ReplayGain data",
+                subtitle = "Gain for tracks without tags",
                 breadcrumb = "Player · Loudness",
                 keywords = listOf("replaygain", "fallback", "db", "untagged", "loudness"),
                 icon = Res.drawable.ic_play_circle,
@@ -262,10 +264,10 @@ private fun playerSettingsEntries(
         add(
             SettingsSearchEntry(
                 id = "player:replay-gain-clipping",
-                title = "Prevent clipping",
-                subtitle = "Cap gain boosts using stream peak levels to avoid distortion",
+                title = "Protect speakers",
+                subtitle = "Caps volume gain. Can distort, keeps speakers safe",
                 breadcrumb = "Player · Loudness",
-                keywords = listOf("replaygain", "peak", "distortion", "limiter"),
+                keywords = listOf("prevent clipping", "clipping", "replaygain", "peak", "distortion", "limiter", "speakers", "cap"),
                 icon = Res.drawable.ic_play_circle,
                 target = SettingsSearchTarget.Section(AppSettingsSection.Player, "player-replay-gain-clipping"),
             ),
@@ -281,10 +283,10 @@ private fun lookAndFeelSettingsEntries(
     add(
         SettingsSearchEntry(
             id = "look:theme-mode",
-            title = "Theme mode",
-            subtitle = "Follow system, light, or dark appearance",
+            title = "Theme",
+            subtitle = "System, light, or dark",
             breadcrumb = "Look and Feel · Colors",
-            keywords = listOf("dark mode", "light mode", "system theme", "night"),
+            keywords = listOf("theme mode", "dark mode", "light mode", "system theme", "night"),
             icon = Res.drawable.ic_palette,
             target = SettingsSearchTarget.Section(AppSettingsSection.LookAndFeel, "look-theme-mode"),
         ),
@@ -293,9 +295,9 @@ private fun lookAndFeelSettingsEntries(
         SettingsSearchEntry(
             id = "look:amoled",
             title = "Amoled",
-            subtitle = "Use pure black in dark mode and pure white in light mode",
+            subtitle = "Pitch black dark, flashbang light",
             breadcrumb = "Look and Feel · Colors",
-            keywords = listOf("oled", "black", "pitch black", "true black", "contrast"),
+            keywords = listOf("oled", "black", "pitch black", "true black", "white", "contrast"),
             icon = Res.drawable.ic_palette,
             target = SettingsSearchTarget.Section(AppSettingsSection.LookAndFeel, "look-amoled"),
         ),
@@ -304,7 +306,7 @@ private fun lookAndFeelSettingsEntries(
         SettingsSearchEntry(
             id = "look:custom-theme",
             title = "Custom theme",
-            subtitle = "Customize color source, seed color, or wallpaper image",
+            subtitle = "Pick a color or steal from an image",
             breadcrumb = "Look and Feel · Colors",
             keywords = listOf("seed color", "material you", "accent", "image theme", "palette"),
             icon = Res.drawable.ic_palette,
@@ -314,10 +316,10 @@ private fun lookAndFeelSettingsEntries(
     add(
         SettingsSearchEntry(
             id = "look:dynamic-page-colors",
-            title = "Dynamic page colors & palette style",
-            subtitle = "Choose page artwork theming and palette generator",
+            title = "Dynamic page colors",
+            subtitle = "Page theming & palette style",
             breadcrumb = "Look and Feel · Colors",
-            keywords = listOf("rainbow", "content", "tonal spot", "expressive", "echo", "generator", "artwork"),
+            keywords = listOf("rainbow", "content", "tonal spot", "expressive", "echo", "generator", "artwork", "palette"),
             icon = Res.drawable.ic_palette,
             target = SettingsSearchTarget.Section(AppSettingsSection.LookAndFeel, "look-dynamic-page-colors"),
         ),
@@ -326,7 +328,7 @@ private fun lookAndFeelSettingsEntries(
         SettingsSearchEntry(
             id = "look:dynamic-player-colors",
             title = "Dynamic player colors",
-            subtitle = "Theme the player from the current track's artwork",
+            subtitle = "Match player to cover art",
             breadcrumb = "Look and Feel · Colors",
             keywords = listOf("cover art", "now playing", "adaptive colors", "artwork"),
             icon = Res.drawable.ic_palette,
@@ -337,7 +339,7 @@ private fun lookAndFeelSettingsEntries(
         SettingsSearchEntry(
             id = "look:player-style",
             title = "Player Style",
-            subtitle = "Switch between Colorful, Surface, and Shader player themes",
+            subtitle = "Colorful, Surface, or Shader",
             breadcrumb = "Look and Feel · Player Style",
             keywords = listOf("colorful", "surface", "shader", "fluid", "mesh", "background"),
             icon = Res.drawable.ic_palette,
@@ -348,7 +350,7 @@ private fun lookAndFeelSettingsEntries(
         SettingsSearchEntry(
             id = "look:timeline-style",
             title = "Timeline Style",
-            subtitle = "Choose wavy or flat playback seekbar",
+            subtitle = "Sperm Bar or Flat",
             breadcrumb = "Look and Feel · Timeline Style",
             keywords = listOf("wavy", "flat", "seekbar", "progress bar", "scrubber", "sperm bar"),
             icon = Res.drawable.ic_palette,
@@ -359,7 +361,7 @@ private fun lookAndFeelSettingsEntries(
         SettingsSearchEntry(
             id = "look:abstract-shapes",
             title = "Abstract Shapes",
-            subtitle = "Show decorative shapes in page headers and the kinetic player",
+            subtitle = "Funky blobs in headers & player",
             breadcrumb = "Look and Feel · Visuals & Motion",
             keywords = listOf("kinetic", "shapes", "header", "backdrop", "decorative"),
             icon = Res.drawable.ic_palette,
@@ -370,7 +372,7 @@ private fun lookAndFeelSettingsEntries(
         SettingsSearchEntry(
             id = "look:bouncy-animations",
             title = "Bouncy Animations",
-            subtitle = "Use expressive spring motion across transitions and controls",
+            subtitle = "Boingy spring physics",
             breadcrumb = "Look and Feel · Visuals & Motion",
             keywords = listOf("spring", "motion", "transitions", "reduce motion", "animations"),
             icon = Res.drawable.ic_palette,
@@ -381,7 +383,7 @@ private fun lookAndFeelSettingsEntries(
         SettingsSearchEntry(
             id = "look:ui-zoom",
             title = "Zoom (DPI)",
-            subtitle = "Adjust interface scale across the app",
+            subtitle = "Make stuff bigger or smol",
             breadcrumb = "Look and Feel · Display",
             keywords = listOf("zoom", "dpi", "scale", "density", "size", "display", "ui scale", "font", "smaller", "larger"),
             icon = Res.drawable.ic_palette,
@@ -392,10 +394,10 @@ private fun lookAndFeelSettingsEntries(
         add(
             SettingsSearchEntry(
                 id = "look:motion-effects",
-                title = "Device motion effects",
-                subtitle = "React to device tilt in the player",
+                title = "Device motion",
+                subtitle = "Player reacts when you tilt",
                 breadcrumb = "Look and Feel · Visuals & Motion",
-                keywords = listOf("gyroscope", "tilt", "parallax", "accelerometer", "sensors"),
+                keywords = listOf("device motion effects", "gyroscope", "tilt", "parallax", "accelerometer", "sensors"),
                 icon = Res.drawable.ic_palette,
                 target = SettingsSearchTarget.Section(AppSettingsSection.LookAndFeel, "look-motion-effects"),
             ),
@@ -406,7 +408,7 @@ private fun lookAndFeelSettingsEntries(
             SettingsSearchEntry(
                 id = "look:native-titlebar",
                 title = "Native titlebar",
-                subtitle = "Use the system window title bar instead of Echo's custom title bar",
+                subtitle = "Use OS window bar",
                 breadcrumb = "Look and Feel · Desktop",
                 keywords = listOf("titlebar", "title bar", "window", "frame", "decorations", "chrome", "desktop", "native"),
                 icon = Res.drawable.ic_palette,
@@ -417,9 +419,20 @@ private fun lookAndFeelSettingsEntries(
     if (supportsTrayIcon) {
         add(
             SettingsSearchEntry(
+                id = "look:system-tray",
+                title = "System tray",
+                subtitle = "Hide in tray on close",
+                breadcrumb = "Look and Feel · Desktop",
+                keywords = listOf("tray", "system tray", "close", "quit", "exit", "minimize", "background", "desktop"),
+                icon = Res.drawable.ic_palette,
+                target = SettingsSearchTarget.Section(AppSettingsSection.LookAndFeel, "look-system-tray"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
                 id = "look:tray-icon-color",
                 title = "Tray icon color",
-                subtitle = "Choose colored, white, or black for the system tray icon",
+                subtitle = "Colored, white, or black",
                 breadcrumb = "Look and Feel · Desktop",
                 keywords = listOf("tray", "system tray", "icon", "colored", "white", "black", "monochrome", "desktop"),
                 icon = Res.drawable.ic_palette,
@@ -438,7 +451,7 @@ private fun otherSettingsEntries(
             SettingsSearchEntry(
                 id = "other:link-opener",
                 title = "Echo Link Opener",
-                subtitle = "Manage supported web links and default link handling",
+                subtitle = "Open web links in Echo",
                 breadcrumb = "Other · System",
                 keywords = listOf("links", "urls", "deep link", "browser", "default app"),
                 icon = Res.drawable.ic_more_horiz,
@@ -451,7 +464,7 @@ private fun otherSettingsEntries(
             SettingsSearchEntry(
                 id = "other:webview-backend",
                 title = "WebView backend",
-                subtitle = "Choose the browser engine used for extension login and web tasks",
+                subtitle = "Browser engine for logins & web tasks",
                 breadcrumb = "Other · System",
                 keywords = listOf("browser", "webview", "login", "engine"),
                 icon = Res.drawable.ic_more_horiz,
@@ -463,7 +476,7 @@ private fun otherSettingsEntries(
         SettingsSearchEntry(
             id = "other:clear-feed-cache",
             title = "Clear feed cache",
-            subtitle = "Remove cached home, library, and media detail entries",
+            subtitle = "Wipe cached home & library pages",
             breadcrumb = "Other · Storage & cache",
             keywords = listOf("storage", "cache", "clear", "feed", "disk"),
             icon = Res.drawable.ic_more_horiz,
@@ -474,7 +487,7 @@ private fun otherSettingsEntries(
         SettingsSearchEntry(
             id = "other:clear-lyrics-cache",
             title = "Clear lyrics cache",
-            subtitle = "Remove locally cached synced and plain lyrics",
+            subtitle = "Wipe saved lyrics",
             breadcrumb = "Other · Storage & cache",
             keywords = listOf("storage", "cache", "clear", "lyrics"),
             icon = Res.drawable.ic_more_horiz,
@@ -485,7 +498,7 @@ private fun otherSettingsEntries(
         SettingsSearchEntry(
             id = "other:clear-search-history",
             title = "Clear search history",
-            subtitle = "Delete saved search queries",
+            subtitle = "Wipe past searches",
             breadcrumb = "Other · Storage & cache",
             keywords = listOf("privacy", "recent", "queries", "history", "clear"),
             icon = Res.drawable.ic_more_horiz,
@@ -496,7 +509,7 @@ private fun otherSettingsEntries(
         SettingsSearchEntry(
             id = "other:clear-listening-history",
             title = "Clear listening history",
-            subtitle = "Remove locally recorded plays and track statistics",
+            subtitle = "Wipe local plays & stats",
             breadcrumb = "Other · Storage & cache",
             keywords = listOf("plays", "stats", "scrobble", "history", "clear"),
             icon = Res.drawable.ic_more_horiz,
@@ -507,7 +520,7 @@ private fun otherSettingsEntries(
         SettingsSearchEntry(
             id = "other:crash-logs",
             title = "Crash logs",
-            subtitle = "Browse, filter, delete, or export app and extension crashes as ZIP",
+            subtitle = "Inspect or export crashes",
             breadcrumb = "Other · Diagnostics",
             keywords = listOf("crash", "crashes", "logs", "error", "errors", "bug", "export", "zip", "diagnostics", "stacktrace"),
             icon = Res.drawable.ic_error,
@@ -517,10 +530,10 @@ private fun otherSettingsEntries(
     add(
         SettingsSearchEntry(
             id = "other:export",
-            title = "Export app settings",
-            subtitle = "Save theme and playback preferences to JSON",
+            title = "Export settings",
+            subtitle = "Save to JSON",
             breadcrumb = "Other · Backup",
-            keywords = listOf("backup", "save", "json", "file", "export"),
+            keywords = listOf("export app settings", "backup", "save", "json", "file", "export"),
             icon = Res.drawable.ic_more_horiz,
             target = SettingsSearchTarget.Section(AppSettingsSection.Other, "other-export"),
         ),
@@ -528,10 +541,10 @@ private fun otherSettingsEntries(
     add(
         SettingsSearchEntry(
             id = "other:import",
-            title = "Import app settings",
-            subtitle = "Restore preferences from a saved JSON file",
+            title = "Import settings",
+            subtitle = "Load from JSON",
             breadcrumb = "Other · Backup",
-            keywords = listOf("restore", "load", "json", "file", "backup"),
+            keywords = listOf("import app settings", "restore", "load", "json", "file", "backup"),
             icon = Res.drawable.ic_more_horiz,
             target = SettingsSearchTarget.Section(AppSettingsSection.Other, "other-import"),
         ),
@@ -540,7 +553,7 @@ private fun otherSettingsEntries(
         SettingsSearchEntry(
             id = "other:reset",
             title = "Reset settings",
-            subtitle = "Restore all app settings to their defaults",
+            subtitle = "Nuke it back to defaults",
             breadcrumb = "Other · Backup",
             keywords = listOf("defaults", "factory", "reset", "wipe"),
             icon = Res.drawable.ic_more_horiz,
@@ -567,23 +580,12 @@ private fun extensionSearchEntries(extension: ManagedExtension): List<SettingsSe
             target = SettingsSearchTarget.Extension(extension.id),
         ),
     )
-    if (extension.customSettingsUi != null) {
-        add(
-            SettingsSearchEntry(
-                id = "ext-custom:${extension.id}",
-                title = "${extension.name} configuration",
-                subtitle = "Open custom settings for ${extension.name}",
-                breadcrumb = "${extension.name} · Extension settings",
-                keywords = listOf(extension.name, extension.id, "folders", "configure", "manage"),
-                extension = extension,
-                target = SettingsSearchTarget.Extension(extension.id, "detail-custom-settings-ui"),
-            ),
-        )
-    }
     collectSchemaEntries(
         extension = extension,
         items = extension.settingsSchema,
         categoryPath = null,
+        pageKeyPath = emptyList(),
+        pageTitle = null,
         seenKeys = hashMapOf(),
         out = this,
     )
@@ -593,34 +595,93 @@ private fun collectSchemaEntries(
     extension: ManagedExtension,
     items: List<SettingSchemaItem>,
     categoryPath: String?,
+    pageKeyPath: List<String>,
+    pageTitle: String?,
     seenKeys: MutableMap<String, Int>,
     out: MutableList<SettingsSearchEntry>,
 ) {
+    val breadcrumb = if (categoryPath.isNullOrBlank()) {
+        "${extension.name} · Settings"
+    } else {
+        "${extension.name} · $categoryPath"
+    }
+    val pathPrefix = if (pageKeyPath.isEmpty()) "" else "${pageKeyPath.joinToString("/")}:"
     for (item in items) {
         if (item is SettingSchemaItem.Category) {
             val nextPath = if (categoryPath.isNullOrBlank()) item.title else "$categoryPath · ${item.title}"
-            collectSchemaEntries(extension, item.items, nextPath, seenKeys, out)
+            collectSchemaEntries(
+                extension = extension,
+                items = item.items,
+                categoryPath = nextPath,
+                pageKeyPath = pageKeyPath,
+                pageTitle = pageTitle,
+                seenKeys = seenKeys,
+                out = out,
+            )
             continue
-        }
-        val breadcrumb = if (categoryPath.isNullOrBlank()) {
-            "${extension.name} · Settings"
-        } else {
-            "${extension.name} · $categoryPath"
         }
         val seen = seenKeys[item.key] ?: 0
         seenKeys[item.key] = seen + 1
         val uniqueSuffix = if (seen == 0) "" else "#dup$seen"
+        if (item is SettingSchemaItem.Page) {
+            val nextPagePath = pageKeyPath + item.key
+            val nextCategoryPath = if (categoryPath.isNullOrBlank()) item.title else "$categoryPath · ${item.title}"
+            out += SettingsSearchEntry(
+                id = "ext-page:${extension.id}:${nextPagePath.joinToString("/")}$uniqueSuffix",
+                title = item.title,
+                subtitle = item.summary?.takeIf(String::isNotBlank),
+                breadcrumb = breadcrumb,
+                keywords = schemaItemKeywords(extension, item, categoryPath),
+                extension = extension,
+                target = SettingsSearchTarget.Extension(
+                    extensionId = extension.id,
+                    targetKey = null,
+                    pageKeyPath = nextPagePath,
+                    pageTitle = item.title,
+                ),
+            )
+            collectSchemaEntries(
+                extension = extension,
+                items = item.items,
+                categoryPath = nextCategoryPath,
+                pageKeyPath = nextPagePath,
+                pageTitle = item.title,
+                seenKeys = hashMapOf(),
+                out = out,
+            )
+            continue
+        }
+        val displayTitle = item.title.takeIf(String::isNotBlank)
+            ?: item.summary?.takeIf(String::isNotBlank)
+            ?: humanizeSettingKey(item.key)
+        val displaySubtitle = if (item.title.isNotBlank()) {
+            item.summary?.takeIf(String::isNotBlank)
+        } else {
+            null
+        }
         out += SettingsSearchEntry(
-            id = "ext-setting:${extension.id}:${item.key}$uniqueSuffix",
-            title = item.title,
-            subtitle = item.summary?.takeIf(String::isNotBlank),
+            id = "ext-setting:${extension.id}:$pathPrefix${item.key}$uniqueSuffix",
+            title = displayTitle,
+            subtitle = displaySubtitle,
             breadcrumb = breadcrumb,
             keywords = schemaItemKeywords(extension, item, categoryPath),
             extension = extension,
-            target = SettingsSearchTarget.Extension(extension.id, "ext-setting-${item.key}$uniqueSuffix"),
+            target = SettingsSearchTarget.Extension(
+                extensionId = extension.id,
+                targetKey = "ext-setting-${item.key}$uniqueSuffix",
+                pageKeyPath = pageKeyPath,
+                pageTitle = pageTitle,
+            ),
         )
     }
 }
+
+private fun humanizeSettingKey(key: String): String =
+    key.replace('_', ' ')
+        .replace('-', ' ')
+        .trim()
+        .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        .ifEmpty { "Settings" }
 
 private fun schemaItemKeywords(
     extension: ManagedExtension,
@@ -635,11 +696,15 @@ private fun schemaItemKeywords(
         is SettingSchemaItem.Choice -> item.options.forEach { add(it.label) }
         is SettingSchemaItem.MultiChoice -> item.options.forEach { add(it.label) }
         is SettingSchemaItem.Text -> item.hint?.let { add(it) }
+        is SettingSchemaItem.Page -> item.items.forEach { child ->
+            if (child.title.isNotBlank()) add(child.title)
+        }
         is SettingSchemaItem.Switch,
         is SettingSchemaItem.Slider,
         is SettingSchemaItem.ExtensionPicker,
         is SettingSchemaItem.Action,
         is SettingSchemaItem.Category,
+        is SettingSchemaItem.Custom,
         -> Unit
     }
 }
@@ -687,7 +752,7 @@ private fun scoreSettingsEntry(
     // Prefer specific settings slightly over broad section shortcuts when scores tie on substring match.
     val isLeafSetting = when (val t = entry.target) {
         is SettingsSearchTarget.Section -> t.targetKey != null
-        is SettingsSearchTarget.Extension -> t.targetKey != null
+        is SettingsSearchTarget.Extension -> t.targetKey != null || t.pageKeyPath.isNotEmpty()
         is SettingsSearchTarget.CrashLogs -> true
         SettingsSearchTarget.ExtensionsList -> false
     }
@@ -711,7 +776,7 @@ internal fun SettingsSearchResultsContent(
     }
     val extensionsWithSettings = remember(installedExtensions) {
         installedExtensions
-            .filter { it.settingsSchema.isNotEmpty() || it.customSettingsUi != null }
+            .filter { it.settingsSchema.isNotEmpty() }
             .distinctBy { it.id }
     }
     val listState = rememberLazyListState()
@@ -725,7 +790,7 @@ internal fun SettingsSearchResultsContent(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "No settings matching \"$trimmed\"",
+                text = "Nothing for \"$trimmed\"",
                 style = typography.bodyMedium,
                 color = colorScheme.onSurfaceVariant,
             )

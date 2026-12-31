@@ -52,6 +52,7 @@ import dev.brahmkshatriya.webview.WebViewController
 import dev.brahmkshatriya.webview.WebViewProfile
 import dev.brahmkshatriya.webview.clearWebViewData
 import dev.brahmkshatriya.webview.collectState
+import dev.brahmkshatriya.webview.platformWebViewBackends
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
 import echo.client.generated.resources.ic_close
@@ -85,6 +86,7 @@ internal fun rememberExtensionWebViewController(
                 task = request.task,
                 extensionId = request.extensionId,
                 preferredBackendId = preferredBackendId,
+                providers = platformWebViewBackends(),
                 initialUrlOverride = null,
             )
         }

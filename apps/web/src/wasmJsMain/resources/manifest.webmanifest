@@ -10,13 +10,7 @@
       "action": ".",
       "accept": {
         "application/x-echo-extension": [
-          ".ewasm",
-          ".emjs",
-          ".eapk",
-          ".edex",
-          ".eso",
-          ".edll",
-          ".edylib"
+          ".ewasm"
         ]
       }
     },

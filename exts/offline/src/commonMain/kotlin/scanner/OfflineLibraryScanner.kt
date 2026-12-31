@@ -1,24 +1,29 @@
 package dev.brahmkshatriya.echo.offline.scanner
 
+import dev.brahmkshatriya.echo.models.EchoFileScanChunk
 import dev.brahmkshatriya.echo.offline.IndexedAlbum
 import dev.brahmkshatriya.echo.offline.IndexedArtist
 import dev.brahmkshatriya.echo.offline.IndexedTrack
 import dev.brahmkshatriya.echo.offline.MusicRoot
+import dev.brahmkshatriya.echo.offline.OfflineLibraryController
 import dev.brahmkshatriya.echo.offline.OfflineScanState
 import dev.brahmkshatriya.echo.offline.OfflineSettings
 import dev.brahmkshatriya.echo.offline.audio.AudioMetadata
 import dev.brahmkshatriya.echo.offline.audio.AudioMetadataParser
+import dev.brahmkshatriya.echo.offline.audio.RandomAccessSource
 import dev.brahmkshatriya.echo.offline.audio.fnv1a64Hex
 import dev.brahmkshatriya.echo.offline.normalizeSortKey
 import dev.brahmkshatriya.echo.offline.source.LocalMusicSource
 import dev.brahmkshatriya.echo.offline.source.ScannedFileEntry
-import dev.brahmkshatriya.echo.offline.source.ScannedFolderListing
 import dev.brahmkshatriya.echo.offline.source.pathWithoutExtension
+import dev.brahmkshatriya.echo.offline.source.scoreCoverFile
+import dev.brahmkshatriya.echo.offline.source.toScannedFileEntry
 import dev.brahmkshatriya.echo.offline.storage.OfflineCoverCache
 import dev.brahmkshatriya.echo.offline.storage.OfflineDatabase
 import dev.brahmkshatriya.echo.offline.storage.offlineNowMs
+import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,182 +34,598 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Incremental local library scanner.
+ * Incremental local library scanner backed by [LocalMusicSource] (`EchoFiles`).
  *
- * Compares `(rootId, relativePath)` against cached `(fileSize, mtimeMs)` so unchanged audio
- * files are never reopened, parses new/modified files using [AudioMetadataParser], caches
- * deduplicated embedded artwork in [OfflineCoverCache], and materializes albums & artists.
+ * Supports both non-blocking stepped scans (`startScanAsync` + `stepScanAsync` with bounded
+ * discovery/parse batches so NanoWasm RPCs stay fast and responsive) and full scans (`scanAll`).
  */
 class OfflineLibraryScanner(
     private val database: OfflineDatabase,
     private val coverCache: OfflineCoverCache,
     private val source: LocalMusicSource,
+    private val extraActiveCoverKeys: suspend () -> Set<String> = { emptySet() },
 ) {
+    private class PendingScanItem(
+        val root: MusicRoot,
+        val entry: ScannedFileEntry,
+        val sidecarLrc: ScannedFileEntry?,
+        val folderCover: ScannedFileEntry?,
+    )
+
+    private class RootDiscoveryAccumulator {
+        val audioFiles: MutableList<ScannedFileEntry> = mutableListOf()
+        val sidecarLyrics: LinkedHashMap<String, ScannedFileEntry> = linkedMapOf()
+        val folderCovers: LinkedHashMap<String, Pair<Int, ScannedFileEntry>> = linkedMapOf()
+
+        fun addChunk(chunk: EchoFileScanChunk) {
+            for (raw in chunk.files) {
+                audioFiles += raw.toScannedFileEntry()
+            }
+            for (raw in chunk.lyricFiles) {
+                val entry = raw.toScannedFileEntry()
+                sidecarLyrics[pathWithoutExtension(entry.relativePath).lowercase()] = entry
+            }
+            for (raw in chunk.coverFiles) {
+                val entry = raw.toScannedFileEntry()
+                val score = scoreCoverFile(entry.fileName)
+                val dirKey = entry.parentRelativeDir.lowercase()
+                val existing = folderCovers[dirKey]
+                if (existing == null || score > existing.first) {
+                    folderCovers[dirKey] = score to entry
+                }
+            }
+        }
+    }
+
+    private class ActiveScanSession(
+        val settings: OfflineSettings,
+        val forceReparse: Boolean,
+        val startedAt: Long,
+        val roots: List<MusicRoot>,
+        val rootsById: Map<String, MusicRoot>,
+        val existingById: Map<String, IndexedTrack>,
+        val existingCoverKeys: MutableSet<String>,
+        val folderKeywords: List<String>,
+        val normalizerConfig: CompiledNormalizerConfig,
+        val notifyEvenIfUnchanged: Boolean,
+        val wasResumedFromIncompleteScan: Boolean,
+        val dbParserVersion: Int,
+    ) {
+        val remainingRoots: ArrayDeque<MusicRoot> = ArrayDeque(roots)
+        var currentRoot: MusicRoot? = null
+        var currentSessionId: String? = null
+        val discoveredByRoot: LinkedHashMap<String, RootDiscoveryAccumulator> = linkedMapOf()
+        val keptTracks: LinkedHashMap<String, IndexedTrack> = linkedMapOf()
+        val upsertedTracks: MutableList<IndexedTrack> = mutableListOf()
+        val completedRootIds: HashSet<String> = hashSetOf()
+        val partialRootIds: HashSet<String> = hashSetOf()
+        val failedRootIds: HashSet<String> = hashSetOf()
+        val pendingQueue: ArrayDeque<PendingScanItem> = ArrayDeque()
+        var flushedAnyTracks: Boolean = false
+        var discoveryCompleted: Boolean = false
+        var totalDiscovered: Int = 0
+        var processed: Int = 0
+    }
+
+    data class ScanStepResult(
+        val completed: Boolean,
+        val catalogChanged: Boolean,
+        val notifyEvenIfUnchanged: Boolean,
+    )
+
     private val scanLock = Mutex()
     private val _state = MutableStateFlow(OfflineScanState())
     val state: StateFlow<OfflineScanState> = _state.asStateFlow()
 
+    private var activeSession: ActiveScanSession? = null
+
+    val hasActiveScan: Boolean
+        get() = activeSession != null
+
     /** Serializes root mutations with active scans so deletions cannot race with catalog writes. */
-    suspend fun <T> withExclusiveLock(block: suspend () -> T): T = scanLock.withLock { block() }
+    suspend fun <T> withExclusiveLock(block: suspend () -> T): T = scanLock.withLock {
+        activeSession?.let { old ->
+            closeCurrentRootSessionLocked(old)
+            activeSession = null
+        }
+        if (_state.value.isScanning) {
+            _state.value = _state.value.copy(isScanning = false)
+        }
+        block()
+    }
+
+    /** Flushes any buffered newly-parsed tracks to persistent storage without ending the scan. */
+    suspend fun flushPendingUpserts() = scanLock.withLock {
+        val session = activeSession ?: return@withLock
+        if (session.upsertedTracks.isNotEmpty()) {
+            database.upsertScannedTracks(session.upsertedTracks.toList())
+            session.upsertedTracks.clear()
+            session.flushedAnyTracks = true
+        }
+    }
 
     /**
-     * Scans all accessible enabled roots incrementally.
+     * Initiates an incremental scan session across all enabled roots.
+     * Returns `true` if a scan session is active and needs stepping via [stepScanAsync],
+     * or `false` if the scan completed immediately (e.g. zero enabled roots).
+     */
+    suspend fun startScanAsync(
+        settings: OfflineSettings,
+        forceReparse: Boolean = false,
+        notifyEvenIfUnchanged: Boolean = true,
+        onScanStarted: suspend () -> Unit = {},
+        onProgress: suspend (OfflineScanState) -> Unit = {},
+    ): Boolean = scanLock.withLock {
+        startScanLocked(settings, forceReparse, notifyEvenIfUnchanged, onScanStarted, onProgress)
+    }
+
+    /**
+     * Advances an active scan by polling host file chunks or parsing at most [maxFilesPerStep]
+     * new/modified files so each host→guest RPC completes quickly.
+     */
+    suspend fun stepScanAsync(
+        maxFilesPerStep: Int = DEFAULT_STEP_PARSE_LIMIT,
+        onProgress: suspend (OfflineScanState) -> Unit = {},
+    ): ScanStepResult = scanLock.withLock {
+        stepScanLocked(maxFilesPerStep, onProgress)
+    }
+
+    /**
+     * Scans all accessible enabled roots incrementally until complete.
      * Returns `true` if the catalog changed.
      */
     suspend fun scanAll(
         settings: OfflineSettings,
         forceReparse: Boolean = false,
         onScanStarted: suspend () -> Unit = {},
-    ): Boolean = withContext(Dispatchers.Default) {
-        scanLock.withLock {
-            runScanLocked(settings, forceReparse, onScanStarted)
+        onProgress: suspend (OfflineScanState) -> Unit = {},
+    ): Boolean {
+        val started = startScanAsync(
+            settings = settings,
+            forceReparse = forceReparse,
+            notifyEvenIfUnchanged = true,
+            onScanStarted = onScanStarted,
+            onProgress = onProgress,
+        )
+        if (!started) return false
+
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val step = stepScanAsync(maxFilesPerStep = DEFAULT_STEP_PARSE_LIMIT, onProgress = onProgress)
+            if (step.completed) return step.catalogChanged
         }
     }
 
-    private suspend fun runScanLocked(
+    private suspend fun startScanLocked(
         settings: OfflineSettings,
         forceReparse: Boolean,
+        notifyEvenIfUnchanged: Boolean,
         onScanStarted: suspend () -> Unit,
+        onProgress: suspend (OfflineScanState) -> Unit,
     ): Boolean {
+        activeSession?.let { previous ->
+            closeCurrentRootSessionLocked(previous)
+            activeSession = null
+        }
         val startedAt = offlineNowMs()
         val roots = database.listRoots().filter { it.enabled }
         if (roots.isEmpty()) {
-            val existing = database.loadAllTracks()
-            if (existing.isNotEmpty()) {
-                database.replaceIndexedCatalog(
-                    upsertedTracks = emptyList(),
-                    removedTrackIds = existing.map { it.id },
-                    albums = emptyList(),
-                    artists = emptyList(),
-                )
-            }
-            _state.value = OfflineScanState(lastCompletedAtMs = offlineNowMs())
-            return existing.isNotEmpty()
+            handleEmptyRootsLocked(onProgress)
+            return false
         }
 
-        _state.value = OfflineScanState(isScanning = true, currentRootLabel = roots.first().label)
-        try {
-            onScanStarted()
-            val existingById = database.loadAllTracks().associateBy { it.id }
-            val existingCoverKeys = coverCache.listExistingKeys()
-            val folderKeywords = parseFolderKeywords(settings)
-            val normalizerConfig = OfflineMetadataNormalizer.compileConfig(settings)
-            val keptTracks = linkedMapOf<String, IndexedTrack>()
-            val upsertedTracks = mutableListOf<IndexedTrack>()
-            val scannedRootIds = hashSetOf<String>()
-            var totalDiscovered = 0
-            var processed = 0
+        val wasResumed = database.getMeta(KEY_SCAN_IN_PROGRESS) == "1"
+        val dbParserVersion = database.getMeta(OfflineLibraryController.KEY_PARSER_VERSION)?.toIntOrNull() ?: 0
+        database.putMeta(KEY_SCAN_IN_PROGRESS, "1")
 
-            for (root in roots) {
-                currentCoroutineContext().ensureActive()
-                if (!source.hasReadAccess(root)) continue
-                scannedRootIds += root.id
-                _state.value = _state.value.copy(currentRootLabel = root.label)
-                val listing = source.scanRoot(
-                    root = root,
-                    ignoreNomedia = settings.ignoreNomedia,
-                    onDiscovered = { count ->
-                        _state.value = _state.value.copy(totalFiles = totalDiscovered + count)
-                    },
-                )
-                totalDiscovered += listing.audioFiles.size
-                _state.value = _state.value.copy(totalFiles = totalDiscovered)
+        val existingById = database.loadTracksById()
+        val existingCoverKeys = coverCache.listExistingKeys().toHashSet()
+        activeSession = ActiveScanSession(
+            settings = settings,
+            forceReparse = forceReparse,
+            startedAt = startedAt,
+            roots = roots,
+            rootsById = roots.associateBy { it.id },
+            existingById = existingById,
+            existingCoverKeys = existingCoverKeys,
+            folderKeywords = parseFolderKeywords(settings),
+            normalizerConfig = OfflineMetadataNormalizer.compileConfig(settings),
+            notifyEvenIfUnchanged = notifyEvenIfUnchanged,
+            wasResumedFromIncompleteScan = wasResumed,
+            dbParserVersion = dbParserVersion,
+        )
+        _state.value = OfflineScanState(
+            isScanning = true,
+            discoveredFiles = 0,
+            currentRootLabel = roots.first().label,
+            totalFiles = 0,
+        )
+        onScanStarted()
+        onProgress(_state.value)
+        return true
+    }
 
-                for (entry in listing.audioFiles) {
-                    if (processed % 32 == 0) currentCoroutineContext().ensureActive()
-                    processScannedEntry(
-                        root = root,
-                        entry = entry,
-                        listing = listing,
-                        existingById = existingById,
-                        existingCoverKeys = existingCoverKeys,
-                        folderKeywords = folderKeywords,
-                        settings = settings,
-                        forceReparse = forceReparse,
-                        normalizerConfig = normalizerConfig,
-                        startedAt = startedAt,
-                        keptTracks = keptTracks,
-                        upsertedTracks = upsertedTracks,
-                    )
-                    processed++
-                    if (processed % 12 == 0 || processed == totalDiscovered) {
-                        _state.value = _state.value.copy(scannedFiles = processed)
-                    }
-                }
-            }
-
-            // Preserve tracks belonging to temporarily inaccessible roots (e.g. Web FSAA awaiting reconnect)
-            for ([id, track] in existingById) {
-                if (track.rootId !in scannedRootIds && roots.any { it.id == track.rootId }) {
-                    if (id !in keptTracks) keptTracks[id] = track
-                }
-            }
-
-            val removedIds = existingById.keys.filter { it !in keptTracks.keys }
-            val validUpserts = upsertedTracks.filter { it.id in keptTracks }
-            val catalogChanged = validUpserts.isNotEmpty() || removedIds.isNotEmpty() || forceReparse
-            if (catalogChanged) {
-                val (albums, artists) = materializeAggregates(keptTracks.values.toList())
-                database.replaceIndexedCatalog(
-                    upsertedTracks = validUpserts,
-                    removedTrackIds = removedIds,
-                    albums = albums,
-                    artists = artists,
-                )
-            }
-            val completedAt = offlineNowMs()
-            for (rootId in scannedRootIds) {
-                database.updateRootScanTimestamp(rootId, completedAt)
-            }
-            _state.value = OfflineScanState(
-                isScanning = false,
-                scannedFiles = processed,
-                totalFiles = totalDiscovered,
-                lastCompletedAtMs = completedAt,
+    private suspend fun handleEmptyRootsLocked(
+        onProgress: suspend (OfflineScanState) -> Unit,
+    ): Boolean {
+        activeSession = null
+        val existing = database.loadAllTracks()
+        if (existing.isNotEmpty()) {
+            database.replaceIndexedCatalog(
+                upsertedTracks = emptyList(),
+                removedTrackIds = existing.map { it.id },
+                albums = emptyList(),
+                artists = emptyList(),
             )
-            return catalogChanged
+            val activeCoverKeys = extraActiveCoverKeys()
+            runCatchingNonCancellation { coverCache.pruneOrphans(activeCoverKeys) }
+        }
+        database.putMeta(KEY_SCAN_IN_PROGRESS, "0")
+        _state.value = OfflineScanState(lastCompletedAtMs = offlineNowMs())
+        onProgress(_state.value)
+        return existing.isNotEmpty()
+    }
+
+    private suspend fun stepScanLocked(
+        maxFilesPerStep: Int,
+        onProgress: suspend (OfflineScanState) -> Unit,
+    ): ScanStepResult {
+        val session = activeSession ?: return ScanStepResult(
+            completed = false,
+            catalogChanged = false,
+            notifyEvenIfUnchanged = false,
+        )
+        return try {
+            if (!session.discoveryCompleted) {
+                val ready = advanceDiscoveryStepLocked(session, onProgress)
+                if (!ready || session.totalDiscovered > 0) {
+                    return ScanStepResult(
+                        completed = false,
+                        catalogChanged = false,
+                        notifyEvenIfUnchanged = session.notifyEvenIfUnchanged,
+                    )
+                }
+            }
+            processSessionBatchLocked(session, maxFilesPerStep, onProgress)
         } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                flushBufferedUpsertsBestEffort(session)
+                closeCurrentRootSessionLocked(session)
+            }
+            activeSession = null
             _state.value = _state.value.copy(isScanning = false)
+            onProgress(_state.value)
             throw cancelled
         } catch (error: Throwable) {
+            flushBufferedUpsertsBestEffort(session)
+            closeCurrentRootSessionLocked(session)
+            activeSession = null
             _state.value = _state.value.copy(
                 isScanning = false,
                 lastError = error.message ?: "Scan failed",
             )
-            return false
+            onProgress(_state.value)
+            ScanStepResult(
+                completed = true,
+                catalogChanged = false,
+                notifyEvenIfUnchanged = session.notifyEvenIfUnchanged,
+            )
         }
     }
 
+    private suspend fun advanceDiscoveryStepLocked(
+        session: ActiveScanSession,
+        onProgress: suspend (OfflineScanState) -> Unit,
+    ): Boolean {
+        val stepStartMs = offlineNowMs()
+        var chunksPolled = 0
+        while (chunksPolled < MAX_DISCOVERY_CHUNKS_PER_STEP) {
+            currentCoroutineContext().ensureActive()
+            if (chunksPolled > 0 && offlineNowMs() - stepStartMs >= MAX_DISCOVERY_STEP_MS) break
+            if (session.currentSessionId == null && !openNextRootSessionLocked(session)) {
+                finishDiscoveryLocked(session, onProgress)
+                return true
+            }
+            val root = session.currentRoot ?: continue
+            val sid = session.currentSessionId ?: continue
+            pollSingleDiscoveryChunkLocked(session, root, sid)
+            chunksPolled++
+            val nextState = _state.value.copy(
+                isScanning = true,
+                discoveredFiles = session.totalDiscovered,
+                currentRootLabel = root.label,
+                totalFiles = 0,
+            )
+            _state.value = nextState
+            onProgress(nextState)
+        }
+        return false
+    }
+
+    private suspend fun openNextRootSessionLocked(session: ActiveScanSession): Boolean {
+        while (session.remainingRoots.isNotEmpty()) {
+            val nextRoot = session.remainingRoots.removeFirst()
+            val sid = try {
+                source.startScan(nextRoot, ignoreNomedia = session.settings.ignoreNomedia)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                session.failedRootIds += nextRoot.id
+                continue
+            }
+            session.currentRoot = nextRoot
+            session.currentSessionId = sid
+            return true
+        }
+        return false
+    }
+
+    private suspend fun pollSingleDiscoveryChunkLocked(
+        session: ActiveScanSession,
+        root: MusicRoot,
+        sid: String,
+    ) {
+        val chunk = try {
+            source.pollScanChunk(sid, maxEntries = SCAN_CHUNK_LIMIT)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            markRootIncompleteOrFailed(session, root.id)
+            closeCurrentRootSessionLocked(session)
+            return
+        }
+        val acc = session.discoveredByRoot.getOrPut(root.id) { RootDiscoveryAccumulator() }
+        acc.addChunk(chunk)
+        session.totalDiscovered += chunk.files.size
+        when {
+            !chunk.rootError.isNullOrBlank() -> {
+                markRootIncompleteOrFailed(session, root.id)
+                closeCurrentRootSessionLocked(session)
+            }
+            chunk.done -> {
+                session.completedRootIds += root.id
+                closeCurrentRootSessionLocked(session)
+            }
+        }
+    }
+
+    private fun markRootIncompleteOrFailed(session: ActiveScanSession, rootId: String) {
+        val acc = session.discoveredByRoot[rootId]
+        if (acc != null && acc.audioFiles.isNotEmpty()) {
+            session.partialRootIds += rootId
+        } else {
+            session.failedRootIds += rootId
+        }
+    }
+
+    private suspend fun closeCurrentRootSessionLocked(session: ActiveScanSession) {
+        val sid = session.currentSessionId
+        session.currentSessionId = null
+        session.currentRoot = null
+        if (sid != null) {
+            source.finishScan(sid)
+        }
+    }
+
+    private suspend fun finishDiscoveryLocked(
+        session: ActiveScanSession,
+        onProgress: suspend (OfflineScanState) -> Unit,
+    ) {
+        for ([rootId, acc] in session.discoveredByRoot) {
+            val root = session.rootsById[rootId] ?: continue
+            for (entry in acc.audioFiles) {
+                val lrc = acc.sidecarLyrics[pathWithoutExtension(entry.relativePath).lowercase()]
+                val cover = acc.folderCovers[entry.parentRelativeDir.lowercase()]?.second
+                session.pendingQueue.addLast(PendingScanItem(root, entry, lrc, cover))
+            }
+        }
+        session.discoveredByRoot.clear()
+        session.totalDiscovered = session.pendingQueue.size
+        session.discoveryCompleted = true
+        val discoveredState = _state.value.copy(
+            isScanning = true,
+            discoveredFiles = session.totalDiscovered,
+            totalFiles = session.totalDiscovered,
+            currentFileName = session.pendingQueue.firstOrNull()?.entry?.fileName,
+        )
+        _state.value = discoveredState
+        onProgress(discoveredState)
+    }
+
+    private suspend fun flushBufferedUpsertsBestEffort(session: ActiveScanSession) {
+        if (session.upsertedTracks.isEmpty()) return
+        runCatchingNonCancellation {
+            database.upsertScannedTracks(session.upsertedTracks.toList())
+            session.upsertedTracks.clear()
+            session.flushedAnyTracks = true
+        }
+    }
+
+    private suspend fun processSessionBatchLocked(
+        session: ActiveScanSession,
+        maxFilesPerStep: Int,
+        onProgress: suspend (OfflineScanState) -> Unit,
+    ): ScanStepResult {
+        val parseBudget = maxFilesPerStep.coerceAtLeast(1)
+        val checkBudget = parseBudget * 8
+        val stepStartMs = offlineNowMs()
+        var parsedInStep = 0
+        var checkedInStep = 0
+        var lastRootLabel = _state.value.currentRootLabel
+        var lastFileName = _state.value.currentFileName
+
+        while (parsedInStep < parseBudget && checkedInStep < checkBudget) {
+            if (session.pendingQueue.isEmpty()) break
+            if (checkedInStep > 0 && offlineNowMs() - stepStartMs >= MAX_STEP_DURATION_MS) break
+            if (checkedInStep % 8 == 0) currentCoroutineContext().ensureActive()
+            val item = session.pendingQueue.removeFirst()
+            lastRootLabel = item.root.label
+            lastFileName = item.entry.fileName
+            val didParse = processScannedEntry(
+                root = item.root,
+                entry = item.entry,
+                lrcEntry = item.sidecarLrc,
+                folderCover = item.folderCover,
+                existingById = session.existingById,
+                existingCoverKeys = session.existingCoverKeys,
+                folderKeywords = session.folderKeywords,
+                settings = session.settings,
+                forceReparse = session.forceReparse,
+                dbParserVersion = session.dbParserVersion,
+                normalizerConfig = session.normalizerConfig,
+                startedAt = session.startedAt,
+                keptTracks = session.keptTracks,
+                upsertedTracks = session.upsertedTracks,
+            )
+            if (didParse) parsedInStep++
+            checkedInStep++
+            session.processed++
+        }
+
+        if (session.pendingQueue.isNotEmpty()) {
+            if (session.upsertedTracks.size >= FLUSH_TRACK_BATCH_SIZE) {
+                database.upsertScannedTracks(session.upsertedTracks.toList())
+                session.upsertedTracks.clear()
+                session.flushedAnyTracks = true
+            }
+            val next = _state.value.copy(
+                isScanning = true,
+                discoveredFiles = session.totalDiscovered,
+                scannedFiles = session.processed,
+                totalFiles = session.totalDiscovered,
+                indexedTracks = session.keptTracks.size,
+                currentRootLabel = lastRootLabel,
+                currentFileName = lastFileName,
+            )
+            _state.value = next
+            onProgress(next)
+            return ScanStepResult(
+                completed = false,
+                catalogChanged = false,
+                notifyEvenIfUnchanged = session.notifyEvenIfUnchanged,
+            )
+        }
+
+        val catalogChanged = finalizeScanLocked(session, onProgress)
+        return ScanStepResult(
+            completed = true,
+            catalogChanged = catalogChanged,
+            notifyEvenIfUnchanged = session.notifyEvenIfUnchanged,
+        )
+    }
+
+    private suspend fun finalizeScanLocked(
+        session: ActiveScanSession,
+        onProgress: suspend (OfflineScanState) -> Unit,
+    ): Boolean {
+        val enabledRootIds = session.roots.mapTo(hashSetOf()) { it.id }
+        // Only prune missing files for enabled roots that walked completely with zero errors (E3).
+        val prunableRootIds = session.completedRootIds - session.partialRootIds - session.failedRootIds
+
+        for ([id, track] in session.existingById) {
+            val isUnprunableEnabledRoot = track.rootId in enabledRootIds && track.rootId !in prunableRootIds
+            if (isUnprunableEnabledRoot && id !in session.keptTracks) {
+                session.keptTracks[id] = track
+            }
+        }
+        val removedIds = session.existingById.keys.filter { it !in session.keptTracks.keys }
+        val validUpserts = session.upsertedTracks.filter { it.id in session.keptTracks }
+        val hasAnyAlbum = session.keptTracks.values.any { it.albumId != null }
+        val hasAnyArtist = session.keptTracks.values.any { it.artists.isNotEmpty() || it.albumArtists.isNotEmpty() }
+        val missingAggregates = (hasAnyAlbum && database.albumCount() == 0L) ||
+            (hasAnyArtist && database.artistCount() == 0L)
+        val catalogChanged = validUpserts.isNotEmpty() ||
+            session.flushedAnyTracks ||
+            removedIds.isNotEmpty() ||
+            session.forceReparse ||
+            session.wasResumedFromIncompleteScan ||
+            missingAggregates
+
+        if (catalogChanged) {
+            val (albums, artists) = materializeAggregates(session.keptTracks.values.toList())
+            database.replaceIndexedCatalog(
+                upsertedTracks = validUpserts,
+                removedTrackIds = removedIds,
+                albums = albums,
+                artists = artists,
+            )
+        }
+        val completedAt = offlineNowMs()
+        for (rootId in prunableRootIds) {
+            database.updateRootScanTimestamp(rootId, completedAt)
+        }
+        val allRootsClean = session.failedRootIds.isEmpty() &&
+            session.partialRootIds.isEmpty() &&
+            prunableRootIds.containsAll(enabledRootIds)
+        if (allRootsClean) {
+            pruneOrphanCoversLocked(session.keptTracks.values)
+        }
+        database.putMeta(KEY_SCAN_IN_PROGRESS, "0")
+        closeCurrentRootSessionLocked(session)
+        activeSession = null
+        val scanError = if (session.failedRootIds.isNotEmpty()) {
+            val count = session.failedRootIds.size
+            if (count == 1) "Could not read 1 music folder" else "Could not read $count music folders"
+        } else {
+            null
+        }
+        _state.value = OfflineScanState(
+            isScanning = false,
+            discoveredFiles = session.totalDiscovered,
+            scannedFiles = session.processed,
+            totalFiles = session.totalDiscovered,
+            indexedTracks = session.keptTracks.size,
+            lastCompletedAtMs = completedAt,
+            lastError = scanError,
+        )
+        onProgress(_state.value)
+        return catalogChanged
+    }
+
+    private suspend fun pruneOrphanCoversLocked(keptTracks: Collection<IndexedTrack>) {
+        val activeCoverKeys = hashSetOf<String>()
+        for (track in keptTracks) {
+            track.coverKey?.let { activeCoverKeys += it }
+        }
+        activeCoverKeys.addAll(extraActiveCoverKeys())
+        runCatchingNonCancellation { coverCache.pruneOrphans(activeCoverKeys) }
+    }
+
+    /** Returns `true` when the file was opened and parsed (versus fast-path reused). */
     private suspend fun processScannedEntry(
         root: MusicRoot,
         entry: ScannedFileEntry,
-        listing: ScannedFolderListing,
+        lrcEntry: ScannedFileEntry?,
+        folderCover: ScannedFileEntry?,
         existingById: Map<String, IndexedTrack>,
-        existingCoverKeys: Set<String>,
+        existingCoverKeys: MutableSet<String>,
         folderKeywords: List<String>,
         settings: OfflineSettings,
         forceReparse: Boolean,
+        dbParserVersion: Int,
         normalizerConfig: CompiledNormalizerConfig,
         startedAt: Long,
         keptTracks: MutableMap<String, IndexedTrack>,
         upsertedTracks: MutableList<IndexedTrack>,
-    ) {
+    ): Boolean {
         val folderPath = buildFolderPath(root, entry.parentRelativeDir)
-        if (isExcludedFolder(folderPath, settings, folderKeywords)) return
+        if (isExcludedFolder(folderPath, settings, folderKeywords)) return false
 
         val trackId = stableTrackId(root.id, entry.relativePath)
-        val lrcEntry = listing.sidecarLyrics[pathWithoutExtension(entry.relativePath).lowercase()]
-        val folderCover = listing.folderCovers[entry.parentRelativeDir.lowercase()]
         val existing = existingById[trackId]
 
         val reusableExisting = existing?.takeIf {
+            val effectiveVersion = if (it.parserVersion > 0) it.parserVersion else dbParserVersion
             !forceReparse &&
+                effectiveVersion >= OfflineMetadataNormalizer.METADATA_PARSER_VERSION &&
                 it.fileSize == entry.sizeBytes &&
                 it.mtimeMs == entry.mtimeMs &&
                 (it.coverKey == null || it.coverKey in existingCoverKeys)
         }
 
+        val didParse: Boolean
         val track = if (reusableExisting != null) {
+            didParse = false
             val updated = reusableExisting.copy(
                 playUri = entry.playUri,
                 folderPath = folderPath,
@@ -217,6 +638,7 @@ class OfflineLibraryScanner(
             }
             updated
         } else {
+            didParse = true
             val parsed = parseAudioEntry(
                 entry = entry,
                 folderPath = folderPath,
@@ -228,8 +650,11 @@ class OfflineLibraryScanner(
                 normalizerConfig = normalizerConfig,
                 nowMs = startedAt,
             )
-            if (parsed != null && passesDurationFilter(parsed, settings.minDurationSeconds)) {
-                upsertedTracks += parsed
+            if (parsed != null) {
+                parsed.coverKey?.let { existingCoverKeys += it }
+                if (passesDurationFilter(parsed, settings.minDurationSeconds)) {
+                    upsertedTracks += parsed
+                }
             }
             parsed
         }
@@ -237,6 +662,7 @@ class OfflineLibraryScanner(
         if (track != null && passesDurationFilter(track, settings.minDurationSeconds)) {
             keptTracks[track.id] = track
         }
+        return didParse
     }
 
     private suspend fun parseAudioEntry(
@@ -250,37 +676,7 @@ class OfflineLibraryScanner(
         normalizerConfig: CompiledNormalizerConfig,
         nowMs: Long,
     ): IndexedTrack? {
-        val randomAccess = try {
-            source.openRandomAccess(entry)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            println("[OfflineScanner] Failed to open '${entry.relativePath}': ${error.message ?: error::class.simpleName}")
-            return null
-        } ?: return null
-
-        val metadata: AudioMetadata
-        val coverKey: String?
-        try {
-            metadata = AudioMetadataParser.parse(
-                source = randomAccess,
-                fileName = entry.fileName,
-                mimeTypeHint = entry.mimeType,
-            )
-            coverKey = metadata.artwork?.let { ref ->
-                AudioMetadataParser.extractArtwork(randomAccess, ref)?.let { coverCache.putIfAbsent(it) }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            println("[OfflineScanner] Skipping corrupt file '${entry.relativePath}': ${error.message ?: error::class.simpleName}")
-            return null
-        } finally {
-            try {
-                randomAccess.close()
-            } catch (_: Throwable) {
-            }
-        }
+        val [metadata, coverKey] = parseMetadataAndCover(entry) ?: return null
 
         val normalized = OfflineMetadataNormalizer.normalizeTrack(
             rawTitle = metadata.title,
@@ -360,8 +756,53 @@ class OfflineLibraryScanner(
             origin = metadata.origin,
             addedAtMs = existingAddedAt ?: entry.mtimeMs.takeIf { it > 0L } ?: nowMs,
             searchText = searchText,
+            parserVersion = OfflineMetadataNormalizer.METADATA_PARSER_VERSION,
         )
     }
+
+    private suspend fun parseMetadataAndCover(entry: ScannedFileEntry): Pair<AudioMetadata, String?>? {
+        val randomAccess = try {
+            source.openRandomAccess(entry)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            println("[OfflineScanner] Failed to open '${entry.relativePath}': ${error.message ?: error::class.simpleName}")
+            return null
+        }
+        return try {
+            val metadata = AudioMetadataParser.parse(
+                source = randomAccess,
+                fileName = entry.fileName,
+                mimeTypeHint = entry.mimeType,
+            )
+            val coverKey = extractTrackCoverKey(entry, randomAccess, metadata)
+            metadata to coverKey
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            println("[OfflineScanner] Skipping corrupt file '${entry.relativePath}': ${error.message ?: error::class.simpleName}")
+            null
+        } finally {
+            try {
+                randomAccess.close()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private suspend fun extractTrackCoverKey(
+        entry: ScannedFileEntry,
+        randomAccess: RandomAccessSource,
+        metadata: AudioMetadata,
+    ): String? = extractArtworkToCache(
+        source = source,
+        coverCache = coverCache,
+        rootId = entry.rootId,
+        relativePath = entry.relativePath,
+        playUri = entry.playUri,
+        randomAccess = randomAccess,
+        metadata = metadata,
+    )
 
     private fun passesDurationFilter(track: IndexedTrack, minSeconds: Int): Boolean {
         if (minSeconds <= 0) return true
@@ -388,6 +829,77 @@ class OfflineLibraryScanner(
         .filter { it.isNotEmpty() }
 
     companion object {
+        const val KEY_SCAN_IN_PROGRESS: String = "offline_scan_in_progress"
+        private const val DEFAULT_STEP_PARSE_LIMIT = 8
+        private const val MAX_STEP_DURATION_MS = 350L
+        private const val MAX_DISCOVERY_STEP_MS = 250L
+        private const val MAX_DISCOVERY_CHUNKS_PER_STEP = 6
+        private const val FLUSH_TRACK_BATCH_SIZE = 40
+        private const val SCAN_CHUNK_LIMIT = 64
+
+        internal suspend fun extractEmbeddedCoverForTrack(
+            source: LocalMusicSource,
+            coverCache: OfflineCoverCache,
+            track: IndexedTrack,
+        ): String? {
+            val randomAccess = source.openRandomAccessByPath(
+                rootId = track.rootId,
+                relativePath = track.relativePath,
+                storedPlayUri = track.playUri,
+                parseOggGranule = false,
+            ) ?: return null
+            return try {
+                val metadata = AudioMetadataParser.parse(
+                    source = randomAccess,
+                    fileName = track.relativePath.substringAfterLast('/'),
+                    mimeTypeHint = track.mimeType,
+                )
+                extractArtworkToCache(
+                    source = source,
+                    coverCache = coverCache,
+                    rootId = track.rootId,
+                    relativePath = track.relativePath,
+                    playUri = track.playUri,
+                    randomAccess = randomAccess,
+                    metadata = metadata,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } finally {
+                try {
+                    randomAccess.close()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        private suspend fun extractArtworkToCache(
+            source: LocalMusicSource,
+            coverCache: OfflineCoverCache,
+            rootId: String,
+            relativePath: String,
+            playUri: String,
+            randomAccess: RandomAccessSource,
+            metadata: AudioMetadata,
+        ): String? {
+            val ref = metadata.artwork ?: return null
+            val extracted = if (ref.inlineBytes == null && source.isFilesAvailable) {
+                coverCache.extractFromFile(
+                    rootId = rootId,
+                    relativePath = relativePath,
+                    playUri = playUri,
+                    offset = ref.offset,
+                    length = ref.length,
+                    mimeTypeHint = ref.mimeType,
+                )
+            } else {
+                null
+            }
+            return extracted ?: AudioMetadataParser.extractArtwork(randomAccess, ref)?.let { coverCache.putIfAbsent(it) }
+        }
+
         fun stableTrackId(rootId: String, relativePath: String): String =
             "tr_${fnv1a64Hex("$rootId/$relativePath")}"
 

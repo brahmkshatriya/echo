@@ -1,6 +1,5 @@
 package dev.brahmkshatriya.echo.host
 
-import dev.brahmkshatriya.echo.dsl.EchoCredentials
 import dev.brahmkshatriya.echo.dsl.EchoExtensions
 import dev.brahmkshatriya.echo.dsl.EchoHostServices
 import dev.brahmkshatriya.echo.dsl.EchoLogger
@@ -139,12 +138,6 @@ class EchoLinkOpenerTest {
                     override suspend fun writeBytes(area: EchoStorage.StorageArea, path: String, bytes: ByteArray) = Unit
                     override suspend fun delete(area: EchoStorage.StorageArea, path: String): Boolean = false
                     override suspend fun list(area: EchoStorage.StorageArea, dir: String): List<String> = emptyList()
-                },
-                credentials = object : EchoCredentials {
-                    override suspend fun get(key: String): String? = null
-                    override suspend fun put(key: String, value: String) = Unit
-                    override suspend fun remove(key: String) = Unit
-                    override suspend fun bindHttpHeader(name: String, headerName: String, headerValue: String, allowedHosts: List<String>) = Unit
                 },
                 messages = object : EchoMessages {
                     override suspend fun show(text: String) = Unit

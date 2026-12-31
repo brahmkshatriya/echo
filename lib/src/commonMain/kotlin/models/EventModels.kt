@@ -8,34 +8,19 @@ import kotlinx.serialization.Serializable
 
 /**
  * Real-time event pushed from an extension to the Echo host, either inline via
- * [dev.brahmkshatriya.echo.dsl.EchoEventEmitter.emit] or through a streaming
- * [ExtensionEventReader][dev.brahmkshatriya.echo.models.ExtensionEventReader] registered with `eventStream { ... }`.
+ * [EchoEventEmitter.emit][dev.brahmkshatriya.echo.dsl.EchoEventEmitter.emit] or through a streaming
+ * [ExtensionEventReader] registered with `backgroundEvents { ... }`.
  *
- * ### Available event types
- * - [FeedInvalidated][dev.brahmkshatriya.echo.models.ExtensionEvent.FeedInvalidated]: tells Echo to refresh cached Home/Library/Playlist/Dynamic feeds
- * - [AuthStateChanged][dev.brahmkshatriya.echo.models.ExtensionEvent.AuthStateChanged]: signals session expiry, refresh, or required re-authentication
- * - [Progress][dev.brahmkshatriya.echo.models.ExtensionEvent.Progress]: incremental progress updates for long-running tasks (sync, scan, import)
- * - [LiveMetadata][dev.brahmkshatriya.echo.models.ExtensionEvent.LiveMetadata]: live stream / radio now-playing metadata changes
- * - [Custom][dev.brahmkshatriya.echo.models.ExtensionEvent.Custom]: extension-defined key-value event payload
+ * - [FeedInvalidated]: refreshes cached Home/Library/MediaItem/Dynamic feeds
+ * - [Progress]: reports incremental task progress (sync, scan, import)
+ * - [LiveMetadata]: updates live stream / radio now-playing metadata
+ * - [UiInvalidated]: refreshes mounted declarative UI surfaces (`ui`, `settings.custom`, `auth.customLogin`)
  *
- * ```kotlin
- * // Notify the host that library content changed:
- * events.emit(
- *     ExtensionEvent.FeedInvalidated(
- *         scope = ExtensionEvent.FeedInvalidated.Scope.Library,
- *     ),
- * )
+ * To request sign-in when a session expires, call [EchoAccounts.requestReauth][dev.brahmkshatriya.echo.dsl.EchoAccounts.requestReauth].
+ * See [EchoEventEmitter][dev.brahmkshatriya.echo.dsl.EchoEventEmitter] and [ExtensionEventReader] for examples.
  *
- * // Report sync progress:
- * events.emit(
- *     ExtensionEvent.Progress(
- *         operationId = "sync",
- *         label = "Syncing library",
- *         completed = 5,
- *         total = 10,
- *     ),
- * )
- * ```
+ * @see dev.brahmkshatriya.echo.dsl.EchoEventEmitter
+ * @see ExtensionEventReader
  */
 @Serializable
 public sealed interface ExtensionEvent {
@@ -59,26 +44,17 @@ public sealed interface ExtensionEvent {
             Home,
             /** Invalidate the Library feed (`feedId` ignored). */
             Library,
-            /** Invalidate a playlist feed (`feedId` should match the playlist ID when targeting a single playlist). */
-            Playlist,
+            /**
+             * Invalidate a [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] (`Track`, `Album`,
+             * `Artist`, `Playlist`, or `Radio`), reloading its open detail page, any feed displaying
+             * that item, and cached Library pages (`feedId` should match the item ID, or `null` for
+             * all media items).
+             */
+            MediaItem,
             /** Invalidate a dynamic [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] feed (`feedId` should match [FeedRef.id][dev.brahmkshatriya.echo.models.FeedRef.id]). */
             Dynamic,
         }
     }
-
-    /**
-     * Signals that an account session expired, refreshed, or changed externally.
-     *
-     * @property accountId Optional account identifier affected by the change.
-     * @property requiresReauth When `true`, prompts the host to request interactive sign-in.
-     * @property message Optional user-facing explanation.
-     */
-    @Serializable
-    public data class AuthStateChanged(
-        public val accountId: String? = null,
-        public val requiresReauth: Boolean = false,
-        public val message: String? = null,
-    ) : ExtensionEvent
 
     /**
      * Reports incremental progress for a long-running extension task (download, sync, scan, import).
@@ -118,15 +94,15 @@ public sealed interface ExtensionEvent {
     ) : ExtensionEvent
 
     /**
-     * Extension-defined structured event payload for provider-specific integrations.
+     * Signals that one or all declarative UI surfaces (`ui { ... }`) have fresh state and should
+     * be re-fetched by the host UI.
      *
-     * @property type Stable event type name.
-     * @property payload Arbitrary key-value fields.
+     * @property surfaceId Specific surface ID to refresh (e.g., [EchoUiSurfaceId.setting], [EchoUiSurfaceId.block], [EchoUiSurfaceId.screen], or [EchoUiSurfaceId.auth]), or
+     * `null` to refresh every mounted declarative surface for this extension.
      */
     @Serializable
-    public data class Custom(
-        public val type: String,
-        public val payload: Map<String, String> = emptyMap(),
+    public data class UiInvalidated(
+        public val surfaceId: String? = null,
     ) : ExtensionEvent
 }
 
@@ -141,26 +117,26 @@ public data class EmittedExtensionEvent(
 )
 
 /**
- * Pull-driven stream of [ExtensionEvent][dev.brahmkshatriya.echo.models.ExtensionEvent]s produced by an extension's `eventStream { ... }` block.
- *
- * Works uniformly across both in-process Native extensions and sandboxed Wasm extensions over
- * [dev.brahmkshatriya.echo.protocol.EchoWasmBridge].
+ * Pull-driven stream of [ExtensionEvent]s produced by an extension's `backgroundEvents { ... }`
+ * block (keeps the extension running once started, disabling idle hibernation).
  *
  * ```kotlin
- * class LiveRadioEvents(val api: MyApi) : ExtensionEventReader {
- *     override suspend fun next(): ExtensionEvent? {
- *         val now = api.nextLiveTrack() ?: return null
- *         return ExtensionEvent.LiveMetadata(
- *             title = now.title,
- *             subtitle = now.artist,
- *         )
+ * backgroundEvents {
+ *     var sent = false
+ *     object : ExtensionEventReader {
+ *         override suspend fun next(): ExtensionEvent? {
+ *             if (sent) return null
+ *             sent = true
+ *             return ExtensionEvent.LiveMetadata(title = "Live Show", subtitle = "DJ Nova")
+ *         }
+ *         override suspend fun close() {}
  *     }
- *
- *     override suspend fun close() = api.closeLiveFeed()
  * }
- *
- * eventStream { LiveRadioEvents(api) }
  * ```
+ *
+ * @see dev.brahmkshatriya.echo.dsl.EchoScope.backgroundEvents
+ * @see ExtensionEvent
+ * @see asFlow
  */
 public interface ExtensionEventReader {
     /** Returns the next [ExtensionEvent][dev.brahmkshatriya.echo.models.ExtensionEvent], or `null` when the stream ends. */

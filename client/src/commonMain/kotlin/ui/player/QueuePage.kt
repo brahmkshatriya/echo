@@ -1,6 +1,8 @@
 package dev.brahmkshatriya.echo.app.ui.player
 
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
+import dev.brahmkshatriya.echo.app.ui.feed.rememberResolvedCustomImage
+import dev.brahmkshatriya.echo.models.ImageSource
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -328,6 +331,7 @@ fun QueuePage(
         listState = listState,
         hideWhenCompact = compactWindow,
         canScrollExtra = { !currentDragActive },
+        persistKey = "queue",
     )
     val listCoordinates = remember { QueueCoordinates() }
     val currentListCoordinates = remember { { listCoordinates.value } }
@@ -419,6 +423,7 @@ fun QueuePage(
             if (!embedded) QueueTopBar(
                 topPadding = safeDrawing.calculateTopPadding(),
                 songsCount = entriesInOrder.size,
+                hasMorePages = queueGroups.any { it.hasMorePages },
                 queuesCount = queueGroups.size,
                 clearEnabled = interactive && queueGroups.isNotEmpty(),
                 compactWindow = compactWindow,
@@ -498,6 +503,7 @@ fun QueuePage(
 private fun QueueTopBar(
     topPadding: Dp,
     songsCount: Int,
+    hasMorePages: Boolean,
     queuesCount: Int,
     clearEnabled: Boolean,
     compactWindow: Boolean,
@@ -505,10 +511,11 @@ private fun QueueTopBar(
     isContentScrolling: () -> Boolean,
     onClearAll: () -> Unit,
 ) {
+    val queuesLabel = if (queuesCount == 1) "1 queue" else "$queuesCount queues"
     ScaledTopAppBar(
         modifier = Modifier.padding(top = topPadding),
         title = "Queue",
-        subtitle = "$songsCount songs · $queuesCount queues",
+        subtitle = "${formatQueueSongCount(songsCount, hasMorePages)} · $queuesLabel",
         actions = {
             IconButton(enabled = clearEnabled, onClick = onClearAll) {
                 Icon(
@@ -635,17 +642,17 @@ private fun QueueScaffoldBody(
                 )
             }
         }
-        if (interactive && (listState.canScrollBackward || listState.canScrollForward)) {
-            FastScrollbar(
-                modifier = Modifier.align(Alignment.TopEnd)
-                    .fillMaxHeight()
-                    .padding(end = safeDrawing.calculateEndPadding(LocalLayoutDirection.current))
-                    .padding(vertical = 4.dp),
-                state = scrollbarState,
-                scrollInProgress = listState.isScrollInProgress,
-                onThumbMoved = onThumbMoved,
-            )
-        }
+        FastScrollbar(
+            modifier = Modifier.align(Alignment.TopEnd)
+                .fillMaxHeight()
+                .padding(end = safeDrawing.calculateEndPadding(LocalLayoutDirection.current))
+                .padding(vertical = 4.dp),
+            state = scrollbarState,
+            scrollInProgress = listState.isScrollInProgress,
+            visible = interactive && (listState.canScrollBackward || listState.canScrollForward),
+            transitionKey = entriesInOrder.size,
+            onThumbMoved = onThumbMoved,
+        )
     }
 }
 
@@ -1506,7 +1513,11 @@ private fun QueueEntryRow(
     onDrag: (Float, Float?) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
 ) {
+    val customCover = if (media?.artworkUri == null) media?.sourceTrack?.cover as? ImageSource.Custom else null
+    val resolvedCustomCover = customCover?.let { rememberResolvedCustomImage(it, media?.extensionId) }
     val coverUrl = media?.artworkUri
+        ?: (resolvedCustomCover as? ImageSource.Url)?.url
+        ?: (resolvedCustomCover as? ImageSource.Uri)?.uri
     val cover = rememberPlayerArtwork(coverUrl, 48.dp, generateTheme = false)?.bitmap
     val latestDragStart by rememberUpdatedState(onDragStart)
     val latestDrag by rememberUpdatedState(onDrag)
@@ -1534,8 +1545,12 @@ private fun QueueEntryRow(
         ) {
             if (playing) PlayingBarsCoverOverlay(animating = playbackActive)
         }
-        Column(Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+        ) {
             val mergedStyle = LocalTextStyle.current.merge(typography.labelLarge)
+            val artistText = media.displayArtistOrNull()
             Text(
                 media?.title ?: "Unknown track",
                 fontWeight = FontWeight.Bold,
@@ -1543,14 +1558,16 @@ private fun QueueEntryRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                media?.artist ?: "Unknown artist",
-                color = LocalContentColor.current.copy(0.66f),
-                fontWeight = FontWeight.Normal,
-                style = mergedStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (artistText != null) {
+                Text(
+                    artistText,
+                    color = LocalContentColor.current.copy(0.66f),
+                    fontWeight = FontWeight.Normal,
+                    style = mergedStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (editable) {
             QueueDragHandle(
@@ -1632,6 +1649,7 @@ private fun QueueGroupStickyHeader(
     val extensionComponent = LocalExtensionComponent.current
     val playerSheet = LocalPlayerSheet.current
     val canOpenSource = canNavigateToQueueSource(group.source)
+    val sourceIcon = queueSourceIconOrNull(group.source)
     val openSourceModifier = if (canOpenSource) {
         Modifier
             .clip(RoundedCornerShape(10.dp))
@@ -1665,6 +1683,15 @@ private fun QueueGroupStickyHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                if (sourceIcon != null) {
+                    Icon(
+                        painter = painterResource(sourceIcon),
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
                 FadedMarqueeBox(
                     active = interactive,
                     modifier = Modifier.weight(1f, fill = false),
@@ -1686,13 +1713,7 @@ private fun QueueGroupStickyHeader(
                 }
             }
             Text(
-                buildString {
-                    append("${group.entryIds.size} songs")
-                    if (currentEntryId in group.entryIds) append(" · Playing")
-                    if (group.shuffleEnabled) append(" · Shuffled")
-                    if (group.repeatMode != RepeatMode.Off)
-                        append(" · Repeat ${group.repeatMode.name}")
-                },
+                formatQueueGroupSubtitle(group, currentEntryId),
                 style = typography.labelMedium,
                 color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1710,6 +1731,20 @@ private fun QueueGroupStickyHeader(
         }
     }
 }
+
+internal fun formatQueueSongCount(count: Int, hasMorePages: Boolean): String = when {
+    hasMorePages -> "$count+ songs"
+    count == 1 -> "1 song"
+    else -> "$count songs"
+}
+
+private fun formatQueueGroupSubtitle(group: PlayerQueue, currentEntryId: Int): String =
+    buildString {
+        append(formatQueueSongCount(group.entryIds.size, group.hasMorePages))
+        if (currentEntryId in group.entryIds) append(" · Playing")
+        if (group.shuffleEnabled) append(" · Shuffled")
+        if (group.repeatMode != RepeatMode.Off) append(" · Repeat ${group.repeatMode.name}")
+    }
 
 /** Clip radii are physical lengths, so spring overshoot must stop at zero. */
 internal fun queueEntryShape(top: Dp, bottom: Dp): RoundedCornerShape = RoundedCornerShape(

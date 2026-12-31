@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.app.ui.errors
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -104,7 +106,10 @@ import dev.brahmkshatriya.echo.app.platform.setPlainText
 import dev.brahmkshatriya.echo.app.playback.PlaybackError
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.storage.CrashLogKind
+import dev.brahmkshatriya.echo.app.ui.BlockDesktopUnmountEffect
 import dev.brahmkshatriya.echo.app.ui.ExtensionDetail
+import dev.brahmkshatriya.echo.app.ui.Extensions
+import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
 import dev.brahmkshatriya.echo.app.ui.components.EchoSectionHeader
 import dev.brahmkshatriya.echo.app.ui.components.EchoTopBarBackButton
@@ -388,6 +393,9 @@ private suspend fun presentPlaybackError(
         subtitle = error.subtitle ?: formatExtensionSubtitle(extension),
         details = error.details,
     )
+    val disabledPlayer = extensionComponent.extensions.firstOrNull {
+        Capability.PlayerEngine in it.capabilities && !it.enabled
+    }
     val resolved = resolveErrorSnackbar(
         error = error.error,
         echoError = error.echoError,
@@ -402,6 +410,9 @@ private suspend fun presentPlaybackError(
         extensionSdkVersion = extension?.sdkVersion,
         canSignIn = authController != null && extension != null && extension.authMethods.isNotEmpty(),
         canOpenPermissions = backStack != null,
+        canOpenExtensions = backStack != null,
+        disabledPlayerExtensionId = disabledPlayer?.id,
+        disabledPlayerExtensionName = disabledPlayer?.name,
         activeAccountId = extension?.activeAccount?.id,
         onRetry = error.onRetry,
     )
@@ -430,6 +441,28 @@ private suspend fun presentPlaybackError(
             )
         },
         onOpenErrorDetails = onViewError,
+        onOpenExtensions = {
+            val targetBackStack = backStack ?: return@dispatchErrorSnackbarAction
+            sheet.collapse()
+            targetBackStack.navigateFrom(
+                sourceKey = targetBackStack.lastOrNull(),
+                target = Extensions,
+                isSameDestination = ::isSameAppDestination,
+            )
+        },
+        onEnableExtension = { extId, extName ->
+            extensionComponent.launchOnUiScope {
+                extensionComponent.setExtensionEnabled(extId, enabled = true)
+                    .onSuccess {
+                        sheet.snackBarHostState.currentSnackbarData?.dismiss()
+                        sheet.snackBarHostState.showSnackbar("Enabled $extName")
+                    }
+                    .onFailure { err ->
+                        sheet.snackBarHostState.currentSnackbarData?.dismiss()
+                        sheet.snackBarHostState.showSnackbar(err.message ?: "Could not enable $extName")
+                    }
+            }
+        },
     )
 }
 
@@ -488,6 +521,7 @@ internal fun ErrorDetailsPage(
     header: String = "Playback Error",
     subtitle: String? = null,
 ) {
+    BlockDesktopUnmountEffect()
     val backStack = LocalMainBackStack.current
     val showBack by remember(backStack) {
         derivedStateOf { (backStack?.size ?: 0) > 1 }
@@ -742,15 +776,21 @@ private fun ErrorDetailsBody(
 
 @Composable
 private fun ErrorDetailsTextCard(details: String) {
-    SelectionContainer {
-        Text(
-            text = details,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            style = typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-        )
+    val horizontalScrollState = rememberScrollState()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(horizontalScrollState),
+    ) {
+        SelectionContainer {
+            Text(
+                text = details,
+                modifier = Modifier.padding(16.dp),
+                style = typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -902,6 +942,7 @@ private fun ErrorScreenshotDialog(
     onCopy: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    BlockDesktopUnmountEffect()
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.mouseModalBackNavigation(),

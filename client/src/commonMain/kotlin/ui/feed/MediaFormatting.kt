@@ -92,6 +92,8 @@ internal fun mediaTypeLabel(item: MediaItem): String = when (item) {
         Track.Type.Song, Track.Type.VideoSong -> "Song"
         Track.Type.Podcast -> "Podcast"
         Track.Type.Video, Track.Type.HorizontalVideo -> "Video"
+        Track.Type.Movie -> "Movie"
+        Track.Type.Episode -> "Episode"
     }
     is Album -> when (item.type) {
         Album.Type.Album -> "Album"
@@ -152,9 +154,55 @@ internal fun formatMediaSubtitle(
     return raw?.let { "$explicitPrefix$it" }
 }
 
+internal fun trackPlayedProgressFraction(track: Track): Float? {
+    val played = track.playedDurationMs ?: return null
+    val duration = track.durationMs ?: return null
+    if (played <= 0L || duration <= 0L) return null
+    return (played.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+}
+
+internal fun formatRemainingDurationMs(remainingMs: Long): String {
+    val totalSeconds = (remainingMs.coerceAtLeast(0L) + 999L) / 1000L
+    if (totalSeconds < 60L) return "${totalSeconds}s left"
+    val totalMinutes = (totalSeconds + 30L) / 60L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return when {
+        hours > 0L && minutes > 0L -> "${hours}h ${minutes}m left"
+        hours > 0L -> "${hours}h left"
+        else -> "${minutes}m left"
+    }
+}
+
+internal fun formatTrackProgressSummary(track: Track): String? {
+    val played = track.playedDurationMs?.takeIf { it > 0L } ?: return null
+    val duration = track.durationMs?.takeIf { it > 0L }
+    if (duration == null) {
+        return formatDurationMs(played)?.let { "From $it" }
+    }
+    val remaining = duration - played
+    if (remaining <= 2_000L || played * 100L >= duration * 99L) {
+        return "Played"
+    }
+    return if (
+        track.type == Track.Type.Podcast ||
+        track.type == Track.Type.Movie ||
+        track.type == Track.Type.Episode
+    ) {
+        formatRemainingDurationMs(remaining)
+    } else {
+        val playedText = formatDurationMs(played) ?: return null
+        val durationText = formatDurationMs(duration) ?: return null
+        "$playedText / $durationText"
+    }
+}
+
 private fun buildTrackDefaultSubtitle(track: Track, omitDuration: Boolean): String? {
     val parts = buildList {
-        if (!omitDuration) formatDurationMs(track.durationMs)?.let(::add)
+        if (!omitDuration) {
+            val progressOrDuration = formatTrackProgressSummary(track) ?: formatDurationMs(track.durationMs)
+            progressOrDuration?.let(::add)
+        }
         val artistsText = track.artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() }
         if (artistsText != null) add(artistsText)
     }

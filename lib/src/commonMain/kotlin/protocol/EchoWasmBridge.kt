@@ -1,6 +1,6 @@
 package dev.brahmkshatriya.echo.protocol
 
-public const val ECHO_BRIDGE_PROTOCOL_VERSION: Int = 1
+public const val ECHO_BRIDGE_PROTOCOL_VERSION: Int = 2
 
 /**
  * Transport contract between Echo hosts and sandboxed Wasm guest extensions.

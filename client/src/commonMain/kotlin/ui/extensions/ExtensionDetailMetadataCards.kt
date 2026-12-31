@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.ui.components.EchoAlertDialog
 import dev.brahmkshatriya.echo.manifest.EchoAdultContent
-import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import dev.brahmkshatriya.echo.models.Capability
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_delete
@@ -248,7 +247,7 @@ internal fun ExtensionPackageInfoContent(
         PackageInfoRow(
             label = "Runtime",
             value = buildString {
-                append(if (extension.runtime == EchoRuntimeKind.Wasm) "Wasm (sandboxed)" else "Native")
+                append("Wasm (sandboxed)")
                 extension.format?.let { append(" · ${it.dotExtension}") }
             },
         )
@@ -280,13 +279,6 @@ internal fun ExtensionPackageInfoContent(
                     EchoAdultContent.Maybe -> "Maybe"
                     EchoAdultContent.Yes -> "Yes (18+)"
                 },
-            )
-        }
-        extension.manifest.abiVersion?.takeIf { it.isNotBlank() }?.let { abi ->
-            PackageInfoRow(
-                label = "Native ABI",
-                value = abi,
-                monospace = true,
             )
         }
         extension.manifest.license?.takeIf { it.isNotBlank() }?.let { license ->
@@ -464,12 +456,12 @@ private fun capabilityDisplayInfo(capability: Capability): CapabilityDisplayInfo
     Capability.LyricsSearch -> CapabilityDisplayInfo("Lyrics search", "Supports free-text lyrics search")
     Capability.Tracker -> CapabilityDisplayInfo("Tracker", "Observes playback progress for tracking")
     Capability.TrackerMark -> CapabilityDisplayInfo("Scrobbling", "Submits track play marks / scrobbles")
-    Capability.EventStream -> CapabilityDisplayInfo("Event stream", "Emits real-time extension events")
+    Capability.BackgroundEvents -> CapabilityDisplayInfo(
+        "Background events",
+        "Keeps extension active in background for live events",
+    )
     Capability.DeepLink -> CapabilityDisplayInfo("Open links", "Resolves supported web and custom protocol links")
-    Capability.ComposeFeed -> CapabilityDisplayInfo("Compose feed", "Renders native Compose feed UI")
-    Capability.CustomScreens -> CapabilityDisplayInfo("Custom screens", "Provides native Compose screens")
-    Capability.CustomSettingsUi -> CapabilityDisplayInfo("Custom settings UI", "Provides native Compose settings UI")
-    Capability.CustomAuthUi -> CapabilityDisplayInfo("Custom auth UI", "Provides native Compose login UI")
-    Capability.PlayerEngine -> CapabilityDisplayInfo("Player engine", "Provides a native playback engine")
-    Capability.PlayerUiOverlay -> CapabilityDisplayInfo("Player overlay", "Provides a custom player UI overlay")
+    Capability.CustomImage -> CapabilityDisplayInfo("Custom images", "Lazily resolves dynamic or cached artwork on demand")
+    Capability.PlayerEngine -> CapabilityDisplayInfo("Player engine", "Provides a playback engine")
+    Capability.Cli -> CapabilityDisplayInfo("CLI commands", "Provides interactive commands for Echo CLI")
 }

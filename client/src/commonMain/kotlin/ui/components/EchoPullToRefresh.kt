@@ -474,7 +474,7 @@ private class PullToRefreshAnimationJobs {
 internal fun anchorListTopIfNeeded(state: EchoPullToRefreshState, list: LazyListState?) {
     if (list == null) return
     val topIndex = if (state.isInlineSlotActive) 1 else 0
-    if (list.firstVisibleItemIndex <= topIndex && list.firstVisibleItemScrollOffset == 0) {
+    if (list.firstVisibleItemIndex <= topIndex && list.firstVisibleItemScrollOffset <= AT_TOP_TOLERANCE_PX) {
         list.requestScrollToItem(0, 0)
     }
 }
@@ -667,20 +667,27 @@ private class EchoPullToRefreshNestedScrollConnection(
 
         if (nextRaw == 0f) {
             val baseHeight = state.dragBaseHeightPx
+            val settleTarget = if (isRefreshing() && state.phase == EchoPullToRefreshPhase.Inline) {
+                inlineHeightPx()
+            } else {
+                0f
+            }
             state.pullFraction = 0f
             jobs.heightJob?.cancel()
-            jobs.heightJob = scope.launch {
-                state.settledHeightPx.snapTo(baseHeight)
+            if (state.settledHeightPx.value == baseHeight && baseHeight == settleTarget) {
                 state.isDragging = false
-                val settleTarget = if (isRefreshing() && state.phase == EchoPullToRefreshPhase.Inline) {
-                    inlineHeightPx()
-                } else {
-                    0f
-                }
-                if (baseHeight != settleTarget) {
-                    state.settledHeightPx.animateTo(settleTarget, spatialSpec())
+            } else {
+                jobs.heightJob = scope.launch {
+                    state.settledHeightPx.snapTo(baseHeight)
+                    state.isDragging = false
+                    if (baseHeight != settleTarget) {
+                        state.settledHeightPx.animateTo(settleTarget, spatialSpec())
+                    }
                 }
             }
+            // Consume the zero-crossing upward delta so the LazyColumn doesn't scroll
+            // past the retiring 1px inline spacer above a pinned stickyHeader.
+            return Offset(0f, available.y)
         }
         return Offset(0f, consumedY)
     }
@@ -698,19 +705,25 @@ private class EchoPullToRefreshNestedScrollConnection(
         val threshPx = thresholdPx()
         if (!state.isDragging) {
             jobs.heightJob?.cancel()
-            anchorListTopIfNeeded(state, listState())
-            state.dragStartedPhase = state.phase
-            val currentSettled = state.settledHeightPx.value.coerceAtLeast(0f)
-            if (state.phase == EchoPullToRefreshPhase.Inline) {
-                state.dragBaseHeightPx = inlinePx
-                val existingExtra = (currentSettled - inlinePx).coerceAtLeast(0f)
-                state.rawDragPx = existingExtra / DRAG_MULTIPLIER
-            } else {
-                state.dragBaseHeightPx = 0f
-                state.rawDragPx = currentSettled.coerceAtMost(threshPx) / DRAG_MULTIPLIER
+            val list = listState()
+            anchorListTopIfNeeded(state, list)
+            Snapshot.withMutableSnapshot {
+                state.dragStartedPhase = state.phase
+                val currentSettled = state.settledHeightPx.value.coerceAtLeast(0f)
+                if (state.phase == EchoPullToRefreshPhase.Inline) {
+                    state.dragBaseHeightPx = inlinePx
+                    val existingExtra = (currentSettled - inlinePx).coerceAtLeast(0f)
+                    state.rawDragPx = existingExtra / DRAG_MULTIPLIER
+                } else {
+                    state.dragBaseHeightPx = 0f
+                    state.rawDragPx = currentSettled.coerceAtMost(threshPx) / DRAG_MULTIPLIER
+                }
+                state.activeDragHeightPx = currentSettled
+                state.isDragging = true
+                state.rawDragPx += available.y
+                updateDragMeasurements(state, threshPx, inlinePx, maxPullPx())
             }
-            state.activeDragHeightPx = currentSettled
-            state.isDragging = true
+            return Offset(0f, available.y)
         } else if (state.rawDragPx == 0f) {
             jobs.heightJob?.cancel()
         }

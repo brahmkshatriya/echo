@@ -67,6 +67,8 @@ import echo.client.generated.resources.ic_play_arrow
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.jetbrains.compose.resources.vectorResource
 
@@ -369,14 +371,21 @@ internal fun KineticShapesBackground(
             var lastFrame = 0L
             while (coroutineContext.isActive) {
                 val now = withFrameNanos { it }
+                val elapsedNanos = if (lastFrame == 0L) Long.MAX_VALUE else now - lastFrame
+                if (elapsedNanos < 15_000_000L) {
+                    val waitMs = ((15_000_000L - elapsedNanos) / 1_000_000L).coerceAtLeast(1L)
+                    delay(waitMs.milliseconds)
+                    continue
+                }
                 val delta = if (lastFrame == 0L) 1f / 60f
-                else ((now - lastFrame) / 1_000_000_000f).coerceIn(0f, 1f / 30f)
+                else (elapsedNanos / 1_000_000_000f).coerceIn(0f, 1f / 30f)
                 lastFrame = now
                 if (delta > 0f) {
                     parallax.offset = interpolator.update(motion.value, delta).tilt
                     world.step(delta, beat?.value?.level(now) ?: 0f)
                     frame++
                 }
+                delay(12.milliseconds)
             }
         }
 

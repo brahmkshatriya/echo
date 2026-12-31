@@ -1,7 +1,6 @@
 package dev.brahmkshatriya.echo.sandbox
 
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
-import dev.brahmkshatriya.echo.manifest.EchoSharedPermissions
 import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.asException
 
@@ -222,27 +221,17 @@ public object EchoSandboxPermissions {
         }
     }
 
-    public fun checkStorage(extensionId: String, permissions: EchoExtensionPermissions) {
-        if (!permissions.storage) {
-            throw EchoError.Unauthorized.asException("Extension '$extensionId' does not have storage permission")
+    public fun checkNativeDriver(extensionId: String, permissions: EchoExtensionPermissions) {
+        if (!permissions.nativeDriver) {
+            throw EchoError.Unauthorized.asException("Extension '$extensionId' does not have nativeDriver permission")
         }
     }
 
-    public fun checkCredentials(extensionId: String, permissions: EchoExtensionPermissions) {
-        if (!permissions.credentials) {
-            throw EchoError.Unauthorized.asException("Extension '$extensionId' does not have credentials permission")
-        }
-    }
-
-    public fun checkSharedStorage(extensionId: String, shared: EchoSharedPermissions) {
-        if (!shared.storage) {
-            throw EchoError.Unauthorized.asException("Package for '$extensionId' has not opted into shared storage")
-        }
-    }
-
-    public fun checkSharedCredentials(extensionId: String, shared: EchoSharedPermissions) {
-        if (!shared.credentials) {
-            throw EchoError.Unauthorized.asException("Package for '$extensionId' has not opted into shared credentials")
+    public fun checkFiles(extensionId: String, permissions: EchoExtensionPermissions) {
+        if (!permissions.files) {
+            throw EchoError.Unauthorized.asException(
+                "Extension '$extensionId' does not have local files permission (declare permissions { files() })",
+            )
         }
     }
 

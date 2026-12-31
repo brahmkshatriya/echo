@@ -1,7 +1,8 @@
 package dev.brahmkshatriya.echo.offline
 
-import dev.brahmkshatriya.echo.app.extensions.NativeEchoScope
+import dev.brahmkshatriya.echo.dsl.EchoScope
 import dev.brahmkshatriya.echo.dsl.SettingProperty
+import dev.brahmkshatriya.echo.dsl.SettingsScope
 import dev.brahmkshatriya.echo.offline.scanner.OfflineMetadataNormalizer
 
 internal class OfflineSettingsHandles(
@@ -17,200 +18,68 @@ internal class OfflineSettingsHandles(
     }
 }
 
-internal fun NativeEchoScope.registerOfflineSettings(
+private class ScanningSettingProps(
+    val minDuration: SettingProperty<Int>,
+    val excludedKeywords: SettingProperty<String>,
+    val ignoreNomedia: SettingProperty<Boolean>,
+)
+
+private class MetadataParsingSettingProps(
+    val artistDelimiters: SettingProperty<String>,
+    val artistExclusions: SettingProperty<String>,
+    val cleanTitles: SettingProperty<Boolean>,
+    val preferAlbumArtist: SettingProperty<Boolean>,
+)
+
+private class ArtworkSettingProps(
+    val fetchArtistImages: SettingProperty<Boolean>,
+    val fetchAlbumTrackCovers: SettingProperty<Boolean>,
+    val preferEmbeddedCover: SettingProperty<Boolean>,
+)
+
+private class MetadataAndArtworkProps(
+    val parsing: MetadataParsingSettingProps,
+    val artwork: ArtworkSettingProps,
+)
+
+private class DisplaySettingProps(
+    val readSidecarLyrics: SettingProperty<Boolean>,
+    val flatFolderView: SettingProperty<Boolean>,
+)
+
+internal fun EchoScope.registerOfflineSettings(
     controller: OfflineLibraryController,
 ): OfflineSettingsHandles {
     val defaults = OfflineSettings()
-    val hostMessages = messages
-
-    lateinit var minDurationProp: SettingProperty<Int>
-    lateinit var excludedKeywordsProp: SettingProperty<String>
-    lateinit var ignoreNomediaProp: SettingProperty<Boolean>
-    lateinit var artistDelimitersProp: SettingProperty<String>
-    lateinit var artistExclusionsProp: SettingProperty<String>
-    lateinit var cleanTitlesProp: SettingProperty<Boolean>
-    lateinit var fetchArtistImagesProp: SettingProperty<Boolean>
-    lateinit var preferAlbumArtistProp: SettingProperty<Boolean>
-    lateinit var preferEmbeddedCoverProp: SettingProperty<Boolean>
-    lateinit var readSidecarLyricsProp: SettingProperty<Boolean>
-    lateinit var flatFolderViewProp: SettingProperty<Boolean>
     var isMigratingSettings = false
 
-    settings.category(
-        key = "scanning",
-        title = "Scanning & Filtering",
-        summary = "Control which audio files are indexed and how tags are parsed",
+    settings.custom(
+        key = OFFLINE_MUSIC_FOLDERS_SETTING_KEY,
+        title = "Music Folders",
     ) {
-        val minDur by slider(
-            key = "min_duration_seconds",
-            title = "Minimum track duration (seconds)",
-            range = 0..120,
-            step = 5,
-            default = defaults.minDurationSeconds,
-            summary = "Skip short voice notes, ringtones, and notification sounds",
-        )
-        minDurationProp = minDur
-        minDur.onChange { seconds ->
-            controller.updateSettings(rescanAfter = true, forceReparse = false) {
-                it.copy(minDurationSeconds = seconds)
-            }
+        render {
+            controller.loadState()
+            renderMusicFoldersSettingsCard(controller)
         }
-
-        val excludedKw by text(
-            key = "excluded_keywords",
-            title = "Excluded path keywords",
-            default = defaults.excludedKeywords,
-            hint = "whatsapp, call_recording, ringtone",
-            summary = "Comma-separated path words to ignore while scanning",
-        )
-        excludedKeywordsProp = excludedKw
-        excludedKw.onChange { keywords ->
-            controller.updateSettings(rescanAfter = true, forceReparse = false) {
-                it.copy(excludedKeywords = keywords)
-            }
-        }
-
-        val ignoreNomedia by switch(
-            key = "ignore_nomedia",
-            title = "Respect .nomedia files",
-            default = defaults.ignoreNomedia,
-            summary = "Skip folders containing a .nomedia marker file",
-        )
-        ignoreNomediaProp = ignoreNomedia
-        ignoreNomedia.onChange { enabled ->
-            controller.updateSettings(rescanAfter = true, forceReparse = false) {
-                it.copy(ignoreNomedia = enabled)
-            }
-        }
-
-        val delimiters by text(
-            key = "artist_delimiters",
-            title = "Artist split delimiters",
-            default = defaults.artistDelimiters,
-            hint = OfflineMetadataNormalizer.DEFAULT_ARTIST_DELIMITERS,
-            summary = "Space-separated separators used to split multi-artist tags",
-        )
-        artistDelimitersProp = delimiters
-        delimiters.onChange { value ->
-            if (isMigratingSettings) return@onChange
-            controller.updateSettings(rescanAfter = true, forceReparse = true) {
-                it.copy(artistDelimiters = value)
-            }
-        }
-
-        val exclusions by text(
-            key = "artist_exclusions",
-            title = "Keep artist names unsplit",
-            default = defaults.artistExclusions,
-            hint = "AC/DC; Tyler, the Creator; Earth, Wind & Fire",
-            summary = "Semicolon-separated artist names that should never be split (common bands are built in)",
-        )
-        artistExclusionsProp = exclusions
-        exclusions.onChange { value ->
-            controller.updateSettings(rescanAfter = true, forceReparse = true) {
-                it.copy(artistExclusions = value)
-            }
-        }
-
-        val cleanTitles by switch(
-            key = "clean_titles",
-            title = "Clean titles & extract artists",
-            default = defaults.cleanTitles,
-            summary = "Remove video/download tags, extract featured artists from title tags, and split Artist - Title tags when artist tags are missing",
-        )
-        cleanTitlesProp = cleanTitles
-        cleanTitles.onChange { enabled ->
-            controller.updateSettings(rescanAfter = true, forceReparse = true) {
-                it.copy(cleanTitles = enabled)
-            }
-        }
-
-        val preferAlbumArtist by switch(
-            key = "prefer_album_artist",
-            title = "Group albums by Album Artist",
-            default = defaults.preferAlbumArtist,
-            summary = "Prevents compilation and featured-artist albums from splitting apart",
-        )
-        preferAlbumArtistProp = preferAlbumArtist
-        preferAlbumArtist.onChange { enabled ->
-            controller.updateSettings(rescanAfter = true, forceReparse = true) {
-                it.copy(preferAlbumArtist = enabled)
-            }
+        onAction { actionId, payload, _ ->
+            handleOfflineUiAction(controller, actionId, payload)
         }
     }
 
-    settings.category(
-        key = "display_maintenance",
-        title = "Display",
-    ) {
-        val fetchArtistImages by switch(
-            key = "fetch_artist_images",
-            title = "Fetch artist images online",
-            default = defaults.fetchArtistImages,
-            summary = "Look up artist portraits via Deezer and cache them locally for offline use",
-        )
-        fetchArtistImagesProp = fetchArtistImages
-        fetchArtistImages.onChange { enabled ->
-            controller.updateSettings(rescanAfter = false) {
-                it.copy(fetchArtistImages = enabled)
-            }
-        }
-
-        action(
-            key = "clear_artist_images",
-            title = "Clear artist image cache",
-            summary = "Remove cached artist portraits so they can be fetched again",
-        ) {
-            controller.clearArtistImageCache()
-            hostMessages.show("Cleared artist image cache")
-        }
-
-        val preferEmbedded by switch(
-            key = "prefer_embedded_cover",
-            title = "Prefer embedded album art",
-            default = defaults.preferEmbeddedCover,
-            summary = "When off, folder cover.jpg / folder.jpg takes priority over embedded art",
-        )
-        preferEmbeddedCoverProp = preferEmbedded
-        preferEmbedded.onChange { enabled ->
-            controller.updateSettings(rescanAfter = false) {
-                it.copy(preferEmbeddedCover = enabled)
-            }
-        }
-
-        val sidecarLrc by switch(
-            key = "read_sidecar_lyrics",
-            title = "Load sidecar .lrc lyrics",
-            default = defaults.readSidecarLyrics,
-            summary = "Read matching .lrc files stored alongside audio tracks",
-        )
-        readSidecarLyricsProp = sidecarLrc
-        sidecarLrc.onChange { enabled ->
-            controller.updateSettings(rescanAfter = false) {
-                it.copy(readSidecarLyrics = enabled)
-            }
-        }
-
-        val flatFolders by switch(
-            key = "flat_folder_view",
-            title = "Flat folder view",
-            default = defaults.flatFolderView,
-            summary = "List every folder with songs directly instead of a nested folder tree",
-        )
-        flatFolderViewProp = flatFolders
-        flatFolders.onChange { enabled ->
-            controller.updateSettings(rescanAfter = false) {
-                it.copy(flatFolderView = enabled)
-            }
-        }
-    }
+    val scanningProps = settings.registerScanningSettings(controller, defaults)
+    val metadataArtworkProps = settings.registerMetadataAndArtworkPage(
+        controller = controller,
+        defaults = defaults,
+        isMigrating = { isMigratingSettings },
+    )
+    val displayProps = settings.registerDisplaySettings(controller, defaults)
 
     return OfflineSettingsHandles(
         migrateLegacySettings = {
-            if (OfflineMetadataNormalizer.isLegacyDefaultDelimiters(artistDelimitersProp.value)) {
+            if (OfflineMetadataNormalizer.isLegacyDefaultDelimiters(metadataArtworkProps.parsing.artistDelimiters.value)) {
                 isMigratingSettings = true
                 try {
-                    artistDelimitersProp.set(defaults.artistDelimiters)
+                    metadataArtworkProps.parsing.artistDelimiters.set(defaults.artistDelimiters)
                 } finally {
                     isMigratingSettings = false
                 }
@@ -218,18 +87,264 @@ internal fun NativeEchoScope.registerOfflineSettings(
         },
         readSnapshot = {
             OfflineSettings(
-                minDurationSeconds = minDurationProp.value,
-                excludedKeywords = excludedKeywordsProp.value,
-                ignoreNomedia = ignoreNomediaProp.value,
-                artistDelimiters = artistDelimitersProp.value,
-                artistExclusions = artistExclusionsProp.value,
-                cleanTitles = cleanTitlesProp.value,
-                fetchArtistImages = fetchArtistImagesProp.value,
-                preferAlbumArtist = preferAlbumArtistProp.value,
-                preferEmbeddedCover = preferEmbeddedCoverProp.value,
-                readSidecarLyrics = readSidecarLyricsProp.value,
-                flatFolderView = flatFolderViewProp.value,
+                minDurationSeconds = scanningProps.minDuration.value,
+                excludedKeywords = scanningProps.excludedKeywords.value,
+                ignoreNomedia = scanningProps.ignoreNomedia.value,
+                artistDelimiters = metadataArtworkProps.parsing.artistDelimiters.value,
+                artistExclusions = metadataArtworkProps.parsing.artistExclusions.value,
+                cleanTitles = metadataArtworkProps.parsing.cleanTitles.value,
+                fetchArtistImages = metadataArtworkProps.artwork.fetchArtistImages.value,
+                fetchAlbumTrackCovers = metadataArtworkProps.artwork.fetchAlbumTrackCovers.value,
+                preferAlbumArtist = metadataArtworkProps.parsing.preferAlbumArtist.value,
+                preferEmbeddedCover = metadataArtworkProps.artwork.preferEmbeddedCover.value,
+                readSidecarLyrics = displayProps.readSidecarLyrics.value,
+                flatFolderView = displayProps.flatFolderView.value,
             )
         },
+    )
+}
+
+private fun SettingsScope.registerScanningSettings(
+    controller: OfflineLibraryController,
+    defaults: OfflineSettings,
+): ScanningSettingProps = category(
+    key = "scanning",
+    title = "Scanning",
+) {
+    val minDur by slider(
+        key = "min_duration_seconds",
+        title = "Min track length (sec)",
+        range = 0..120,
+        step = 5,
+        default = defaults.minDurationSeconds,
+        summary = "Skip voice notes & ringtones",
+    )
+    minDur.onChange { seconds ->
+        controller.updateSettings(rescanAfter = true, forceReparse = false) {
+            it.copy(minDurationSeconds = seconds)
+        }
+    }
+
+    val excludedKw by text(
+        key = "excluded_keywords",
+        title = "Ignore path words",
+        default = defaults.excludedKeywords,
+        hint = "whatsapp, call_recording, ringtone",
+        summary = "Comma-separated",
+    )
+    excludedKw.onChange { keywords ->
+        controller.updateSettings(rescanAfter = true, forceReparse = false) {
+            it.copy(excludedKeywords = keywords)
+        }
+    }
+
+    val ignoreNomedia by switch(
+        key = "ignore_nomedia",
+        title = "Respect .nomedia",
+        default = defaults.ignoreNomedia,
+        summary = "Skip folders with .nomedia",
+    )
+    ignoreNomedia.onChange { enabled ->
+        controller.updateSettings(rescanAfter = true, forceReparse = false) {
+            it.copy(ignoreNomedia = enabled)
+        }
+    }
+
+    action(
+        key = "rescan_library",
+        title = "Rescan folders",
+    ) {
+        val started = controller.startRescanAsync(forceReparse = false)
+        messages.show(if (started) "Scanning…" else "Already up to date")
+    }
+
+    ScanningSettingProps(
+        minDuration = minDur,
+        excludedKeywords = excludedKw,
+        ignoreNomedia = ignoreNomedia,
+    )
+}
+
+private fun SettingsScope.registerMetadataAndArtworkPage(
+    controller: OfflineLibraryController,
+    defaults: OfflineSettings,
+    isMigrating: () -> Boolean,
+): MetadataAndArtworkProps = page(
+    key = "metadata_artwork",
+    title = "Metadata & Artwork",
+    summary = "Tags, artists & covers",
+) {
+    val parsing = registerMetadataParsingCategory(controller, defaults, isMigrating)
+    val artwork = registerArtworkCategory(controller, defaults)
+    MetadataAndArtworkProps(parsing = parsing, artwork = artwork)
+}
+
+private fun SettingsScope.registerMetadataParsingCategory(
+    controller: OfflineLibraryController,
+    defaults: OfflineSettings,
+    isMigrating: () -> Boolean,
+): MetadataParsingSettingProps = category(
+    key = "metadata_parsing",
+    title = "Metadata",
+) {
+    val delimiters by text(
+        key = "artist_delimiters",
+        title = "Artist splitters",
+        default = defaults.artistDelimiters,
+        hint = OfflineMetadataNormalizer.DEFAULT_ARTIST_DELIMITERS,
+        summary = "Space-separated",
+    )
+    delimiters.onChange { value ->
+        if (isMigrating()) return@onChange
+        controller.updateSettings(rescanAfter = true, forceReparse = true) {
+            it.copy(artistDelimiters = value)
+        }
+    }
+
+    val exclusions by text(
+        key = "artist_exclusions",
+        title = "Don't split artists",
+        default = defaults.artistExclusions,
+        hint = "AC/DC; Tyler, the Creator; Earth, Wind & Fire",
+        summary = "Semicolon-separated (common bands built in)",
+    )
+    exclusions.onChange { value ->
+        controller.updateSettings(rescanAfter = true, forceReparse = true) {
+            it.copy(artistExclusions = value)
+        }
+    }
+
+    val cleanTitles by switch(
+        key = "clean_titles",
+        title = "Clean titles & artists",
+        default = defaults.cleanTitles,
+        summary = "Strip junk tags & split Artist - Title",
+    )
+    cleanTitles.onChange { enabled ->
+        controller.updateSettings(rescanAfter = true, forceReparse = true) {
+            it.copy(cleanTitles = enabled)
+        }
+    }
+
+    val preferAlbumArtist by switch(
+        key = "prefer_album_artist",
+        title = "Group by Album Artist",
+        default = defaults.preferAlbumArtist,
+        summary = "Stops compilations from shattering",
+    )
+    preferAlbumArtist.onChange { enabled ->
+        controller.updateSettings(rescanAfter = true, forceReparse = true) {
+            it.copy(preferAlbumArtist = enabled)
+        }
+    }
+
+    MetadataParsingSettingProps(
+        artistDelimiters = delimiters,
+        artistExclusions = exclusions,
+        cleanTitles = cleanTitles,
+        preferAlbumArtist = preferAlbumArtist,
+    )
+}
+
+private fun SettingsScope.registerArtworkCategory(
+    controller: OfflineLibraryController,
+    defaults: OfflineSettings,
+): ArtworkSettingProps = category(
+    key = "artwork",
+    title = "Artwork",
+) {
+    val fetchArtistImages by switch(
+        key = "fetch_artist_images",
+        title = "Fetch artist photos",
+        default = defaults.fetchArtistImages,
+        summary = "Cached locally via Deezer",
+    )
+    fetchArtistImages.onChange { enabled ->
+        controller.updateSettings(rescanAfter = false) {
+            it.copy(fetchArtistImages = enabled)
+        }
+    }
+
+    val fetchAlbumTrackCovers by switch(
+        key = "fetch_album_track_covers",
+        title = "Fetch missing covers",
+        default = defaults.fetchAlbumTrackCovers,
+        summary = "Grab missing album & track art online",
+    )
+    fetchAlbumTrackCovers.onChange { enabled ->
+        controller.updateSettings(rescanAfter = false) {
+            it.copy(fetchAlbumTrackCovers = enabled)
+        }
+    }
+
+    action(
+        key = "clear_artist_images",
+        title = "Clear artist photos",
+    ) {
+        controller.clearArtistImageCache()
+        messages.show("Artist photos cleared")
+    }
+
+    action(
+        key = "clear_online_covers",
+        title = "Clear online covers",
+    ) {
+        controller.clearOnlineCoverCache()
+        messages.show("Online covers cleared")
+    }
+
+    val preferEmbedded by switch(
+        key = "prefer_embedded_cover",
+        title = "Prefer embedded art",
+        default = defaults.preferEmbeddedCover,
+        summary = "Off = use folder cover.jpg first",
+    )
+    preferEmbedded.onChange { enabled ->
+        controller.updateSettings(rescanAfter = false) {
+            it.copy(preferEmbeddedCover = enabled)
+        }
+    }
+
+    ArtworkSettingProps(
+        fetchArtistImages = fetchArtistImages,
+        fetchAlbumTrackCovers = fetchAlbumTrackCovers,
+        preferEmbeddedCover = preferEmbedded,
+    )
+}
+
+private fun SettingsScope.registerDisplaySettings(
+    controller: OfflineLibraryController,
+    defaults: OfflineSettings,
+): DisplaySettingProps = category(
+    key = "display_maintenance",
+    title = "Display",
+) {
+    val sidecarLrc by switch(
+        key = "read_sidecar_lyrics",
+        title = "Sidecar .lrc lyrics",
+        default = defaults.readSidecarLyrics,
+        summary = "Read .lrc files next to tracks",
+    )
+    sidecarLrc.onChange { enabled ->
+        controller.updateSettings(rescanAfter = false) {
+            it.copy(readSidecarLyrics = enabled)
+        }
+    }
+
+    val flatFolders by switch(
+        key = "flat_folder_view",
+        title = "Flat folders",
+        default = defaults.flatFolderView,
+        summary = "Skip the nested folder maze",
+    )
+    flatFolders.onChange { enabled ->
+        controller.updateSettings(rescanAfter = false) {
+            it.copy(flatFolderView = enabled)
+        }
+    }
+
+    DisplaySettingProps(
+        readSidecarLyrics = sidecarLrc,
+        flatFolderView = flatFolders,
     )
 }

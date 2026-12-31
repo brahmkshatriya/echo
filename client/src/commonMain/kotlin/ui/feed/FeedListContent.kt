@@ -23,11 +23,11 @@ import dev.brahmkshatriya.echo.app.ui.components.stickyHeaderEdgeMask
 import dev.brahmkshatriya.echo.models.FeedFilter
 import dev.brahmkshatriya.echo.models.FeedFilterGroup
 import dev.brahmkshatriya.echo.models.FeedFilterOption
-import dev.brahmkshatriya.echo.models.StandardFeedItem
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 
-private val FeedNonFirstTabsTopPadding: Dp = 4.dp
+private val FeedNonFirstTabsTopPadding: Dp = 8.dp
 
 internal class FeedKeyDeduplicator {
     private val counts = HashMap<String, Int>()
@@ -146,6 +146,8 @@ internal fun LazyListScope.feedSectionItems(
     onResetFilterAndSort: () -> Unit,
     onPlayAll: () -> Unit,
     onShuffleAll: () -> Unit,
+    isStartingPlay: Boolean = false,
+    isStartingShuffle: Boolean = false,
     sectionHeaderTitle: String? = null,
     numberedMediaRows: Boolean = false,
     suppressVideoCards: Boolean = false,
@@ -157,6 +159,7 @@ internal fun LazyListScope.feedSectionItems(
     tabsSlotKey: Any = "$keyPrefix:tabs",
     emptyTitle: String = "Nothing here yet",
     emptySubtitle: String? = null,
+    onRefreshFeed: (() -> Unit)? = onRetry,
 ) {
     val tabsState = layout.tabsTransitionState(tabsSlotKey)
     tabsState.recordEmission(state.tabs.isNotEmpty())
@@ -243,6 +246,8 @@ internal fun LazyListScope.feedSectionItems(
                     canPlayTracks = canPlayTracks,
                     onPlayAll = onPlayAll,
                     onShuffleAll = onShuffleAll,
+                    isStartingPlay = isStartingPlay || actions.isStartingPlay(),
+                    isStartingShuffle = isStartingShuffle || actions.isStartingShuffle(),
                     onToggleSearch = onToggleSearch,
                     onSearchQueryChange = onSearchQueryChange,
                     onSubmitSearch = onSubmitSearch,
@@ -329,6 +334,7 @@ internal fun LazyListScope.feedSectionItems(
                     session = session,
                     actions = actions,
                     onLoadMore = onLoadMore,
+                    onRefreshFeed = onRefreshFeed,
                     fillViewport = fillViewport,
                     endSpacerMinHeight = endSpacerMinHeight,
                     precededByButtons = emitButtons || showStaleBanner,
@@ -515,6 +521,7 @@ private fun MaterialGroupScope.emitFeedBodyCards(
     session: PlayerSession,
     actions: FeedActions,
     onLoadMore: () -> Unit,
+    onRefreshFeed: (() -> Unit)?,
     fillViewport: Boolean,
     endSpacerMinHeight: Dp,
     precededByButtons: Boolean,
@@ -525,11 +532,11 @@ private fun MaterialGroupScope.emitFeedBodyCards(
     var index = 0
     while (index < items.size) {
         val current = items[index]
-        if (current is StandardFeedItem.Media) {
+        if (current is FeedItem.Media) {
             val isVideo = isVideoFeedTrack(current.item, suppressVideoCards)
             var runEnd = index + 1
             while (runEnd < items.size) {
-                val next = items[runEnd] as? StandardFeedItem.Media ?: break
+                val next = items[runEnd] as? FeedItem.Media ?: break
                 if (isVideoFeedTrack(next.item, suppressVideoCards) != isVideo) break
                 runEnd++
             }
@@ -583,15 +590,16 @@ private fun MaterialGroupScope.emitFeedBodyCards(
                     extensionPackageId = extensionPackageId,
                     session = session,
                     actions = actions,
+                    onRefreshFeed = onRefreshFeed,
                 )
                 index++
             }
             continue
         }
-        if (current is StandardFeedItem.Category && current.feed != null) {
+        if (current is FeedItem.Category && current.feed != null) {
             var runEnd = index + 1
             while (runEnd < items.size) {
-                val next = items[runEnd] as? StandardFeedItem.Category ?: break
+                val next = items[runEnd] as? FeedItem.Category ?: break
                 if (next.feed == null) break
                 runEnd++
             }
@@ -613,6 +621,8 @@ private fun MaterialGroupScope.emitFeedBodyCards(
                 continue
             }
         }
+        val suppressItemTopPadding = (precededByButtons && index == 0) ||
+            (current is FeedItem.Custom && index > 0 && items[index - 1] is FeedItem.Custom)
         emitSingleFeedCard(
             keyPrefix = keyPrefix,
             index = index,
@@ -623,11 +633,12 @@ private fun MaterialGroupScope.emitFeedBodyCards(
             trackIndexByItemIndex = trackIndexByItemIndex,
             numberedMediaRows = numberedMediaRows,
             suppressVideoCards = suppressVideoCards,
-            suppressTopPadding = precededByButtons && index == 0,
+            suppressTopPadding = suppressItemTopPadding,
             extensionId = extensionId,
             extensionPackageId = extensionPackageId,
             session = session,
             actions = actions,
+            onRefreshFeed = onRefreshFeed,
         )
         index++
     }

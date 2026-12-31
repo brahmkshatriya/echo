@@ -9,7 +9,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
-import android.util.Log
+import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
 import android.view.PointerIcon as AndroidPointerIcon
 import android.view.View
 import android.view.Window
@@ -34,27 +39,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import androidx.core.view.HapticFeedbackConstantsCompat
+import androidx.core.view.ViewCompat
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import java.io.ByteArrayOutputStream
-import java.util.Calendar
 import java.util.WeakHashMap
-
-class AndroidPlatform : Platform {
-    override val name: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
-    override val deviceName: String = buildAndroidDeviceName()
-}
-
-private fun buildAndroidDeviceName(): String {
-    val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
-    val model = Build.MODEL?.trim().orEmpty()
-    return when {
-        model.isEmpty() -> manufacturer.ifEmpty { "Android Device" }
-        manufacturer.isEmpty() -> model
-        model.startsWith(manufacturer, ignoreCase = true) -> model
-        else -> "$manufacturer $model"
-    }
-}
-
-actual fun getPlatform(): Platform = AndroidPlatform()
 
 @get:Composable
 actual val hasTouchInput: State<Boolean>
@@ -220,26 +210,112 @@ actual fun ImageBitmap.toByteArray(quality: Int, maxSize: Int): ByteArray {
     }
 }
 
-actual fun currentLocalHour(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-
-actual fun currentLocalMinute(): Int = Calendar.getInstance().get(Calendar.MINUTE)
-
 internal actual fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float =
     -scrollDeltaY * 64.dp.toPx()
 
 internal actual val hiddenWebViewHostMode: HiddenWebViewHostMode =
     HiddenWebViewHostMode.OffscreenClipped
 
-internal actual fun echoPlatformLog(
-    level: EchoLogLevel,
-    tag: String,
-    message: String,
-    throwable: Throwable?,
+private const val FALLBACK_MINOR_TICK_MS = 16L
+private const val FALLBACK_MAJOR_TICK_MS = 26L
+private const val FALLBACK_TICK_COOLDOWN_MS = 28L
+private const val FALLBACK_MINOR_AMPLITUDE = 110
+private const val FALLBACK_MAJOR_AMPLITUDE = 180
+
+private fun resolveAndroidVibrator(context: Context): Vibrator? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
+
+private fun supportsRichTickHaptics(vibrator: Vibrator?): Boolean {
+    if (vibrator == null || !vibrator.hasVibrator()) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
+    val supportsEffect = vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_TICK) ==
+        Vibrator.VIBRATION_EFFECT_SUPPORT_YES
+    val supportsPrimitive = vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) ||
+        (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+            )
+    return supportsEffect || supportsPrimitive
+}
+
+@SuppressLint("MissingPermission")
+private fun triggerFallbackScrollTick(
+    context: Context,
+    vibrator: Vibrator,
+    major: Boolean,
 ) {
-    when (level) {
-        EchoLogLevel.Debug -> if (throwable != null) Log.d(tag, message, throwable) else Log.d(tag, message)
-        EchoLogLevel.Info -> if (throwable != null) Log.i(tag, message, throwable) else Log.i(tag, message)
-        EchoLogLevel.Warn -> if (throwable != null) Log.w(tag, message, throwable) else Log.w(tag, message)
-        EchoLogLevel.Error -> if (throwable != null) Log.e(tag, message, throwable) else Log.e(tag, message)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        @Suppress("DEPRECATION")
+        val hapticsEnabled = Settings.System.getInt(
+            context.contentResolver,
+            Settings.System.HAPTIC_FEEDBACK_ENABLED,
+            1,
+        ) != 0
+        if (!hapticsEnabled) return
+    }
+    val durationMs = if (major) FALLBACK_MAJOR_TICK_MS else FALLBACK_MINOR_TICK_MS
+    try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val amplitude = if (vibrator.hasAmplitudeControl()) {
+                if (major) FALLBACK_MAJOR_AMPLITUDE else FALLBACK_MINOR_AMPLITUDE
+            } else {
+                VibrationEffect.DEFAULT_AMPLITUDE
+            }
+            val effect = VibrationEffect.createOneShot(durationMs, amplitude)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .build()
+                vibrator.vibrate(effect, attrs)
+            } else {
+                vibrator.vibrate(effect)
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(durationMs)
+        }
+    } catch (_: SecurityException) {
     }
 }
+
+@Composable
+internal actual fun rememberScrollTickHaptic(): (major: Boolean) -> Unit {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val vibrator = remember(context) { resolveAndroidVibrator(context) }
+    val hasRichHaptics = remember(vibrator) { supportsRichTickHaptics(vibrator) }
+    return remember(view, context, vibrator, hasRichHaptics) {
+        var lastFallbackTickMs = 0L
+        { major ->
+            if (hasRichHaptics) {
+                val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    if (major) {
+                        HapticFeedbackConstantsCompat.SEGMENT_TICK
+                    } else {
+                        HapticFeedbackConstantsCompat.SEGMENT_FREQUENT_TICK
+                    }
+                } else {
+                    if (major) {
+                        HapticFeedbackConstantsCompat.CLOCK_TICK
+                    } else {
+                        HapticFeedbackConstantsCompat.TEXT_HANDLE_MOVE
+                    }
+                }
+                ViewCompat.performHapticFeedback(view, constant)
+            } else if (vibrator != null && vibrator.hasVibrator()) {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastFallbackTickMs >= FALLBACK_TICK_COOLDOWN_MS) {
+                    lastFallbackTickMs = now
+                    triggerFallbackScrollTick(context, vibrator, major)
+                }
+            }
+        }
+    }
+}
+
+internal actual val platformIoDispatcher: CoroutineDispatcher = Dispatchers.IO

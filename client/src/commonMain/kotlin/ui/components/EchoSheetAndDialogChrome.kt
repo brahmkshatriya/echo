@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.ui.BlockDesktopUnmountEffect
 import dev.brahmkshatriya.echo.app.ui.shortcuts.mouseModalBackNavigation
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_close
@@ -129,6 +131,7 @@ fun EchoSelectableOptionRow(
     minHeight: Dp = 58.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     leadingContent: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     val containerColor by animateColorAsState(
         targetValue = if (selected) {
@@ -157,10 +160,13 @@ fun EchoSelectableOptionRow(
     Surface(
         selected = selected,
         onClick = onClick,
+        enabled = enabled,
         shape = shape,
         color = containerColor,
         contentColor = contentColor,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f),
     ) {
         Row(
             modifier = Modifier
@@ -195,6 +201,7 @@ fun EchoSelectableOptionRow(
             RadioButton(
                 selected = selected,
                 onClick = null,
+                enabled = enabled,
                 colors = RadioButtonDefaults.colors(
                     selectedColor = colorScheme.onSecondaryContainer,
                     unselectedColor = colorScheme.onSurfaceVariant,
@@ -213,6 +220,7 @@ fun EchoAlertDialog(
     scrollable: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    BlockDesktopUnmountEffect()
     BasicAlertDialog(
         onDismissRequest = { if (dismissEnabled) onDismiss() },
         modifier = modifier,

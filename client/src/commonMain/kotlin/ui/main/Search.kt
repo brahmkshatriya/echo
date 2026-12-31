@@ -98,8 +98,10 @@ import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.QueueSource
 import dev.brahmkshatriya.echo.app.ui.Extensions
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
 import dev.brahmkshatriya.echo.app.ui.Settings
 import dev.brahmkshatriya.echo.app.ui.appShellViewModel
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
 import dev.brahmkshatriya.echo.app.ui.components.CompactSearchBarSlot
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshState
 import dev.brahmkshatriya.echo.app.ui.components.EchoTextFieldLineHeightStyle
@@ -122,9 +124,12 @@ import dev.brahmkshatriya.echo.app.ui.components.isCompactListWindow
 import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
 import dev.brahmkshatriya.echo.app.ui.components.paneOnly
 import dev.brahmkshatriya.echo.app.ui.components.rememberEchoPullToRefreshState
+import dev.brahmkshatriya.echo.app.ui.components.PersistSearchBarScrollStateEffect
 import dev.brahmkshatriya.echo.app.ui.components.rememberResponsiveTopAppBarScrollBehavior
+import dev.brahmkshatriya.echo.app.ui.components.rememberTopBarAndSearchBarNestedScrollConnection
 import dev.brahmkshatriya.echo.app.ui.components.topBarWheelScroll
 import dev.brahmkshatriya.echo.app.ui.echoTopAppBarColors
+import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionsSearchScrollEffects
 import dev.brahmkshatriya.echo.app.ui.shortcuts.RegisterPageRefreshShortcut
 import dev.brahmkshatriya.echo.app.ui.feed.EchoFeedListHost
 import dev.brahmkshatriya.echo.app.ui.feed.FeedActions
@@ -145,6 +150,7 @@ import dev.brahmkshatriya.echo.app.ui.feed.playFeedSectionTracks
 import dev.brahmkshatriya.echo.app.ui.feed.rememberFeedActions
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
+import dev.brahmkshatriya.echo.app.ui.settings.EchoMonoTopBarLogoButton
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.MediaItem
@@ -171,7 +177,8 @@ fun Search() {
     val paneInfo = LocalPaneInfo.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val viewModel = appShellViewModel(key = "search") { SearchViewModel(extensionComponent) }
+    val uiSessionStore = LocalUiSessionStore.current
+    val viewModel = appShellViewModel(key = "search") { SearchViewModel(extensionComponent, uiSessionStore) }
 
     val selectedExtension = extensionComponent.selectedContentExtension
     val activeSearchExtension = selectedExtension?.takeIf { Capability.SearchFeed in it.capabilities }
@@ -197,17 +204,32 @@ fun Search() {
         derivedStateOf { with(density) { containerWidthPx.toDp() >= LargeScreenBreakpoint } }
     }
 
-    val canScrollTopBar = remember { { activePullToRefreshState?.isDragging != true } }
+    val canScrollTopBar = remember { { activePullToRefreshState?.isInlineSlotActive != true } }
     val hideTopBarOnScroll = !(isLargeScreen && supportsSearch) || compactWindow
     val activeListStateProvider = remember { { activeListState } }
+    val searchHeaderPersistKey = "search:${selectedExtension?.id.orEmpty()}"
     val scrollBehavior = rememberResponsiveTopAppBarScrollBehavior(
         listStateProvider = activeListStateProvider,
         hideWhenCompact = hideTopBarOnScroll,
         canScrollExtra = canScrollTopBar,
+        persistKey = searchHeaderPersistKey,
     )
+    val canScrollSearchBar = remember(searchBarScrollState) {
+        {
+            val list = activeListState
+            activePullToRefreshState?.isInlineSlotActive != true && (
+                searchBarScrollState.scrollOffset < 0f ||
+                    (list != null && (list.canScrollForward || list.canScrollBackward))
+                )
+        }
+    }
     val searchBarScrollBehavior = SearchBarDefaults.enterAlwaysSearchBarScrollBehavior(
         scrollState = searchBarScrollState,
-        canScroll = canScrollTopBar,
+        canScroll = canScrollSearchBar,
+    )
+    PersistSearchBarScrollStateEffect(
+        key = searchHeaderPersistKey,
+        scrollState = searchBarScrollState,
     )
 
     var activeMoreSheet by remember { mutableStateOf<MainMoreSheetState?>(null) }
@@ -224,6 +246,7 @@ fun Search() {
 
     LaunchedEffect(searchBarState.targetValue) {
         if (searchBarState.targetValue == SearchBarValue.Expanded) {
+            searchBarScrollState.scrollOffset = 0f
             viewModel.openSuggestions()
         } else {
             viewModel.closeSuggestions()
@@ -252,8 +275,8 @@ fun Search() {
         }
     }
 
-    LaunchedEffect(compactWindow, isLargeScreen, supportsSearch) {
-        if (!compactWindow || isLargeScreen || !supportsSearch) {
+    LaunchedEffect(isLargeScreen, supportsSearch) {
+        if (isLargeScreen || !supportsSearch) {
             searchBarScrollState.scrollOffset = 0f
             searchBarScrollState.contentOffset = 0f
         }
@@ -389,7 +412,14 @@ fun Search() {
             }
         }
 
-    val hideCompactSearchBar = compactWindow && !isLargeScreen && supportsSearch
+    val hideCompactSearchBar = !isLargeScreen && supportsSearch
+    activeListState?.let { list ->
+        ExtensionsSearchScrollEffects(
+            isLargeScreen = !hideCompactSearchBar,
+            searchBarScrollState = searchBarScrollState,
+            listState = list,
+        )
+    }
     val currentFeedHasTabs = activeSearchExtension != null &&
         viewModel.boundExtensionId == activeSearchExtension.id &&
         feedState.tabs.isNotEmpty()
@@ -426,6 +456,11 @@ fun Search() {
                 if (collapsedSearchBarRect != next) collapsedSearchBarRect = next
             },
             isContentScrolling = { activeListState?.isScrollInProgress == true },
+            onRefresh = {
+                searchBarScrollState.scrollOffset = 0f
+                activePullToRefreshState?.restart()
+                viewModel.refresh()
+            },
             onAccountClick = openSettings,
             onBrowseExtensions = openExtensions,
             onClearActiveState = {
@@ -530,6 +565,7 @@ private fun SearchMainScaffold(
     paneRootCoordinates: () -> LayoutCoordinates?,
     onCollapsedBoundsChanged: (Rect) -> Unit,
     isContentScrolling: () -> Boolean,
+    onRefresh: () -> Unit,
     onAccountClick: () -> Unit,
     onBrowseExtensions: () -> Unit,
     onClearActiveState: () -> Unit,
@@ -541,18 +577,15 @@ private fun SearchMainScaffold(
 ) {
     val showFixedCompactBar = !isLargeScreen && supportsSearch
     val selectedExtensionId = selectedExtension?.id
+    val headerNestedScrollConnection = rememberTopBarAndSearchBarNestedScrollConnection(
+        topBarBehavior = scrollBehavior,
+        searchBarBehavior = if (hideCompactSearchBar) searchBarScrollBehavior else null,
+    )
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
-            .topBarWheelScroll(scrollBehavior, expandOnly = true)
-            .then(
-                if (hideCompactSearchBar && searchBarScrollBehavior != null) {
-                    Modifier.nestedScroll(searchBarScrollBehavior.nestedScrollConnection)
-                } else {
-                    Modifier
-                },
-            ),
+            .nestedScroll(headerNestedScrollConnection)
+            .topBarWheelScroll(scrollBehavior, expandOnly = true),
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
@@ -571,6 +604,7 @@ private fun SearchMainScaffold(
                 isContentScrolling = isContentScrolling,
                 paneRootCoordinates = paneRootCoordinates,
                 onCollapsedBoundsChanged = onCollapsedBoundsChanged,
+                onRefresh = onRefresh,
                 onAccountClick = onAccountClick,
             ) {
                 SearchBarInputField(
@@ -594,7 +628,6 @@ private fun SearchMainScaffold(
     ) { innerPadding ->
         val extraTopProvider: () -> Dp = {
             when {
-                currentFeedHasTabs -> 0.dp
                 hideCompactSearchBar ->
                     8.dp * scrollBehavior.hiddenFraction * searchBarScrollState.hiddenFraction
                 !showFixedCompactBar && (!isLargeScreen || !supportsSearch || compactWindow) ->
@@ -629,6 +662,7 @@ private fun SearchMainScaffold(
                 currentSelectedExtensionId = selectedExtensionId,
                 viewModel = viewModel,
                 scrollBehavior = scrollBehavior,
+                searchBarScrollState = searchBarScrollState,
                 onBindActiveState = { list, ptr -> onBindActiveState(extensionId, list, ptr) },
                 onOpenSort = { if (isCurrentPane) onOpenSort(extensionId) },
                 onOpenMore = { request -> if (isCurrentPane) onOpenMore(extensionId, request) },
@@ -653,6 +687,7 @@ private fun SearchTopBarArea(
     isContentScrolling: () -> Boolean,
     paneRootCoordinates: () -> LayoutCoordinates?,
     onCollapsedBoundsChanged: (Rect) -> Unit,
+    onRefresh: () -> Unit,
     onAccountClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -680,7 +715,7 @@ private fun SearchTopBarArea(
                 title = "Search",
                 subtitle = null,
                 icon = null,
-                navigationIcon = null,
+                navigationIcon = { EchoMonoTopBarLogoButton(onRefresh = onRefresh) },
                 actions = {
                     if (showAccountInTopBar) {
                         AccountSwitcher(onClick = onAccountClick)
@@ -689,6 +724,7 @@ private fun SearchTopBarArea(
                 collapsedHeight = collapsedHeight,
                 expandedHeight = 84.dp + extraBottom,
                 titleBottomPadding = 12.dp + extraBottom,
+                collapsedTitleStartOffset = (-8).dp,
                 hideOnScroll = !useLargeTopSearchBar || compactWindow,
                 windowInsets = WindowInsets(0.dp),
                 colors = echoTopAppBarColors(),
@@ -872,6 +908,7 @@ private fun SearchExtensionFeedSlot(
     currentSelectedExtensionId: String?,
     viewModel: SearchViewModel,
     scrollBehavior: TopAppBarScrollBehavior,
+    searchBarScrollState: SearchBarScrollState,
     onBindActiveState: (LazyListState, EchoPullToRefreshState) -> Unit,
     onOpenSort: () -> Unit,
     onOpenMore: (MainMoreSheetState) -> Unit,
@@ -882,14 +919,6 @@ private fun SearchExtensionFeedSlot(
         liveExtension = extensionComponent.get(extensionId),
     ) ?: return
 
-    val slotListState = rememberLazyListState()
-    val slotPullToRefreshState = rememberEchoPullToRefreshState()
-    SideEffect {
-        if (isCurrentPane && extensionId == currentSelectedExtensionId) {
-            onBindActiveState(slotListState, slotPullToRefreshState)
-        }
-    }
-
     val isLive = isCurrentPane &&
         extensionId == currentSelectedExtensionId &&
         viewModel.boundExtensionId == extensionId
@@ -898,6 +927,16 @@ private fun SearchExtensionFeedSlot(
         boundExtensionId = viewModel.boundExtensionId,
         liveFeedState = viewModel.feedState,
     )
+    val slotListState = rememberRestorableLazyListState(
+        key = "search:$extensionId",
+        readyToRestore = !slotFeedState.isInitialLoading && slotFeedState.displayItems.isNotEmpty(),
+    )
+    val slotPullToRefreshState = rememberEchoPullToRefreshState()
+    SideEffect {
+        if (isCurrentPane && extensionId == currentSelectedExtensionId) {
+            onBindActiveState(slotListState, slotPullToRefreshState)
+        }
+    }
     val liveSubmittedQuery = viewModel.submittedQuery
     val submittedQueryRef = remember(extensionId) {
         FrozenValueRef(if (isLive) liveSubmittedQuery else "")
@@ -940,6 +979,7 @@ private fun SearchExtensionFeedSlot(
         isLive = isLive,
         listState = slotListState,
         scrollBehavior = scrollBehavior,
+        searchBarScrollState = searchBarScrollState,
         pullToRefreshState = slotPullToRefreshState,
         actions = slotActions,
         onOpenSort = onOpenSort,
@@ -956,6 +996,7 @@ private fun SearchFeedBody(
     isLive: Boolean,
     listState: LazyListState,
     scrollBehavior: TopAppBarScrollBehavior,
+    searchBarScrollState: SearchBarScrollState,
     pullToRefreshState: EchoPullToRefreshState,
     actions: FeedActions,
     onOpenSort: () -> Unit,
@@ -994,8 +1035,8 @@ private fun SearchFeedBody(
     } else {
         "Try a different keyword or switch tabs."
     }
-    val canPullToRefresh = remember(scrollBehavior) {
-        { scrollBehavior.effectiveCollapsedFraction == 0f }
+    val canPullToRefresh = remember(scrollBehavior, searchBarScrollState) {
+        { scrollBehavior.effectiveCollapsedFraction == 0f && searchBarScrollState.scrollOffset >= -0.5f }
     }
 
     EchoFeedListHost(

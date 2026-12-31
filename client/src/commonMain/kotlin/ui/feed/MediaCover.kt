@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,6 +54,7 @@ import com.skydoves.landscapist.image.LandscapistImageState
 import com.skydoves.landscapist.image.convertToImageBitmap
 import com.skydoves.landscapist.plugins.ImagePlugin
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
+import dev.brahmkshatriya.echo.app.platform.platformIoDispatcher
 import dev.brahmkshatriya.echo.app.ui.components.BetterImage
 import dev.brahmkshatriya.echo.app.ui.components.PlayingBarsBadge
 import dev.brahmkshatriya.echo.app.ui.components.PlayingBarsCoverOverlay
@@ -67,7 +69,9 @@ import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.MediaList
+import dev.brahmkshatriya.echo.models.Track
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,18 +91,18 @@ internal val SmallMediaCoverCornerRadius: Dp = 4.dp
 internal val MediaCoverShape: RoundedCornerShape = RoundedCornerShape(MediaCoverCornerRadius)
 internal val SmallMediaCoverShape: RoundedCornerShape = RoundedCornerShape(SmallMediaCoverCornerRadius)
 internal val MediaCoverOutlineWidth: Dp = 0.5.dp
-private const val MAX_COVER_STACK_COLOR_CACHE_ENTRIES = 256
-private const val MAX_COVER_PALETTE_CACHE_ENTRIES = 64
+private const val MAX_COVER_STACK_COLOR_CACHE_ENTRIES = 160
+private const val MAX_COVER_PALETTE_CACHE_ENTRIES = 32
 private const val MAX_DECODED_BYTES_BITMAP_CACHE_ENTRIES = 64
 
 /**
- * Bounded, content-hashed cache key for raw [ByteArray] images so byte buffers are never retained
- * as keys in global caches.
+ * Bounded, O(1) sampled cache key for raw [ByteArray] images so byte buffers are never retained
+ * as keys in global caches and full-buffer hashing never blocks the UI thread.
  */
 internal data class BytesCacheKey(
     val size: Int,
-    val contentHash: Int,
     val headHash: Int,
+    val midHash: Int,
     val tailHash: Int,
 )
 
@@ -109,6 +113,14 @@ internal fun bytesCacheKey(bytes: ByteArray): BytesCacheKey {
     for (i in 0 until headEnd) {
         head = 31 * head + bytes[i]
     }
+    var mid = 1
+    if (size > 64) {
+        val midStart = ((size - 64) / 2).coerceAtLeast(0)
+        val midEnd = minOf(size, midStart + 64)
+        for (i in midStart until midEnd) {
+            mid = 31 * mid + bytes[i]
+        }
+    }
     var tail = 1
     val tailStart = maxOf(0, size - 64)
     for (i in tailStart until size) {
@@ -116,8 +128,8 @@ internal fun bytesCacheKey(bytes: ByteArray): BytesCacheKey {
     }
     return BytesCacheKey(
         size = size,
-        contentHash = bytes.contentHashCode(),
         headHash = head,
+        midHash = mid,
         tailHash = tail,
     )
 }
@@ -201,11 +213,27 @@ private class ReactiveKeyLruCache<V>(private val maxEntries: Int) {
         }
         cell.value = value
     }
+
+    fun clear() {
+        val cleared = withLock {
+            val existing = cells.values.toList()
+            cells.clear()
+            populated.clear()
+            existing
+        }
+        for (cell in cleared) {
+            cell.value = null
+        }
+    }
 }
 
 private val CoverStackColorCache = ReactiveKeyLruCache<CoverStackSeed>(MAX_COVER_STACK_COLOR_CACHE_ENTRIES)
 private val CoverPaletteCache = ReactiveKeyLruCache<Palette>(MAX_COVER_PALETTE_CACHE_ENTRIES)
 private val DecodedBytesBitmapCache = ReactiveKeyLruCache<ImageBitmap>(MAX_DECODED_BYTES_BITMAP_CACHE_ENTRIES)
+
+internal fun clearDecodedCoverBitmapCache() {
+    DecodedBytesBitmapCache.clear()
+}
 
 private sealed interface DecodedBitmapState {
     data object Loading : DecodedBitmapState
@@ -216,6 +244,7 @@ private sealed interface DecodedBitmapState {
 @Composable
 private fun rememberDecodedImageBitmapState(
     cacheKey: Any?,
+    readDispatcher: CoroutineDispatcher = Dispatchers.Default,
     bytesProvider: () -> ByteArray?,
 ): DecodedBitmapState {
     if (cacheKey == null) return DecodedBitmapState.Failed
@@ -225,9 +254,13 @@ private fun rememberDecodedImageBitmapState(
     if (cached != null) return DecodedBitmapState.Ready(cached)
     if (!failed && !LocalInspectionMode.current) {
         LaunchedEffect(cacheKey) {
-            val decoded = withContext(Dispatchers.Default) {
-                val bytes = bytesProvider() ?: return@withContext null
-                if (bytes.isEmpty()) null else runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+            val bytes = withContext(readDispatcher) { bytesProvider() }
+            val decoded = if (bytes == null || bytes.isEmpty()) {
+                null
+            } else {
+                withContext(Dispatchers.Default) {
+                    runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+                }
             }
             if (decoded != null) {
                 DecodedBytesBitmapCache.put(cacheKey, decoded)
@@ -243,7 +276,7 @@ private fun rememberDecodedImageBitmapState(
 internal fun rememberDecodedImageBitmap(
     cacheKey: Any?,
     bytesProvider: () -> ByteArray?,
-): ImageBitmap? = (rememberDecodedImageBitmapState(cacheKey, bytesProvider) as? DecodedBitmapState.Ready)?.bitmap
+): ImageBitmap? = (rememberDecodedImageBitmapState(cacheKey, bytesProvider = bytesProvider) as? DecodedBitmapState.Ready)?.bitmap
 
 private val coverExtractionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 private val coverExtractionPermits = Semaphore(2)
@@ -260,6 +293,7 @@ private fun coverColorCacheKey(
         is ImageSource.Url -> source.url
         is ImageSource.Uri -> source.uri
         is ImageSource.Asset -> "asset:${extensionPackageId.orEmpty()}:${source.path}"
+        is ImageSource.Custom -> "custom:${extensionPackageId.orEmpty()}:${source.id}"
         is ImageSource.Bytes -> bytesCacheKey(source.data)
         is ImageSource.HexColor, null -> return null
     }
@@ -436,6 +470,28 @@ internal fun Modifier.circleCoverOutline(
 }
 
 @Composable
+internal fun rememberResolvedCustomImage(
+    source: ImageSource.Custom,
+    extensionPackageId: String?,
+): ImageSource? {
+    if (LocalInspectionMode.current) return null
+    val extensionComponent = LocalExtensionComponent.current
+    val artworkRevision = extensionComponent.localArtworkRevision
+    val initialHit = remember(source.id, extensionPackageId, artworkRevision) {
+        extensionComponent.peekCachedCustomImage(extensionPackageId, source.id)
+    }
+    var resolved by remember(source.id, extensionPackageId, artworkRevision) {
+        mutableStateOf(initialHit?.source)
+    }
+    LaunchedEffect(source.id, extensionPackageId, artworkRevision) {
+        if (initialHit == null) {
+            resolved = extensionComponent.resolveCustomImage(extensionPackageId, source.id)
+        }
+    }
+    return resolved
+}
+
+@Composable
 internal fun EchoImageSource(
     source: ImageSource?,
     contentDescription: String?,
@@ -450,27 +506,36 @@ internal fun EchoImageSource(
 ) {
     val extensionComponent = LocalExtensionComponent.current
     val isInspection = LocalInspectionMode.current
-    val imageLoader = if (!isInspection && fallbackIcon != null && (source is ImageSource.Url || source is ImageSource.Uri)) {
+    val effectiveSource: ImageSource? = if (source is ImageSource.Custom) {
+        rememberResolvedCustomImage(source, extensionPackageId)
+    } else {
+        source
+    }
+    val imageLoader = if (
+        !isInspection &&
+        fallbackIcon != null &&
+        (effectiveSource is ImageSource.Url || effectiveSource is ImageSource.Uri)
+    ) {
         rememberImageLoader()
     } else {
         null
     }
-    val initiallyLoaded = remember(source, imageLoader) {
-        when (source) {
-            is ImageSource.Url -> imageLoader?.peekMemoryCache(source.url) != null
-            is ImageSource.Uri -> imageLoader?.peekMemoryCache(source.uri) != null
+    val initiallyLoaded = remember(effectiveSource, imageLoader) {
+        when (effectiveSource) {
+            is ImageSource.Url -> imageLoader?.peekMemoryCache(effectiveSource.url) != null
+            is ImageSource.Uri -> imageLoader?.peekMemoryCache(effectiveSource.uri) != null
             else -> false
         }
     }
-    var imageLoaded by remember(source) { mutableStateOf(initiallyLoaded) }
+    var imageLoaded by remember(effectiveSource) { mutableStateOf(initiallyLoaded) }
     var retainedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    val isBitmapBackedSource = source is ImageSource.Bytes || source is ImageSource.Asset
+    val isBitmapBackedSource = effectiveSource is ImageSource.Bytes || effectiveSource is ImageSource.Asset
     LaunchedEffect(isBitmapBackedSource) {
         if (!isBitmapBackedSource) retainedBitmap = null
     }
 
     val onStateChanged: ((LandscapistImageState) -> Unit)? = remember(
-        source,
+        effectiveSource,
         fallbackIcon,
         extractColorKey,
         extractTopFraction,
@@ -496,7 +561,7 @@ internal fun EchoImageSource(
         modifier = modifier.background(colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {
-        if (fallbackIcon != null && !imageLoaded && source !is ImageSource.HexColor) {
+        if (fallbackIcon != null && !imageLoaded && effectiveSource !is ImageSource.HexColor) {
             Icon(
                 painter = painterResource(fallbackIcon),
                 contentDescription = null,
@@ -504,35 +569,40 @@ internal fun EchoImageSource(
                 modifier = Modifier.fillMaxSize(fallbackIconFraction),
             )
         }
-        when (source) {
-            null -> Unit
+        val effectiveContentScale = if (source.isCropRequested() || effectiveSource.isCropRequested()) {
+            ContentScale.Crop
+        } else {
+            contentScale
+        }
+        when (effectiveSource) {
+            null, is ImageSource.Custom -> Unit
             is ImageSource.Url -> {
                 BetterImage(
-                    model = { source.url },
+                    model = { effectiveSource.url },
                     contentDescription = contentDescription,
                     modifier = Modifier.fillMaxSize(),
-                    headers = source.headers,
-                    contentScale = contentScale,
+                    headers = effectiveSource.headers,
+                    contentScale = effectiveContentScale,
                     onImageStateChanged = onStateChanged,
                 )
             }
             is ImageSource.Uri -> {
                 BetterImage(
-                    model = { source.uri },
+                    model = { effectiveSource.uri },
                     contentDescription = contentDescription,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = contentScale,
+                    contentScale = effectiveContentScale,
                     onImageStateChanged = onStateChanged,
                 )
             }
             is ImageSource.Bytes -> {
-                val bytesKey = remember(source) { bytesCacheKey(source.data) }
-                val decodeState = rememberDecodedImageBitmapState(bytesKey) { source.data }
+                val bytesKey = remember(effectiveSource) { bytesCacheKey(effectiveSource.data) }
+                val decodeState = rememberDecodedImageBitmapState(bytesKey) { effectiveSource.data }
                 RetainedBitmapCoverImage(
                     decodeState = decodeState,
                     retainedBitmap = retainedBitmap,
                     contentDescription = contentDescription,
-                    contentScale = contentScale,
+                    contentScale = effectiveContentScale,
                     extractColorKey = extractColorKey,
                     extractTopFraction = extractTopFraction,
                     onRetained = { retainedBitmap = it },
@@ -544,17 +614,20 @@ internal fun EchoImageSource(
                 )
             }
             is ImageSource.Asset -> {
-                val assetKey = remember(extensionPackageId, source.path) {
-                    extensionPackageId?.let { "asset:$it:${source.path}" }
+                val assetKey = remember(extensionPackageId, effectiveSource.path) {
+                    extensionPackageId?.let { "asset:$it:${effectiveSource.path}" }
                 }
-                val decodeState = rememberDecodedImageBitmapState(assetKey) {
-                    extensionPackageId?.let { extensionComponent.readCachedAsset(it, source.path) }
+                val decodeState = rememberDecodedImageBitmapState(
+                    cacheKey = assetKey,
+                    readDispatcher = platformIoDispatcher,
+                ) {
+                    extensionPackageId?.let { extensionComponent.readCachedAsset(it, effectiveSource.path) }
                 }
                 RetainedBitmapCoverImage(
                     decodeState = decodeState,
                     retainedBitmap = retainedBitmap,
                     contentDescription = contentDescription,
-                    contentScale = contentScale,
+                    contentScale = effectiveContentScale,
                     extractColorKey = extractColorKey,
                     extractTopFraction = extractTopFraction,
                     onRetained = { retainedBitmap = it },
@@ -566,13 +639,22 @@ internal fun EchoImageSource(
                 )
             }
             is ImageSource.HexColor -> {
-                val parsed = remember(source.hex) { parseHexColorOrNull(source.hex) }
+                val parsed = remember(effectiveSource.hex) { parseHexColorOrNull(effectiveSource.hex) }
                 if (parsed != null) {
                     Spacer(Modifier.fillMaxSize().background(parsed))
                 }
             }
         }
     }
+}
+
+private fun ImageSource?.isCropRequested(): Boolean = when (this) {
+    is ImageSource.Url -> crop
+    is ImageSource.Uri -> crop
+    is ImageSource.Asset -> crop
+    is ImageSource.Custom -> crop
+    is ImageSource.Bytes -> crop
+    is ImageSource.HexColor, null -> false
 }
 
 private fun handleEchoImageState(
@@ -658,6 +740,28 @@ internal fun coverRoundedShape(cornerRadius: Dp): RoundedCornerShape = when (cor
 }
 
 @Composable
+internal fun TrackCoverProgressBar(
+    progress: Float,
+    height: Dp = 3.dp,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(Color.Black.copy(alpha = 0.45f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(clamped)
+                .fillMaxHeight()
+                .background(colorScheme.primary),
+        )
+    }
+}
+
+@Composable
 internal fun MediaCover(
     item: MediaItem,
     modifier: Modifier = Modifier,
@@ -665,6 +769,7 @@ internal fun MediaCover(
     isPlaying: Boolean = false,
     isLoading: Boolean = false,
     showListStack: Boolean = true,
+    showPlayedProgress: Boolean = true,
     compact: Boolean = false,
     aspectRatio: Float = 1f,
     cornerRadius: Dp = MediaCoverCornerRadius,
@@ -725,6 +830,13 @@ internal fun MediaCover(
                 if (isPlaying && compact) {
                     PlayingBarsCoverOverlay(animating = true)
                 }
+                if (showPlayedProgress && item is Track) {
+                    MediaCoverPlayedProgressOverlay(
+                        track = item,
+                        compact = compact,
+                        modifier = Modifier.align(Alignment.BottomStart),
+                    )
+                }
                 MediaCoverLoadingOverlay(visible = isLoading)
             }
             if (isPlaying && !compact && !isLoading) {
@@ -737,6 +849,22 @@ internal fun MediaCover(
             }
         }
     }
+}
+
+@Composable
+private fun MediaCoverPlayedProgressOverlay(
+    track: Track,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val playedFraction = remember(track.playedDurationMs, track.durationMs) {
+        trackPlayedProgressFraction(track)
+    } ?: return
+    TrackCoverProgressBar(
+        progress = playedFraction,
+        height = if (compact) 3.dp else 4.dp,
+        modifier = modifier,
+    )
 }
 
 @Composable

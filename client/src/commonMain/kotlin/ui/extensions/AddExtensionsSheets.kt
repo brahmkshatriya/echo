@@ -76,6 +76,8 @@ import androidx.compose.ui.unit.sp
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.extensions.WasmRuntimeCompileStatus
 import dev.brahmkshatriya.echo.app.extensions.rememberExtensionFilePicker
+import dev.brahmkshatriya.echo.app.ui.BlockDesktopUnmountEffect
+import dev.brahmkshatriya.echo.app.ui.SuppressAppActivityStatusEffect
 import dev.brahmkshatriya.echo.app.ui.components.EchoModalBottomSheet
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshDefaults
 import dev.brahmkshatriya.echo.app.ui.components.EchoSheetHeader
@@ -106,6 +108,8 @@ internal fun AddExtensionsBottomSheet(
 ) {
     val isBusy = controller.isBusy
     val latestIsBusy by rememberUpdatedState(isBusy)
+    BlockDesktopUnmountEffect(blocked = isBusy)
+    SuppressAppActivityStatusEffect(suppressed = isBusy)
     val selection = controller.pendingInstallSelection
     val stage = when {
         isBusy -> AddExtensionsSheetStage.Progress
@@ -195,6 +199,7 @@ private fun AddExtensionsProgressContent(
     wasmCompilingExtensionName: String?,
 ) {
     val displayTitle = when (wasmCompileStatus) {
+        WasmRuntimeCompileStatus.DownloadingRuntime -> "Downloading Wasm runtime…"
         WasmRuntimeCompileStatus.CompilingRuntime -> "Cold-compiling Wasm runtime…"
         WasmRuntimeCompileStatus.CompilingExtension -> {
             if (!wasmCompilingExtensionName.isNullOrBlank()) {
@@ -208,6 +213,8 @@ private fun AddExtensionsProgressContent(
         -> title
     }
     val compileNote = when (wasmCompileStatus) {
+        WasmRuntimeCompileStatus.DownloadingRuntime ->
+            "Fetching the compatible Wasm runtime pack for this extension (saved locally for offline use)."
         WasmRuntimeCompileStatus.CompilingRuntime ->
             "First-time Wasm setup can take a moment. Future installs will be much faster."
         WasmRuntimeCompileStatus.CompilingExtension ->
@@ -452,9 +459,13 @@ private fun AddExtensionsSelectionContent(
 
         HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
 
+        val selectedHasNativeDriver = selection.items.any { item ->
+            item.key in selection.selectedKeys && item.candidate.requiresNativeDriver
+        }
         SelectionFooter(
             showSaveStore = selection.storeToSave != null,
             saveStoreChecked = selection.saveStoreChecked,
+            showNativeDriverWarning = selectedHasNativeDriver,
             errorMessage = errorMessage,
             canConfirm = canConfirm,
             selectedCount = selectedCount,
@@ -531,6 +542,7 @@ private fun LazyListScope.candidateSelectionGroup(
 private fun SelectionFooter(
     showSaveStore: Boolean,
     saveStoreChecked: Boolean,
+    showNativeDriverWarning: Boolean,
     errorMessage: String?,
     canConfirm: Boolean,
     selectedCount: Int,
@@ -549,6 +561,20 @@ private fun SelectionFooter(
             ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (showNativeDriverWarning) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colorScheme.errorContainer,
+                contentColor = colorScheme.onErrorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Includes a native driver that runs outside the Wasm sandbox. Install only from trusted sources.",
+                    style = typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
         if (showSaveStore) {
             SaveExtensionStoreToggleCard(
                 checked = saveStoreChecked,
@@ -697,6 +723,9 @@ private fun CandidateRowBadges(
     if (showAdultBadge && candidate.adultContent != EchoAdultContent.No) {
         val isYes = candidate.adultContent == EchoAdultContent.Yes
         AdultExtensionBadge(label = if (isYes) "18+" else "18+?", confirmed = isYes)
+    }
+    if (candidate.requiresNativeDriver) {
+        CandidateStatusBadge("Native driver", colorScheme.errorContainer, colorScheme.onErrorContainer)
     }
     if (isUpdate) {
         CandidateStatusBadge("Update", colorScheme.primaryContainer, colorScheme.onPrimaryContainer)

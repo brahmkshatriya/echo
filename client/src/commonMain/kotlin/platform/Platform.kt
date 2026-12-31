@@ -12,22 +12,11 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlin.math.max
-import kotlin.math.roundToInt
-import kotlin.time.Clock
-
-internal const val ECHO_APP_NAME: String = "Echo"
-
-interface Platform {
-    val name: String
-    val deviceName: String
-}
-
-expect fun getPlatform(): Platform
 
 @get:Composable
 expect val hasTouchInput: State<Boolean>
@@ -95,28 +84,11 @@ internal fun rememberClipboardLinkSharer(
  */
 expect fun ImageBitmap.toByteArray(quality: Int, maxSize: Int = Int.MAX_VALUE): ByteArray
 
-/** Current local wall-clock hour of day in `0..23`. */
-expect fun currentLocalHour(): Int
-
-/** Current local wall-clock minute of hour in `0..59`. */
-expect fun currentLocalMinute(): Int
-
 /**
  * Converts a platform vertical `PointerEventType.Scroll` delta into vertical content pixels
  * where positive means scrolling up / expanding top chrome and negative means scrolling down / collapsing.
  */
 internal expect fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float
-
-internal enum class EchoLogLevel { Debug, Info, Warn, Error }
-
-internal expect fun echoPlatformLog(
-    level: EchoLogLevel,
-    tag: String,
-    message: String,
-    throwable: Throwable? = null,
-)
-
-internal fun currentEpochMillis(): Long = Clock.System.now().toEpochMilliseconds()
 
 /**
  * Controls how hidden (`interactive = false`) extension WebViews are laid out so the underlying
@@ -148,15 +120,10 @@ internal enum class HiddenWebViewHostMode {
 internal expect val hiddenWebViewHostMode: HiddenWebViewHostMode
 
 /**
- * Computes scaled bitmap dimensions fitting within [maxSize] along the longest edge without
- * upscaling, or returns `null` when no scaling is needed.
+ * Returns a callback that triggers a tactile tick when scrolling through discrete ruler or
+ * scrubber detents, distinguishing `major` ticks from minor ticks where supported.
  */
-internal fun computeScaledBitmapSize(width: Int, height: Int, maxSize: Int): Pair<Int, Int>? {
-    if (width <= 0 || height <= 0 || maxSize <= 0) return null
-    val longest = max(width, height)
-    if (longest <= maxSize) return null
-    val scale = maxSize.toDouble() / longest.toDouble()
-    val targetWidth = (width * scale).roundToInt().coerceAtLeast(1)
-    val targetHeight = (height * scale).roundToInt().coerceAtLeast(1)
-    return targetWidth to targetHeight
-}
+@Composable
+internal expect fun rememberScrollTickHaptic(): (major: Boolean) -> Unit
+
+internal expect val platformIoDispatcher: CoroutineDispatcher

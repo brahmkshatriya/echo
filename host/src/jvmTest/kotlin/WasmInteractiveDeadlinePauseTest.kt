@@ -16,17 +16,16 @@ import dev.brahmkshatriya.echo.protocol.WireHandshakeResponse
 import dev.brahmkshatriya.echo.protocol.decodeWire
 import dev.brahmkshatriya.echo.protocol.encodeWire
 import dev.brahmkshatriya.echo.protocol.encodeWireRequest
-import dev.brahmkshatriya.wasmtime.WasmtimeExtensionTransport
-import dev.brahmkshatriya.wasmtime.WasmtimeHostServiceDispatcher
-import dev.brahmkshatriya.wasmtime.WasmtimeHttpHeader
-import dev.brahmkshatriya.wasmtime.WasmtimeHttpRequest
-import dev.brahmkshatriya.wasmtime.WasmtimeRemoteResourceOperation
-import dev.brahmkshatriya.wasmtime.generated.EchoWasmBridgeWasmtimeProxy
-import dev.brahmkshatriya.wasmtime.loadWasmtimeExtensionWithTransport
+import dev.brahmkshatriya.nanowasm.NanoWasmExtensionTransport
+import dev.brahmkshatriya.nanowasm.NanoWasmHostServiceDispatcher
+import dev.brahmkshatriya.nanowasm.NanoWasmHttpHeader
+import dev.brahmkshatriya.nanowasm.NanoWasmHttpRequest
+import dev.brahmkshatriya.nanowasm.NanoWasmRemoteResourceOperation
+import dev.brahmkshatriya.nanowasm.generated.EchoWasmBridgeNanoWasmProxy
+import dev.brahmkshatriya.nanowasm.loadNanoWasmExtensionWithTransport
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val HANDSHAKE_METHOD_ID: Int = -858069766
@@ -36,10 +35,10 @@ private const val ON_UNLOAD_METHOD_ID: Int = Int.MIN_VALUE + 1
 
 class WasmInteractiveDeadlinePauseTest {
     @Test
-    fun interactiveWebViewAndMessagePauseDeadlineWhileHiddenWebViewDoesNot() = runBlocking {
+    fun interactiveAndHiddenWebViewsAndMessagePauseDeadline() = runBlocking {
         val observed = mutableMapOf<String, FakeTransport>()
         var interactivePausedDuringRun = false
-        var hiddenPausedDuringRun = true
+        var hiddenPausedDuringRun = false
         var messagePausedDuringShow = false
 
         val manager = WasmExtensionManager(
@@ -62,10 +61,10 @@ class WasmInteractiveDeadlinePauseTest {
                     val dispatcher = services.createServiceDispatcher(extensionId)
                     val transport = FakeTransport(extensionId, dispatcher)
                     observed[extensionId] = transport
-                    loadWasmtimeExtensionWithTransport(
+                    loadNanoWasmExtensionWithTransport(
                         transport = transport,
                         closeHostServices = { dispatcher.closeAsync() },
-                        proxyFactory = ::EchoWasmBridgeWasmtimeProxy,
+                        proxyFactory = ::EchoWasmBridgeNanoWasmProxy,
                     )
                 },
             ),
@@ -91,9 +90,9 @@ class WasmInteractiveDeadlinePauseTest {
                 ),
             )
             assertTrue(hiddenResp.ok)
-            assertFalse(hiddenPausedDuringRun, "non-interactive WebView must keep Wasm execution deadline active")
+            assertTrue(hiddenPausedDuringRun, "non-interactive WebView must also pause Wasm execution deadline")
             assertEquals(0, transport.pauseDepth)
-            assertEquals(1, transport.totalPauses)
+            assertEquals(2, transport.totalPauses)
 
             val msgResp = transport.sendHostCallback(
                 EchoHostCallbackRequest.MessageShow(text = "Check this", actionLabel = "Open"),
@@ -101,7 +100,7 @@ class WasmInteractiveDeadlinePauseTest {
             assertTrue(msgResp.ok)
             assertTrue(messagePausedDuringShow, "interactive message prompt must pause Wasm execution deadline")
             assertEquals(0, transport.pauseDepth)
-            assertEquals(2, transport.totalPauses)
+            assertEquals(3, transport.totalPauses)
         } finally {
             manager.closeAsync()
         }
@@ -177,10 +176,10 @@ class WasmInteractiveDeadlinePauseTest {
             onWireInvoke = onWireInvoke?.let { handler -> { fake -> handler(extensionId, fake) } },
         )
         observed[extensionId] = transport
-        loadWasmtimeExtensionWithTransport(
+        loadNanoWasmExtensionWithTransport(
             transport = transport,
             closeHostServices = { dispatcher.closeAsync() },
-            proxyFactory = ::EchoWasmBridgeWasmtimeProxy,
+            proxyFactory = ::EchoWasmBridgeNanoWasmProxy,
         )
     }
 
@@ -214,9 +213,9 @@ class WasmInteractiveDeadlinePauseTest {
 
     private class FakeTransport(
         private val extensionId: String,
-        private val dispatcher: WasmtimeHostServiceDispatcher,
+        private val dispatcher: NanoWasmHostServiceDispatcher,
         private val onWireInvoke: (suspend (FakeTransport) -> ByteArray)? = null,
-    ) : WasmtimeExtensionTransport {
+    ) : NanoWasmExtensionTransport {
         var hostCallbackHandle: Long = -1L
             private set
         var pauseDepth: Int = 0
@@ -256,14 +255,14 @@ class WasmInteractiveDeadlinePauseTest {
 
         suspend fun sendHostCallback(request: EchoHostCallbackRequest): WireEnvelope {
             val response = dispatcher.execute(
-                WasmtimeHttpRequest(
+                NanoWasmHttpRequest(
                     method = "RESOURCE_INVOKE",
-                    url = "wasmtime://host-resource",
+                    url = "nanowasm://host-resource",
                     headers = listOf(
-                        WasmtimeHttpHeader("X-Wasmtime-Host-Resource-Handle", hostCallbackHandle.toString()),
-                        WasmtimeHttpHeader(
-                            "X-Wasmtime-Host-Resource-Operation",
-                            WasmtimeRemoteResourceOperation.CALL.toString(),
+                        NanoWasmHttpHeader("X-NanoWasm-Host-Resource-Handle", hostCallbackHandle.toString()),
+                        NanoWasmHttpHeader(
+                            "X-NanoWasm-Host-Resource-Operation",
+                            NanoWasmRemoteResourceOperation.CALL.toString(),
                         ),
                     ),
                     body = encodeWire(request),

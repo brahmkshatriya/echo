@@ -1,13 +1,10 @@
 package dev.brahmkshatriya.echo.app.ui.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.DragInteraction
@@ -20,10 +17,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import kotlin.coroutines.coroutineContext
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -62,6 +68,10 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+private const val SQUIGGLE_FRAME_INTERVAL_NANOS = 16_000_000L
+private const val SQUIGGLE_FRAME_SLEEP_MS = 12L
+private const val MAX_SQUIGGLE_DELTA_SECONDS = 0.1f
 
 /**
  * A slider whose active track can be rendered as a configurable squiggle.
@@ -115,7 +125,7 @@ fun SquigglySlider(
     val currentValue = rememberUpdatedState(value)
     val currentSteps = rememberUpdatedState(steps)
     val layoutDirection = LocalLayoutDirection.current
-    val waveOffset = remember { Animatable(0f) }
+    val waveOffset = remember { mutableFloatStateOf(0f) }
     val isDragged by source.collectIsDraggedAsState()
     val isHovered by source.collectIsHoveredAsState()
     val isFocused by source.collectIsFocusedAsState()
@@ -145,24 +155,41 @@ fun SquigglySlider(
         label = "Squiggly slider amplitude",
     )
     val pathPool = remember { SquigglySliderPathPool() }
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val windowVisible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
 
-    LaunchedEffect(squiggleAmplitude, squiggleWavelength, waveSpeed) {
+    LaunchedEffect(squiggleAmplitude, squiggleWavelength, waveSpeed, windowVisible) {
+        if (!windowVisible) return@LaunchedEffect
         if (squiggleWavelength <= 0.dp || waveSpeed <= 0.dp) {
-            waveOffset.snapTo(0f)
+            waveOffset.floatValue = 0f
             return@LaunchedEffect
         }
 
         if (squiggleAmplitude <= 0f) return@LaunchedEffect
 
-        val durationMillis =
-            ((squiggleWavelength / waveSpeed) * 1_000f).roundToInt().coerceAtLeast(1)
-        while (true) {
-            val start = waveOffset.value % 1f
-            waveOffset.snapTo(start)
-            waveOffset.animateTo(
-                targetValue = start + 1f,
-                animationSpec = tween(durationMillis = durationMillis, easing = LinearEasing),
-            )
+        val cyclesPerSecond = waveSpeed / squiggleWavelength
+        var previousNanos = 0L
+        while (coroutineContext.isActive) {
+            var sleepMs = 0L
+            withFrameNanos { now ->
+                val elapsed = if (previousNanos == 0L) Long.MAX_VALUE else now - previousNanos
+                if (elapsed < SQUIGGLE_FRAME_INTERVAL_NANOS) {
+                    sleepMs = ((SQUIGGLE_FRAME_INTERVAL_NANOS - elapsed) / 1_000_000L - 2L)
+                        .coerceAtLeast(1L)
+                    return@withFrameNanos
+                }
+                val dt = if (previousNanos == 0L) {
+                    0f
+                } else {
+                    (elapsed / 1_000_000_000f).coerceIn(0f, MAX_SQUIGGLE_DELTA_SECONDS)
+                }
+                previousNanos = now
+                if (dt > 0f) {
+                    waveOffset.floatValue = (waveOffset.floatValue + dt * cyclesPerSecond) % 1f
+                }
+                sleepMs = SQUIGGLE_FRAME_SLEEP_MS
+            }
+            if (sleepMs > 0L) delay(sleepMs.milliseconds)
         }
     }
 
@@ -273,7 +300,7 @@ fun SquigglySlider(
             segmentGapWidthPx = segmentGapWidth.toPx(),
             squiggleAmplitude = animatedSquiggleAmplitudeState.value,
             squiggleWavelengthPx = squiggleWavelength.toPx(),
-            squigglePhase = squigglePhase + waveOffset.value,
+            squigglePhase = squigglePhase + waveOffset.floatValue,
             trackHeightPx = trackHeight.toPx(),
             trackStrokeWidthPx = strokeWidth,
             trackCornerSize = trackCornerSize,
@@ -342,7 +369,7 @@ private fun Modifier.squigglySliderPointerInput(
         if (!cancelled) onValueChangeFinished()
     }
 
-    detectDragGestures(
+    detectHorizontalDragGestures(
         onDragStart = {
             val start = DragInteraction.Start()
             // Keep the pass from the start of the gesture as the thumb wraps.
@@ -352,7 +379,7 @@ private fun Modifier.squigglySliderPointerInput(
         },
         onDragEnd = { finishDrag(cancelled = false) },
         onDragCancel = { finishDrag(cancelled = true) },
-        onDrag = { change, _ ->
+        onHorizontalDrag = { change, _ ->
             change.consume()
             onValueChange(
                 valueAt(
@@ -691,7 +718,7 @@ private fun DrawScope.drawSquiggleTrackSegment(
     val endRadius = endCornerRadiusPx.coerceIn(0f, maxCornerRadius)
     val bodyStartX = startX + startRadius
     val bodyEndX = endX - endRadius
-    val step = (wavelengthPx / 16f).coerceIn(0.5f, 2f)
+    val step = (wavelengthPx / 12f).coerceIn(1.5f, 4f)
     val circleKappa = 0.5522848f
     val angularFrequency = 2f * PI.toFloat() / wavelengthPx
 

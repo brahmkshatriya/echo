@@ -3,7 +3,7 @@ name: Echo nightly
 on:
   workflow_dispatch:
   push:
-    branches: [compose]
+    branches: [main]
 
 permissions:
   contents: read
@@ -47,9 +47,32 @@ jobs:
           compile_sdk=$(python3 -c 'import tomllib; print(tomllib.load(open("gradle/libs.versions.toml", "rb"))["versions"]["compileSdk"])')
           sdkmanager "platforms;android-$compile_sdk" 'build-tools;37.0.0'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Configure Android release signing
+        shell: bash
+        env:
+          GRADLE_PROPERTIES_CONTENT: ${{ secrets.GRADLE_PROPERTIES_CONTENT }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not configured; falling back to debug keystore."
+            exit 0
+          fi
+          test -n "$GRADLE_PROPERTIES_CONTENT" || { echo "Missing GRADLE_PROPERTIES_CONTENT secret" >&2; exit 1; }
+          gradle_dir="$HOME/.gradle"
+          properties_file="$gradle_dir/gradle.properties"
+          keystore_file="$gradle_dir/echo-release.keystore"
+          mkdir -p "$gradle_dir"
+          printf '%s' "$GRADLE_PROPERTIES_CONTENT" > "$properties_file"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | openssl base64 -d -A > "$keystore_file"
+          test -s "$keystore_file"
+          chmod 600 "$properties_file" "$keystore_file"
       - env:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
         run: ./gradlew "-PVERSION=$NIGHTLY_VERSION" :apps:android:assembleRelease
+      - name: Remove signing credentials
+        if: always()
+        run: rm -f "$HOME/.gradle/gradle.properties" "$HOME/.gradle/echo-release.keystore"
       - uses: actions/upload-artifact@v4
         with:
           name: echo-android-apk
@@ -98,6 +121,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
       - uses: actions/cache@v4
         with:
           path: |
@@ -107,7 +134,12 @@ jobs:
           key: echo-linux-${{ matrix.arch }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
           restore-keys: |
             echo-linux-${{ matrix.arch }}-
-      - name: Build Linux AppImage in Debian Forky
+      - name: Cache Debian Bookworm SDL3
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/echo-sdl3
+          key: echo-sdl3-bookworm-${{ matrix.arch }}-3.4.22-v1
+      - name: Build Linux AppImage in Debian Bookworm
         env:
           TARGET_ARCH: ${{ matrix.arch }}
           APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
@@ -115,13 +147,14 @@ jobs:
           NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.gradle" "$HOME/.konan"
-          android_args=()
+          SDL3_CACHE_ROOT="$HOME/.cache/echo-sdl3"
+          mkdir -p "$HOME/.gradle" "$HOME/.konan" "$SDL3_CACHE_ROOT"
+          extra_args=()
           if [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME" ]]; then
-            android_args+=(-e "ANDROID_HOME=$ANDROID_HOME" -v "$ANDROID_HOME:$ANDROID_HOME:ro")
+            extra_args+=(-e "ANDROID_HOME=$ANDROID_HOME" -v "$ANDROID_HOME:$ANDROID_HOME:ro")
           fi
           docker run --rm \
-            "${android_args[@]}" \
+            "${extra_args[@]}" \
             -e "HOST_UID=$(id -u)" \
             -e "HOST_GID=$(id -g)" \
             -e "GITHUB_WORKSPACE=$GITHUB_WORKSPACE" \
@@ -129,58 +162,153 @@ jobs:
             -e "APPIMAGE_ARCH=$APPIMAGE_ARCH" \
             -e "GRADLE_TASK=$GRADLE_TASK" \
             -e "NIGHTLY_VERSION=$NIGHTLY_VERSION" \
+            -e "JAVA_HOME=$JAVA_HOME" \
             -e "GRADLE_USER_HOME=$HOME/.gradle" \
             -e "KONAN_DATA_DIR=$HOME/.konan" \
+            -e "SDL3_CACHE_ROOT=$SDL3_CACHE_ROOT" \
+            -v "$JAVA_HOME:$JAVA_HOME:ro" \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
             -v "$HOME/.gradle:$HOME/.gradle" \
             -v "$HOME/.konan:$HOME/.konan" \
+            -v "$SDL3_CACHE_ROOT:$SDL3_CACHE_ROOT" \
             -w "$GITHUB_WORKSPACE" \
-            debian:forky \
+            debian:bookworm \
             bash -euo pipefail -c '
               restore_ownership() {
-                chown -R "$HOST_UID:$HOST_GID" "$GRADLE_USER_HOME" "$KONAN_DATA_DIR" .gradle 2>/dev/null || true
+                chown -R "$HOST_UID:$HOST_GID" "$GRADLE_USER_HOME" "$KONAN_DATA_DIR" "$SDL3_CACHE_ROOT" .gradle 2>/dev/null || true
                 find . -maxdepth 4 -type d -name build -exec chown -R "$HOST_UID:$HOST_GID" {} + 2>/dev/null || true
               }
               trap restore_ownership EXIT
 
               export DEBIAN_FRONTEND=noninteractive
+              SDL3_VERSION="3.4.22"
+              SDL3_SHA256="60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
+              SDL3_PREFIX="$SDL3_CACHE_ROOT/bookworm-${TARGET_ARCH}-${SDL3_VERSION}"
+              need_sdl_build=false
+              if [[ ! -f "$SDL3_PREFIX/lib/libSDL3.so.0" || ! -f "$SDL3_PREFIX/lib/pkgconfig/sdl3.pc" ]]; then
+                need_sdl_build=true
+              fi
+
               if [[ "$TARGET_ARCH" == "arm64" ]]; then
                 dpkg --add-architecture arm64
                 apt-get update -qq
-                # Keep host tools and GLib generators on amd64; qemu-user + cross-exe-wrapper
-                # satisfy girepository-tools:arm64 without replacing host Python or Java.
-                apt-get install -y -qq --no-install-recommends \
-                  ca-certificates curl file git patchelf pkgconf \
-                  openjdk-21-jdk-headless binutils-aarch64-linux-gnu \
-                  python3:amd64 libglib2.0-bin:amd64 libglib2.0-dev-bin:amd64 \
-                  liborc-0.4-dev-bin:amd64 qemu-user:amd64 cross-exe-wrapper:arm64 \
-                  libwpewebkit-2.0-dev:arm64 libsoup-3.0-dev:arm64 libglib2.0-dev:arm64 \
-                  libgstreamer1.0-dev:arm64 libgstreamer-plugins-base1.0-dev:arm64 \
-                  libpulse-dev:arm64 libdbus-1-dev:arm64 libfontconfig1-dev:arm64 \
-                  libfreetype-dev:arm64 libgl-dev:arm64 libopengl-dev:arm64 libegl-dev:arm64 \
-                  libwayland-dev:arm64 libx11-dev:arm64 libxkbcommon-dev:arm64 \
-                  libpng-dev:arm64 zlib1g-dev:arm64 libsdl3-dev:arm64
-                export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-                export LINUX_ARM64_NATIVE_LIBRARY_DIRS=/usr/lib/aarch64-linux-gnu
+                pkgs=(
+                  ca-certificates curl file git patchelf pkgconf
+                  binutils-aarch64-linux-gnu g++-aarch64-linux-gnu
+                  libglib2.0-dev:arm64 libpulse-dev:arm64 libdbus-1-dev:arm64
+                  libfontconfig1-dev:arm64 libfreetype-dev:arm64
+                  libgl-dev:arm64 libopengl-dev:arm64 libegl-dev:arm64
+                  libwayland-dev:arm64 libx11-dev:arm64 libxkbcommon-dev:arm64
+                  libpng-dev:arm64 zlib1g-dev:arm64
+                )
+                if [[ "$need_sdl_build" == "true" ]]; then
+                  pkgs+=(
+                    cmake ninja-build gcc-aarch64-linux-gnu
+                    libwayland-bin:amd64 wayland-protocols libdecor-0-dev:arm64
+                    libxext-dev:arm64 libxrandr-dev:arm64 libxcursor-dev:arm64 libxi-dev:arm64
+                    libxfixes-dev:arm64 libxss-dev:arm64 libxtst-dev:arm64
+                    libpipewire-0.3-dev:arm64 libasound2-dev:arm64 libudev-dev:arm64
+                    libdrm-dev:arm64 libgbm-dev:arm64 libibus-1.0-dev:arm64
+                  )
+                fi
+                apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
+                export PKG_CONFIG_LIBDIR="/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+                STRIP_TOOL="aarch64-linux-gnu-strip"
               else
                 apt-get update -qq
-                apt-get install -y -qq --no-install-recommends \
-                  ca-certificates curl file git patchelf pkgconf \
-                  openjdk-21-jdk-headless binutils gcc \
-                  libwpewebkit-2.0-dev libsoup-3.0-dev libglib2.0-dev \
-                  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-                  libpulse-dev libdbus-1-dev libfontconfig1-dev \
-                  libfreetype-dev libgl-dev libopengl-dev libegl-dev \
-                  libwayland-dev libx11-dev libxkbcommon-dev \
-                  libpng-dev zlib1g-dev libsdl3-dev
-                export LINUX_X64_NATIVE_LIBRARY_DIRS=/usr/lib/x86_64-linux-gnu
+                pkgs=(
+                  ca-certificates curl file git patchelf pkgconf
+                  binutils gcc g++
+                  libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+                  libpulse-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev
+                  libgl-dev libopengl-dev libegl-dev
+                  libwayland-dev libx11-dev libxkbcommon-dev
+                  libpng-dev zlib1g-dev
+                )
+                if [[ "$need_sdl_build" == "true" ]]; then
+                  pkgs+=(
+                    cmake ninja-build
+                    libwayland-bin wayland-protocols libdecor-0-dev
+                    libxext-dev libxrandr-dev libxcursor-dev libxi-dev
+                    libxfixes-dev libxss-dev libxtst-dev
+                    libpipewire-0.3-dev libasound2-dev libudev-dev
+                    libdrm-dev libgbm-dev libibus-1.0-dev
+                  )
+                fi
+                apt-get install -y -qq --no-install-recommends "${pkgs[@]}"
+                STRIP_TOOL="strip"
+              fi
+
+              if [[ "$need_sdl_build" == "true" ]]; then
+                echo "Building SDL3 ${SDL3_VERSION} for ${TARGET_ARCH} in Debian Bookworm (glibc 2.36)..."
+                sdl_archive="/tmp/SDL3-${SDL3_VERSION}.tar.gz"
+                curl --fail --location --retry 3 \
+                  "https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSION}/SDL3-${SDL3_VERSION}.tar.gz" \
+                  --output "$sdl_archive"
+                echo "${SDL3_SHA256}  ${sdl_archive}" | sha256sum --check
+                rm -rf /tmp/sdl3-src /tmp/sdl3-build /tmp/sdl3-stage
+                mkdir -p /tmp/sdl3-src
+                tar -xzf "$sdl_archive" -C /tmp/sdl3-src --strip-components=1
+
+                cmake_args=(
+                  -G Ninja
+                  -DCMAKE_BUILD_TYPE=Release
+                  "-DCMAKE_INSTALL_PREFIX=$SDL3_PREFIX"
+                  -DCMAKE_INSTALL_LIBDIR=lib
+                  -DSDL_SHARED=ON
+                  -DSDL_STATIC=OFF
+                  -DSDL_TESTS=OFF
+                  -DSDL_TEST_LIBRARY=OFF
+                  -DSDL_DEPS_SHARED=ON
+                  -DSDL_WAYLAND=ON
+                  -DSDL_WAYLAND_SHARED=ON
+                  -DSDL_WAYLAND_LIBDECOR=ON
+                  -DSDL_WAYLAND_LIBDECOR_SHARED=ON
+                  -DSDL_X11=ON
+                  -DSDL_X11_SHARED=ON
+                  -DSDL_PULSEAUDIO=ON
+                  -DSDL_PULSEAUDIO_SHARED=ON
+                  -DSDL_PIPEWIRE=ON
+                  -DSDL_PIPEWIRE_SHARED=ON
+                  -DSDL_ALSA=ON
+                  -DSDL_ALSA_SHARED=ON
+                  -DSDL_DBUS=ON
+                )
+                if [[ "$TARGET_ARCH" == "arm64" ]]; then
+                  cmake_args+=(
+                    -DCMAKE_SYSTEM_NAME=Linux
+                    -DCMAKE_SYSTEM_PROCESSOR=aarch64
+                    -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc
+                    -DCMAKE_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu
+                  )
+                fi
+
+                cmake -S /tmp/sdl3-src -B /tmp/sdl3-build "${cmake_args[@]}"
+                cmake --build /tmp/sdl3-build --parallel "$(nproc)"
+                DESTDIR=/tmp/sdl3-stage cmake --install /tmp/sdl3-build
+
+                staged_prefix="/tmp/sdl3-stage${SDL3_PREFIX}"
+                "$STRIP_TOOL" --strip-unneeded "$(readlink -f "$staged_prefix/lib/libSDL3.so.0")"
+                rm -rf "$SDL3_PREFIX"
+                mkdir -p "$(dirname "$SDL3_PREFIX")"
+                mv "$staged_prefix" "$SDL3_PREFIX"
+                rm -rf /tmp/sdl3-src /tmp/sdl3-build /tmp/sdl3-stage "$sdl_archive"
+              else
+                echo "Using cached Debian Bookworm SDL3 ${SDL3_VERSION} at $SDL3_PREFIX"
+              fi
+
+              if [[ "$TARGET_ARCH" == "arm64" ]]; then
+                export PKG_CONFIG_LIBDIR="$SDL3_PREFIX/lib/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+                export LINUX_ARM64_NATIVE_LIBRARY_DIRS="$SDL3_PREFIX/lib:/usr/lib/aarch64-linux-gnu"
+              else
+                export PKG_CONFIG_PATH="$SDL3_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+                export LINUX_X64_NATIVE_LIBRARY_DIRS="$SDL3_PREFIX/lib:/usr/lib/x86_64-linux-gnu"
               fi
 
               git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
               pkg-config --print-errors --exists \
-                wpe-webkit-2.0 libsoup-3.0 gio-2.0 gstreamer-app-1.0 gstreamer-video-1.0 \
-                libpulse wayland-server wayland-client xkbcommon dbus-1 egl gl sdl3
+                gio-2.0 libpulse wayland-server wayland-client xkbcommon dbus-1 egl gl opengl sdl3
 
               curl --fail --location --retry 3 \
                 "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
@@ -190,11 +318,106 @@ jobs:
               export APPIMAGE_EXTRACT_AND_RUN=1
               export ARCH="$APPIMAGE_ARCH"
 
-              export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
               export PATH="$JAVA_HOME/bin:$PATH"
+              java -version
 
               ./gradlew --no-daemon --stacktrace --no-configuration-cache "-PVERSION=$NIGHTLY_VERSION" ":apps:desktop:$GRADLE_TASK"
             '
+      - name: Verify Linux AppImage ELF compatibility
+        env:
+          APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, tempfile, zipfile
+          from pathlib import Path
+
+          appimage_arch = os.environ["APPIMAGE_ARCH"]
+          nightly_version = os.environ["NIGHTLY_VERSION"]
+          expected_machine = "Advanced Micro Devices X86-64" if appimage_arch == "x86_64" else "AArch64"
+          max_glibc = (2, 36)
+          max_glibcxx = (3, 4, 30)
+
+          dist_dir = Path("apps/desktop/build/distributions")
+          appdir = dist_dir / f"Echo-{nightly_version}-linux-{appimage_arch}.AppDir"
+          if not appdir.is_dir():
+              appdirs = sorted(dist_dir.glob(f"*-linux-{appimage_arch}.AppDir"))
+              if not appdirs:
+                  raise SystemExit(f"No AppDir found for {appimage_arch} in {dist_dir}")
+              appdir = appdirs[-1]
+
+          if not (appdir / "usr/lib/libSDL3.so.0").is_file():
+              raise SystemExit(f"Missing required AppDir file: {appdir / 'usr/lib/libSDL3.so.0'}")
+
+          def parse_ver(s):
+              return tuple(int(part) for part in s.split("."))
+
+          def check_elf(path, label, allowed_needed=None):
+              hdr = subprocess.check_output(["readelf", "-h", str(path)], text=True)
+              if expected_machine not in hdr:
+                  raise SystemExit(f"{label}: expected ELF machine {expected_machine}, got:\n{hdr}")
+
+              dyn = subprocess.check_output(["readelf", "-d", str(path)], text=True)
+              needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
+              if allowed_needed is not None:
+                  unexpected = [lib for lib in needed if not any(re.fullmatch(pat, lib) for pat in allowed_needed)]
+                  if unexpected:
+                      raise SystemExit(f"{label}: unexpected DT_NEEDED libraries: {unexpected} (all: {needed})")
+
+              ver_out = subprocess.check_output(["readelf", "--version-info", str(path)], text=True)
+              glibc_vers = sorted({m for m in re.findall(r"GLIBC_([0-9]+(?:\.[0-9]+)+)", ver_out)}, key=parse_ver)
+              glibcxx_vers = sorted({m for m in re.findall(r"GLIBCXX_([0-9]+(?:\.[0-9]+)+)", ver_out)}, key=parse_ver)
+
+              max_seen_glibc = glibc_vers[-1] if glibc_vers else "none"
+              max_seen_glibcxx = glibcxx_vers[-1] if glibcxx_vers else "none"
+              print(f"[ELF] {label}: max GLIBC={max_seen_glibc}, max GLIBCXX={max_seen_glibcxx}, NEEDED={needed}")
+
+              for v in glibc_vers:
+                  if parse_ver(v) > max_glibc:
+                      raise SystemExit(f"{label}: requires GLIBC_{v} > GLIBC_2.36")
+              for v in glibcxx_vers:
+                  if parse_ver(v) > max_glibcxx:
+                      raise SystemExit(f"{label}: requires GLIBCXX_{v} > GLIBCXX_3.4.30")
+
+          checked_bins = 0
+          for subdir in ("usr/bin", "usr/lib"):
+              base = appdir / subdir
+              if not base.is_dir():
+                  continue
+              for entry in sorted(base.iterdir()):
+                  if not entry.is_file():
+                      continue
+                  with entry.open("rb") as f:
+                      if f.read(4) != b"\x7fELF":
+                          continue
+                  if subdir == "usr/bin":
+                      checked_bins += 1
+                  allowed = [r"libc\.so\.6", r"libm\.so\.6", r"ld-linux-.*\.so\.\d+"] if entry.name.startswith("libSDL3.so") else None
+                  check_elf(entry, str(entry.relative_to(appdir)), allowed_needed=allowed)
+          if checked_bins == 0:
+              raise SystemExit(f"No ELF executables found under {appdir / 'usr/bin'}")
+
+          driver_platform = "linux-x64" if appimage_arch == "x86_64" else "linux-arm64"
+          for ewasm in sorted(appdir.rglob("*.ewasm")):
+              with zipfile.ZipFile(ewasm) as zf:
+                  for member in zf.namelist():
+                      if f"drivers/{driver_platform}/" in member and not member.endswith("/"):
+                          with tempfile.TemporaryDirectory() as td:
+                              extracted = Path(td) / Path(member).name
+                              extracted.write_bytes(zf.read(member))
+                              if extracted.read_bytes()[:4] == b"\x7fELF":
+                                  check_elf(extracted, f"{ewasm.name}:{member}")
+
+          appimage = dist_dir / f"Echo-{nightly_version}-linux-{appimage_arch}.AppImage"
+          if not appimage.is_file():
+              appimages = sorted(dist_dir.glob(f"*-linux-{appimage_arch}.AppImage"))
+              if not appimages:
+                  raise SystemExit(f"Missing AppImage for {appimage_arch} in {dist_dir}")
+              appimage = appimages[-1]
+          if appimage.stat().st_size == 0:
+              raise SystemExit(f"Empty AppImage: {appimage}")
+          print(f"Verified {appimage.name} ({appimage.stat().st_size} bytes)")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: echo-linux-${{ matrix.arch }}
@@ -306,5 +529,29 @@ jobs:
         with:
           name: echo-ios-arm64-unsigned
           path: echo-ios-arm64-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  runtime:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Package and publish Echo Wasm runtime
+        env:
+          NIGHTLY_VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./gradlew --no-daemon --stacktrace --no-configuration-cache "-PVERSION=$NIGHTLY_VERSION" :host:publishEchoRuntime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-runtime
+          path: host/build/echo-runtime
           if-no-files-found: error
           retention-days: 14

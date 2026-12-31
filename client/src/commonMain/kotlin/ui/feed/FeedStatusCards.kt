@@ -169,7 +169,7 @@ internal fun FeedStaleCacheBanner(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         shape = RoundedCornerShape(16.dp),
         color = colorScheme.secondaryContainer,
         contentColor = colorScheme.onSecondaryContainer,

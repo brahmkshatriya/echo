@@ -9,6 +9,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import com.skydoves.landscapist.core.Landscapist
 import com.skydoves.landscapist.image.LocalLandscapist
+import dev.brahmkshatriya.echo.app.platform.images
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
 import kotlinx.coroutines.CancellationException
 

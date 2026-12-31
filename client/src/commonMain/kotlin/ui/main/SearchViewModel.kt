@@ -16,6 +16,9 @@ import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.storage.CrashLogKind
 import dev.brahmkshatriya.echo.app.storage.FeedCacheKey
 import dev.brahmkshatriya.echo.app.storage.FeedCacheScope
+import dev.brahmkshatriya.echo.app.ui.SavedSearchUiState
+import dev.brahmkshatriya.echo.app.ui.UiSessionStore
+import dev.brahmkshatriya.echo.app.ui.restoreTextAndSelection
 import dev.brahmkshatriya.echo.app.ui.feed.FeedCacheBinding
 import dev.brahmkshatriya.echo.app.ui.feed.FeedController
 import dev.brahmkshatriya.echo.app.ui.feed.FeedFilterSortSelection
@@ -40,6 +43,7 @@ private const val MAX_RECENT_QUERIES = 12
 
 internal class SearchViewModel(
     private val extensionComponent: ExtensionComponent,
+    private val uiSessionStore: UiSessionStore? = null,
 ) : ViewModel() {
     val controller = FeedController(
         scope = viewModelScope,
@@ -73,7 +77,7 @@ internal class SearchViewModel(
     var boundExtensionId by mutableStateOf<String?>(null)
         private set
     private var boundAccountId: String? = null
-    private var boundHandle: EchoExtensionHandle? = null
+    private var boundHandle by mutableStateOf<EchoExtensionHandle?>(null)
     private var boundSupportsQuickSearch: Boolean = false
     private var suggestionJob: Job? = null
     private var suggestionGeneration: Long = 0L
@@ -88,6 +92,42 @@ internal class SearchViewModel(
         observeDraftChanges()
         observePendingSearchRequests()
         observeFeedInvalidations()
+        observeSearchStatePersistence()
+    }
+
+    private fun observeSearchStatePersistence() {
+        val store = uiSessionStore ?: return
+        viewModelScope.launch {
+            snapshotFlow {
+                val extId = boundExtensionId ?: return@snapshotFlow null
+                val draft = searchTextFieldState.text.toString()
+                val sel = searchTextFieldState.selection
+                val tabId = controller.state.selectedTabId
+                val controls = if (controller.state.isInitialLoading && controller.state.rawItems.isEmpty()) {
+                    null
+                } else {
+                    controller.exportControls()
+                }
+                Triple(
+                    extId,
+                    SavedSearchUiState(
+                        submittedQuery = submittedQuery,
+                        draftQuery = draft,
+                        selectedTabId = tabId,
+                        draftSelectionStart = sel.start,
+                        draftSelectionEnd = sel.end,
+                    ),
+                    controls,
+                )
+            }
+                .distinctUntilChanged()
+                .collect { snapshot ->
+                    if (snapshot != null) {
+                        store.updateSearchState(snapshot.first, snapshot.second)
+                        snapshot.third?.let { store.updateFeedControls("search:${snapshot.first}", it) }
+                    }
+                }
+        }
     }
 
     private fun observeSelectedExtension() {
@@ -118,10 +158,18 @@ internal class SearchViewModel(
 
     private fun observePendingSearchRequests() {
         viewModelScope.launch {
-            snapshotFlow { extensionComponent.pendingSearchRequest }
+            snapshotFlow {
+                val request = extensionComponent.pendingSearchRequest
+                val handle = boundHandle
+                if (request != null && request.extensionId == boundExtensionId && handle != null) {
+                    request
+                } else {
+                    null
+                }
+            }
                 .distinctUntilChanged()
                 .collect { request ->
-                    if (request != null && request.extensionId == boundExtensionId) {
+                    if (request != null) {
                         extensionComponent.consumePendingSearchRequest(request.requestId)
                         submitQuery(request.query)
                     }
@@ -148,11 +196,17 @@ internal class SearchViewModel(
                 controller.suspendForReload()
             }
             is ExtensionComponent.AccountFeedSignal.Invalidated -> {
-                if (signal.scope != ExtensionEvent.FeedInvalidated.Scope.All) return
+                val isFullInvalidation = signal.scope == ExtensionEvent.FeedInvalidated.Scope.All
+                val targetId = signal.feedId
+                val matchesDisplayedMedia = signal.scope == ExtensionEvent.FeedInvalidated.Scope.MediaItem &&
+                    (targetId == null || controller.containsMediaItem(targetId))
+                if (!isFullInvalidation && !matchesDisplayedMedia) return
                 val ext = boundExtensionId?.let(extensionComponent::get)
-                boundAccountId = ext?.activeAccountId
-                if (ext != null) {
-                    loadPersistedSearchHistory(ext.id, ext.activeAccountId)
+                if (isFullInvalidation) {
+                    boundAccountId = ext?.activeAccountId
+                    if (ext != null) {
+                        loadPersistedSearchHistory(ext.id, ext.activeAccountId)
+                    }
                 }
                 controller.invalidate(cache = ext?.let { searchCacheBinding(it, submittedQuery) })
             }
@@ -174,7 +228,7 @@ internal class SearchViewModel(
             persistedRecentQueries = emptyList()
             suggestions = emptyList()
         }
-        if (ext == null || ext.handle == null || Capability.SearchFeed !in ext.capabilities) {
+        if (ext == null || Capability.SearchFeed !in ext.capabilities) {
             if (extensionChanged) {
                 submittedQuery = ""
                 searchTextFieldState.clearText()
@@ -184,15 +238,27 @@ internal class SearchViewModel(
             return
         }
 
+        val savedSearch = uiSessionStore?.searchState(ext.id)
+        val savedControls = uiSessionStore?.feedControls("search:${ext.id}")
         val pending = extensionComponent.pendingSearchRequest
+        val handle = ext.handle
+        val hasMatchingPending = pending != null && pending.extensionId == ext.id
         val nextQuery = when {
-            pending != null && pending.extensionId == ext.id -> {
-                extensionComponent.consumePendingSearchRequest(pending.requestId)
+            hasMatchingPending -> {
+                if (handle != null) {
+                    extensionComponent.consumePendingSearchRequest(pending.requestId)
+                }
                 pending.query.trim()
             }
-            extensionChanged -> ""
+            extensionChanged -> savedSearch?.submittedQuery.orEmpty()
             else -> submittedQuery
         }
+        val restoredDraft = if (extensionChanged && !hasMatchingPending) {
+            savedSearch?.draftQuery?.takeIf { it.isNotEmpty() } ?: nextQuery
+        } else {
+            nextQuery
+        }
+        val preferredTabId = if (!hasMatchingPending) savedSearch?.selectedTabId ?: savedControls?.selectedTabId else null
 
         if (nextQuery.isNotEmpty()) {
             recordRecentQuery(ext.id, ext.activeAccountId, nextQuery)
@@ -200,19 +266,35 @@ internal class SearchViewModel(
             loadPersistedSearchHistory(ext.id, ext.activeAccountId)
         }
         submittedQuery = nextQuery
-        if (searchTextFieldState.text.toString() != nextQuery) {
-            if (nextQuery.isEmpty()) {
+        if (searchTextFieldState.text.toString() != restoredDraft) {
+            if (extensionChanged && !hasMatchingPending && restoredDraft == savedSearch?.draftQuery) {
+                searchTextFieldState.restoreTextAndSelection(
+                    value = restoredDraft,
+                    selectionStart = savedSearch.draftSelectionStart,
+                    selectionEnd = savedSearch.draftSelectionEnd,
+                )
+            } else if (restoredDraft.isEmpty()) {
                 searchTextFieldState.clearText()
             } else {
-                searchTextFieldState.setTextAndPlaceCursorAtEnd(nextQuery)
+                searchTextFieldState.setTextAndPlaceCursorAtEnd(restoredDraft)
             }
         }
         isSuggestionsOpen = false
+        if (handle == null) {
+            controller.preloadFromCache(
+                defaultButtons = SearchDefaultButtons,
+                cache = searchCacheBinding(ext, nextQuery),
+                preferredTabId = preferredTabId,
+                initialControls = savedControls,
+            )
+            return
+        }
         controller.bind(
-            dataSource = searchDataSource(ext.handle, nextQuery),
-            preferredTabId = null,
+            dataSource = searchDataSource(handle, nextQuery),
+            preferredTabId = preferredTabId,
             resetTransforms = true,
             cache = searchCacheBinding(ext, nextQuery),
+            initialControls = savedControls,
         )
     }
 
@@ -314,9 +396,9 @@ internal class SearchViewModel(
             searchTextFieldState.setTextAndPlaceCursorAtEnd(trimmed)
             boundExtensionId?.let { recordRecentQuery(it, ext?.activeAccountId ?: boundAccountId, trimmed) }
         }
-        val handle = boundHandle ?: return
         val shouldReload = trimmed != submittedQuery || controller.state.error != null
         submittedQuery = trimmed
+        val handle = boundHandle ?: return
         if (shouldReload) {
             controller.bind(
                 dataSource = searchDataSource(handle, trimmed),

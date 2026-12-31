@@ -4,6 +4,9 @@ import kotlinx.serialization.Serializable
 
 /**
  * HTTP methods supported by [StreamMedia.Http][dev.brahmkshatriya.echo.models.StreamMedia.Http] playback sources.
+ *
+ * **Platform support:** Android Media3 supports [Get], [Post], and [Head] (rejects [Put]/[Delete]/[Patch]);
+ * browser Web players support [Get] only.
  */
 @Serializable
 public enum class HttpMethod {
@@ -16,10 +19,14 @@ public enum class HttpMethod {
 }
 
 /**
- * Digital Rights Management configuration attached to a protected [StreamMedia.Http][dev.brahmkshatriya.echo.models.StreamMedia.Http] source.
+ * Digital Rights Management configuration attached to a protected [StreamMedia.Http] source.
+ *
+ * **Platform support:** Supported on Android (Media3/ExoPlayer Widevine & ClearKey) only. Desktop,
+ * iOS, and Web players reject all DRM schemes.
  *
  * ```kotlin
- * StreamMedia.Http(
+ * val token = "license-token"
+ * val media = StreamMedia.Http(
  *     url = "https://cdn.example.com/manifest.mpd",
  *     format = StreamMedia.Http.Format.Dash,
  *     drm = DrmConfig(
@@ -30,10 +37,10 @@ public enum class HttpMethod {
  * )
  * ```
  *
- * @property scheme Protection scheme identifier (for example `"widevine"` or `"clearkey"`).
- * @property licenseUrl Optional license server URL used by the platform media pipeline.
+ * @property scheme Protection scheme identifier (e.g., `"widevine"` or `"clearkey"`).
+ * @property licenseUrl Optional license server URL.
  * @property headers HTTP headers sent with license acquisition requests.
- * @property keySystem Optional platform key-system UUID or identifier when required.
+ * @property keySystem Optional platform key-system UUID or identifier.
  */
 @Serializable
 public data class DrmConfig(
@@ -69,46 +76,23 @@ public data class ReplayGain(
 }
 
 /**
- * Unloaded stream descriptor attached to [Track.streamables][dev.brahmkshatriya.echo.models.Track.streamables] (typically inside `tracks { load { ... } }`
- * when `tracks { stream { ... } }` is configured).
+ * Unloaded stream descriptor attached to [Track.streamables] inside `tracks { load { ... } }` and
+ * resolved to [StreamMedia] inside `tracks { stream { ... } }`.
  *
- * When playback starts (or the user selects a quality/server/subtitle track), Echo passes the
- * chosen [Streamable][dev.brahmkshatriya.echo.models.Streamable] to `tracks { stream { track, streamable -> ... } }` to resolve a concrete
- * [StreamMedia][dev.brahmkshatriya.echo.models.StreamMedia].
+ * Higher [quality] values sort ahead of lower values (`320` beats `128`). Store endpoint or
+ * transcoding hints in [extras] to avoid redundant lookups in `stream`.
+ * See [TrackFeatureScope][dev.brahmkshatriya.echo.dsl.TrackFeatureScope] and [track] for examples.
  *
- * Higher [quality][dev.brahmkshatriya.echo.models.Streamable.quality] values sort ahead of lower values (for example `320` beats `128`).
- * Store transcoding or endpoint metadata in [extras][dev.brahmkshatriya.echo.models.Streamable.extras] so `stream` does not need an extra lookup if
- * the server info is already known at `load` time.
- *
- * ```kotlin
- * // 1. Attach descriptors in `tracks { load { ... } }`:
- * track(partial.id, partial.title) {
- *     streamable(
- *         id = "hls-aac",
- *         quality = 256,
- *         label = "AAC 256k",
- *         bitrate = 256,
- *         extras = mapOf("endpoint" to streamEndpoint),
- *     )
- * }
- *
- * // 2. Resolve in `tracks { stream { ... } }`:
- * stream { _, streamable ->
- *     val endpoint = streamable.extras.getValue("endpoint")
- *     val url = api.resolveSignedUrl(endpoint)
- *     url.toStreamMedia(format = StreamMedia.Http.Format.Hls)
- * }
- * ```
- *
- * @property id Non-blank unique identifier distinguishing this streamable within the parent [Track][dev.brahmkshatriya.echo.models.Track]. Must not be `"original"` (reserved by Echo's player) and must not collide with another streamable on the same track.
- * @property kind Media role of this descriptor (defaults to [Kind.Audio][dev.brahmkshatriya.echo.models.Streamable.Kind.Audio]; also [Kind.Video][dev.brahmkshatriya.echo.models.Streamable.Kind.Video], [Kind.BackgroundVideo][dev.brahmkshatriya.echo.models.Streamable.Kind.BackgroundVideo], or [Kind.Subtitle][dev.brahmkshatriya.echo.models.Streamable.Kind.Subtitle]).
- * @property quality Relative quality score used for sorting and automatic quality selection (higher is better; defaults to `0`).
- * @property label Optional non-blank user-visible label shown in the stream/quality selector (e.g., `"FLAC 24-bit"` or `"AAC 128k"`). When `null`, Echo generates a fallback label from bitrate/MIME type.
+ * @property id Non-blank unique ID within the parent [Track] (must not be `"original"`).
+ * @property kind Media role ([Kind.Audio] by default; also [Kind.Video], [Kind.BackgroundVideo], [Kind.Subtitle]).
+ * @property quality Relative quality score for sorting/selection (higher is better; defaults to `0`).
+ * @property label Optional user-visible label (e.g., `"FLAC 24-bit"` or `"AAC 128k"`).
  * @property mimeType Optional MIME type hint (e.g., `"audio/mp4"`, `"application/x-mpegURL"`).
- * @property bitrate Optional bitrate in kbps (e.g., `320`) or bps (e.g., `320000`); values above `2000` are displayed as `bps / 1000 kbps`.
- * @property sampleRate Optional sample rate in Hz (for example `44100` or `48000`).
- * @property extras Arbitrary provider key-value metadata carried to `tracks { stream { ... } }`.
+ * @property bitrate Optional bitrate in kbps (e.g., `320`) or bps (values `> 2000` display as `bps / 1000 kbps`).
+ * @property sampleRate Optional sample rate in Hz (e.g., `44100` or `48000`).
+ * @property extras Arbitrary key-value metadata forwarded to `tracks { stream { ... } }`.
  * @see StreamMedia
+ * @see TrackBuilder.streamable
  * @see dev.brahmkshatriya.echo.dsl.TrackFeatureScope
  */
 @Serializable
@@ -139,34 +123,36 @@ public data class Streamable(
 /**
  * Resolved playable media returned by `tracks { stream { track, streamable -> ... } }`.
  *
- * ### Available stream media variants
- * - [Http][dev.brahmkshatriya.echo.models.StreamMedia.Http] (or [String.toStreamMedia][dev.brahmkshatriya.echo.models.toStreamMedia]): progressive HTTP/HTTPS, HLS (`.m3u8`), or DASH (`.mpd`), with optional headers & [DrmConfig][dev.brahmkshatriya.echo.models.DrmConfig]
- * - [Raw][dev.brahmkshatriya.echo.models.StreamMedia.Raw]: pull-based [SeekableByteStream][dev.brahmkshatriya.echo.models.SeekableByteStream] for decrypted or custom-transport media
- * - [Merged][dev.brahmkshatriya.echo.models.StreamMedia.Merged]: separate [audio][dev.brahmkshatriya.echo.models.StreamMedia.Merged.audio] and [video][dev.brahmkshatriya.echo.models.StreamMedia.Merged.video] sources played together
- * - [Subtitle][dev.brahmkshatriya.echo.models.StreamMedia.Subtitle]: timed VTT/SRT/ASS captions for [Streamable.Kind.Subtitle][dev.brahmkshatriya.echo.models.Streamable.Kind.Subtitle]
- * - [BackgroundVideo][dev.brahmkshatriya.echo.models.StreamMedia.BackgroundVideo]: looping muted canvas video for [Streamable.Kind.BackgroundVideo][dev.brahmkshatriya.echo.models.Streamable.Kind.BackgroundVideo]
+ * - [Http] (or [toStreamMedia]): progressive HTTP/HTTPS, HLS (`.m3u8`), or DASH (`.mpd`), with optional headers, [DrmConfig], [ReplayGain], and `proxyUrl`
+ * - [LocalFile]: platform `file://`, Android SAF `content://`, or Web `blob:` URI
+ * - [Raw]: pull-based [SeekableByteStream] for decrypted or custom-transport media
+ * - [Merged]: separate [Merged.audio] and [Merged.video] sources played together
+ * - [Subtitle]: timed VTT/SRT/ASS captions for [Streamable.Kind.Subtitle]
+ * - [BackgroundVideo]: looping muted canvas video for [Streamable.Kind.BackgroundVideo]
  *
  * ```kotlin
  * stream { track, s ->
  *     when (s.kind) {
- *         Streamable.Kind.Audio -> {
- *             val url = api.audioUrl(track.id, s.id)
- *             url.toStreamMedia(headers = mapOf("Referer" to host))
- *         }
+ *         Streamable.Kind.Audio -> "https://cdn.example.com/${track.id}/${s.id}.m3u8".toStreamMedia(
+ *             headers = mapOf("Referer" to "https://example.com"),
+ *             format = StreamMedia.Http.Format.Hls,
+ *         )
  *         Streamable.Kind.Subtitle -> StreamMedia.Subtitle(
- *             url = api.subtitleUrl(track.id, s.id),
+ *             url = "https://cdn.example.com/${track.id}/en.vtt",
  *             format = StreamMedia.Subtitle.SubtitleFormat.Vtt,
  *             language = "en",
  *         )
- *         else -> throw EchoError.NotSupported.asException()
+ *         Streamable.Kind.BackgroundVideo ->
+ *             StreamMedia.BackgroundVideo("https://cdn.example.com/${track.id}/canvas.mp4")
+ *         Streamable.Kind.Video -> "https://cdn.example.com/${track.id}/video.mp4".toStreamMedia(isVideo = true)
  *     }
  * }
  * ```
  *
- * Not directly `@Serializable` (because [Raw][dev.brahmkshatriya.echo.models.StreamMedia.Raw] and [Merged][dev.brahmkshatriya.echo.models.StreamMedia.Merged] can hold live [SeekableByteStream][dev.brahmkshatriya.echo.models.SeekableByteStream] handles); Echo bridges it over the Wasm wire protocol automatically.
- *
  * @see toStreamMedia
  * @see Streamable
+ * @see SeekableByteStream
+ * @see dev.brahmkshatriya.echo.dsl.TrackFeatureScope.stream
  */
 public sealed interface StreamMedia {
     /** Stream-level [ReplayGain] metadata for playable [StreamMedia] variants, if any. */
@@ -175,9 +161,28 @@ public sealed interface StreamMedia {
 
     /**
      * HTTP/HTTPS stream (progressive audio/video, HLS playlist, or DASH manifest) with optional
-     * custom request [headers][dev.brahmkshatriya.echo.models.StreamMedia.Http.headers] and [drm][dev.brahmkshatriya.echo.models.StreamMedia.Http.drm] protection.
+     * custom request [headers][dev.brahmkshatriya.echo.models.StreamMedia.Http.headers],
+     * [drm][dev.brahmkshatriya.echo.models.StreamMedia.Http.drm] protection, and host-managed
+     * [proxyUrl][dev.brahmkshatriya.echo.models.StreamMedia.Http.proxyUrl].
      *
      * For common URLs without custom [method][dev.brahmkshatriya.echo.models.StreamMedia.Http.method] or [drm][dev.brahmkshatriya.echo.models.StreamMedia.Http.drm], prefer [String.toStreamMedia][dev.brahmkshatriya.echo.models.toStreamMedia].
+     *
+     * When [proxyUrl] is set, Echo routes progressive media fetches (`Range` seeks and custom
+     * headers included) and HLS `.m3u8` playlists (up to 2 MiB and 4,096 rewritten segment /
+     * `#EXT-X-KEY` sub-routes per deck) through its host loopback proxy on Desktop and Android.
+     * DASH `.mpd` manifests are not rewritten, Windows supports unauthenticated `http://`/`https://`
+     * proxies only (no `socks5://` or proxy auth), and iOS and browser WasmJS do not support
+     * [proxyUrl]:
+     *
+     * ```kotlin
+     * stream { track, s ->
+     *     "https://cdn.example.com/${track.id}/${s.id}.m3u8".toStreamMedia(
+     *         headers = mapOf("Referer" to "https://example.com"),
+     *         format = StreamMedia.Http.Format.Hls,
+     *         proxyUrl = proxySetting.value.ifBlank { null }, // e.g. "http://user:pass@127.0.0.1:8080" or "socks5://127.0.0.1:1080"
+     *     )
+     * }
+     * ```
      *
      * @property url Media stream or manifest URL.
      * @property headers Optional HTTP headers forwarded directly to Echo's native player.
@@ -187,6 +192,8 @@ public sealed interface StreamMedia {
      * @property isVideo Set to `true` when the stream carries a video track.
      * @property isLive Set to `true` for live streams so the player disables local caching/seeking past live edge.
      * @property drm Optional DRM configuration for encrypted streams.
+     * @property replayGain Optional loudness normalization metadata.
+     * @property proxyUrl Optional `http://`, `https://`, or `socks5://` proxy URL (with optional `user:pass@`) routed through Echo's host proxy; `null` plays directly.
      */
     @Serializable
     public data class Http(
@@ -199,6 +206,7 @@ public sealed interface StreamMedia {
         public val isLive: Boolean = false,
         public val drm: DrmConfig? = null,
         override val replayGain: ReplayGain? = null,
+        public val proxyUrl: String? = null,
     ) : StreamMedia {
         /** Container or adaptive streaming protocol hint for [Http][dev.brahmkshatriya.echo.models.StreamMedia.Http] sources. */
         @Serializable
@@ -232,25 +240,17 @@ public sealed interface StreamMedia {
     ) : StreamMedia
 
     /**
-     * Pull-based byte stream source consumed directly by player engines that support raw byte
-     * streams without a local HTTP server (transported across the Wasm bridge via
-     * [SeekableByteStream][dev.brahmkshatriya.echo.models.SeekableByteStream]).
+     * Pull-based byte stream source backed by [SeekableByteStream] (for decrypted, synthesized, or
+     * custom-transport media). Works on Desktop and Android via chunked pull reads across the
+     * bridge (up to 256 concurrent stream handles per worker; unsupported on browser WasmJS). See
+     * [SeekableByteStream] for a complete implementation example.
      *
-     * Use when bytes are decrypted, synthesized, or fetched via non-standard protocols inside the
-     * extension process.
-     *
-     * ```kotlin
-     * StreamMedia.Raw(
-     *     stream = decryptedByteStream,
-     *     mimeType = "audio/flac",
-     * )
-     * ```
-     *
-     * @property stream Pull-based [SeekableByteStream][dev.brahmkshatriya.echo.models.SeekableByteStream] backing the media.
+     * @property stream Pull-based [SeekableByteStream] backing the media.
      * @property mimeType MIME type of the byte stream (required for container probing).
      * @property isVideo Whether the stream contains video frames.
      * @property isLive Whether the stream is an unbounded live feed.
-     * @property replayGain Optional loudness normalization metadata parsed from this stream.
+     * @property replayGain Optional loudness normalization metadata.
+     * @see SeekableByteStream
      */
     public data class Raw(
         public val stream: SeekableByteStream,
@@ -263,20 +263,15 @@ public sealed interface StreamMedia {
     /**
      * Separate audio and video sources muxed or synchronized by the player.
      *
-     * Useful for providers that serve adaptive video-only and audio-only streams separately.
-     *
      * ```kotlin
-     * StreamMedia.Merged(
-     *     audio = audioUrl.toStreamMedia(mimeType = "audio/mp4"),
-     *     video = videoUrl.toStreamMedia(
-     *         mimeType = "video/mp4",
-     *         isVideo = true,
-     *     ),
+     * val media = StreamMedia.Merged(
+     *     audio = "https://cdn.example.com/audio.m4a".toStreamMedia(mimeType = "audio/mp4"),
+     *     video = "https://cdn.example.com/video.mp4".toStreamMedia(mimeType = "video/mp4", isVideo = true),
      * )
      * ```
      *
-     * @property audio Primary [StreamMedia][dev.brahmkshatriya.echo.models.StreamMedia] supplying the audio track.
-     * @property video Companion [StreamMedia][dev.brahmkshatriya.echo.models.StreamMedia] supplying the video track.
+     * @property audio Primary [StreamMedia] supplying the audio track.
+     * @property video Companion [StreamMedia] supplying the video track.
      */
     public data class Merged(
         public val audio: StreamMedia,
@@ -287,18 +282,12 @@ public sealed interface StreamMedia {
     }
 
     /**
-     * Timed subtitle or closed-caption resource associated with a [Streamable.Kind.Subtitle][dev.brahmkshatriya.echo.models.Streamable.Kind.Subtitle] entry.
+     * Timed subtitle or closed-caption resource for [Streamable.Kind.Subtitle]. See [StreamMedia] for an example.
      *
-     * ```kotlin
-     * StreamMedia.Subtitle(
-     *     url = "https://cdn.example.com/captions/en.vtt",
-     *     format = StreamMedia.Subtitle.SubtitleFormat.Vtt,
-     *     language = "en",
-     * )
-     * ```
+     * Fetched host-side enforcing `permissions { http(...) }` (up to 8 MiB, 5 redirects, 20 s timeout).
      *
      * @property url Subtitle file URL.
-     * @property format Subtitle file syntax ([SubtitleFormat][dev.brahmkshatriya.echo.models.StreamMedia.Subtitle.SubtitleFormat]).
+     * @property format Subtitle syntax ([SubtitleFormat]).
      * @property headers Optional HTTP headers needed to fetch the subtitle file.
      * @property language Optional BCP-47 language code (e.g., `"en"`).
      */
@@ -319,12 +308,7 @@ public sealed interface StreamMedia {
     }
 
     /**
-     * Looping canvas/background video associated with [Streamable.Kind.BackgroundVideo][dev.brahmkshatriya.echo.models.Streamable.Kind.BackgroundVideo] for
-     * display behind the now-playing UI.
-     *
-     * ```kotlin
-     * StreamMedia.BackgroundVideo("https://cdn.example.com/canvas.mp4")
-     * ```
+     * Looping muted canvas/background video for [Streamable.Kind.BackgroundVideo]. See [StreamMedia] for an example.
      *
      * @property url Background video URL.
      * @property headers Optional HTTP headers sent when loading the video.
@@ -353,14 +337,15 @@ public sealed interface StreamMedia {
  *     offset: Long,
  *     length: Long?,
  * ) : ByteChunkReader {
- *     private var pos = offset.toInt().coerceIn(0, data.size)
+ *     private var pos = offset.coerceIn(0L, data.size.toLong()).toInt()
  *     private val end = length?.let {
- *         (pos + it.toInt()).coerceAtMost(data.size)
+ *         (pos.toLong() + it.coerceAtLeast(0L)).coerceAtMost(data.size.toLong()).toInt()
  *     } ?: data.size
  *
  *     override suspend fun read(maxBytes: Int): ByteArray? {
  *         if (pos >= end) return null
- *         val next = (pos + maxBytes).coerceAtMost(end)
+ *         val count = maxBytes.coerceAtLeast(1)
+ *         val next = (pos.toLong() + count.toLong()).coerceAtMost(end.toLong()).toInt()
  *         return data.copyOfRange(pos, next).also { pos = next }
  *     }
  *
@@ -413,28 +398,18 @@ public interface ByteChunkReader {
 }
 
 /**
- * Wraps this URL string into a [StreamMedia.Http][dev.brahmkshatriya.echo.models.StreamMedia.Http] playback source.
+ * Wraps this URL string into a [StreamMedia.Http] playback source (`GET`, no DRM; construct
+ * [StreamMedia.Http] directly for custom [HttpMethod] or [DrmConfig]).
+ * See [StreamMedia] for an example.
  *
- * Uses `GET` with no DRM; construct [StreamMedia.Http][dev.brahmkshatriya.echo.models.StreamMedia.Http] directly if you need a custom
- * [StreamMedia.Http.method][dev.brahmkshatriya.echo.models.StreamMedia.Http.method] or [StreamMedia.Http.drm][dev.brahmkshatriya.echo.models.StreamMedia.Http.drm].
- *
- * ```kotlin
- * tracks {
- *     stream { track, streamable ->
- *         api.streamUrl(track.id, streamable.id).toStreamMedia(
- *             headers = mapOf("Referer" to "https://example.com"),
- *             format = StreamMedia.Http.Format.Hls,
- *         )
- *     }
- * }
- * ```
- *
- * @param headers Optional HTTP request headers forwarded to the player engine (defaults to `emptyMap()`).
- * @param format Stream protocol/container format hint (defaults to [StreamMedia.Http.Format.Auto][dev.brahmkshatriya.echo.models.StreamMedia.Http.Format.Auto]).
- * @param mimeType Optional MIME type hint (defaults to `null`).
- * @param isVideo Whether the URL streams video content (defaults to `false`).
- * @param isLive Whether the URL points to a live stream (defaults to `false`).
- * @return A configured [StreamMedia.Http][dev.brahmkshatriya.echo.models.StreamMedia.Http].
+ * @param headers Optional HTTP request headers forwarded to the player engine.
+ * @param format Stream protocol/container format hint ([StreamMedia.Http.Format.Auto] by default).
+ * @param mimeType Optional MIME type hint.
+ * @param isVideo Whether the URL streams video content.
+ * @param isLive Whether the URL points to a live stream.
+ * @param replayGain Optional loudness normalization metadata.
+ * @param proxyUrl Optional `http://`, `https://`, or `socks5://` proxy URL (with optional `user:pass@`) routed through Echo's host proxy for progressive and HLS streams.
+ * @see StreamMedia
  */
 public fun String.toStreamMedia(
     headers: Map<String, String> = emptyMap(),
@@ -443,6 +418,7 @@ public fun String.toStreamMedia(
     isVideo: Boolean = false,
     isLive: Boolean = false,
     replayGain: ReplayGain? = null,
+    proxyUrl: String? = null,
 ): StreamMedia.Http = StreamMedia.Http(
     url = this,
     headers = headers,
@@ -451,4 +427,5 @@ public fun String.toStreamMedia(
     isVideo = isVideo,
     isLive = isLive,
     replayGain = replayGain,
+    proxyUrl = proxyUrl,
 )

@@ -2,7 +2,6 @@ package dev.brahmkshatriya.echo.host
 
 import dev.brahmkshatriya.echo.manifest.EchoManifest
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
-import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
@@ -19,8 +18,6 @@ private const val JSON_ACCEPT_HEADER = "application/json"
 
 public class EchoExtensionUpdater(
     private val httpClient: HttpClient? = null,
-    private val preferredNativeFormats: List<EchoPackageFormat> = emptyList(),
-    private val hostAbiVersion: String = ECHO_NATIVE_ABI_VERSION,
 ) {
     private data class DownloadTarget(
         val url: String,
@@ -107,8 +104,6 @@ public class EchoExtensionUpdater(
             parseExtensionStoreJson(
                 rawJson = rawJson,
                 storeUrl = storeUrl.trim(),
-                preferredNativeFormats = preferredNativeFormats,
-                hostAbiVersion = hostAbiVersion,
             ) ?: error("Invalid extension store JSON at $finalUrl")
         }
     }
@@ -156,6 +151,12 @@ public class EchoExtensionUpdater(
         candidate: EchoResolvedExtensionCandidate,
     ): Pair<String, ByteArray> {
         candidate.localBytes?.let { return candidate.fileName to it }
+        if (candidate.stagedPackageId != null &&
+            candidate.downloadUrl.isNullOrBlank() &&
+            candidate.repoOrUpdateUrl.isNullOrBlank()
+        ) {
+            error("Staged local package '${candidate.stagedPackageId}' must be resolved by the host before download")
+        }
         return downloadAndVerifyPackage(
             rawDownloadUrl = candidate.downloadUrl,
             fallbackRepoOrUpdateUrl = candidate.repoOrUpdateUrl,
@@ -291,8 +292,6 @@ public class EchoExtensionUpdater(
             val store = parseExtensionStoreJson(
                 rawJson = rawBytes.decodeToString(),
                 storeUrl = finalUrl,
-                preferredNativeFormats = preferredNativeFormats,
-                hostAbiVersion = hostAbiVersion,
             ) ?: error("Unrecognized extension source or store format at $finalUrl")
             EchoResolvedSource.Store(store)
         }
@@ -306,8 +305,6 @@ public class EchoExtensionUpdater(
             fileName = fileName,
             bytes = bytes,
             verifyChecksums = true,
-            preferredNativeFormats = preferredNativeFormats,
-            hostAbiVersion = hostAbiVersion,
         )
         return EchoResolvedSource.Packages(
             extracted.map { it.toExtensionCandidate(sourceUrl = sourceUrl) },
@@ -360,8 +357,6 @@ public class EchoExtensionUpdater(
             fileName = target.fileName,
             bytes = bytes,
             verifyChecksums = true,
-            preferredNativeFormats = preferredNativeFormats,
-            hostAbiVersion = hostAbiVersion,
         )
         val picked = if (expectedPackageId != null) {
             extracted.firstOrNull { it.archive.manifest.packageId == expectedPackageId }
@@ -493,8 +488,6 @@ public class EchoExtensionUpdater(
         val store = parseExtensionStoreJson(
             rawJson = raw,
             storeUrl = source.url,
-            preferredNativeFormats = preferredNativeFormats,
-            hostAbiVersion = hostAbiVersion,
         )
         val resolved = store?.entries?.mapNotNull { entry ->
             val url = entry.downloadUrl ?: entry.repoOrUpdateUrl ?: return@mapNotNull null
@@ -586,8 +579,6 @@ public class EchoExtensionUpdater(
         val store = parseExtensionStoreJson(
             rawJson = raw,
             storeUrl = source.url,
-            preferredNativeFormats = preferredNativeFormats,
-            hostAbiVersion = hostAbiVersion,
         ) ?: return null
         return checkForStoreUpdate(manifest, store)
     }
@@ -611,15 +602,11 @@ public class EchoExtensionUpdater(
             }.getOrNull()
         }
 
-        if (remoteManifest != null) {
-            if (remoteManifest.packageId.isNotBlank() && remoteManifest.packageId != manifest.packageId) {
-                return null
-            }
-            if (remoteManifest.runtime == EchoRuntimeKind.Native &&
-                checkAbiCompatibility(remoteManifest, hostAbiVersion) is AbiCompatibilityResult.Incompatible
-            ) {
-                return null
-            }
+        if (remoteManifest != null &&
+            remoteManifest.packageId.isNotBlank() &&
+            remoteManifest.packageId != manifest.packageId
+        ) {
+            return null
         }
 
         val inferredVersion = remoteManifest?.version?.takeIf(String::isNotBlank)
@@ -659,8 +646,7 @@ public class EchoExtensionUpdater(
     }
 
     private fun selectInstallAsset(assets: List<ReleaseAssetCandidate>): ReleaseAssetCandidate? {
-        val allowedFormats = (preferredNativeFormats + EchoPackageFormat.Wasm).distinct()
-        val direct = rankAssetsByFormat(assets, allowedFormats)
+        val direct = rankAssetsByFormat(assets, listOf(EchoPackageFormat.Wasm))
             .minWithOrNull(compareBy({ it.formatRank }, { it.asset.name.length }))
             ?.asset
         if (direct != null) return direct
@@ -674,11 +660,7 @@ public class EchoExtensionUpdater(
         manifest: EchoManifest,
         assets: List<ReleaseAssetCandidate>,
     ): ReleaseAssetCandidate? {
-        val allowedFormats: List<EchoPackageFormat> = when (manifest.runtime) {
-            EchoRuntimeKind.Wasm -> listOf(EchoPackageFormat.Wasm)
-            EchoRuntimeKind.Native -> (preferredNativeFormats + EchoPackageFormat.Wasm).distinct()
-        }
-        val candidates = rankAssetsByFormat(assets, allowedFormats)
+        val candidates = rankAssetsByFormat(assets, listOf(EchoPackageFormat.Wasm))
         if (candidates.isEmpty()) return null
 
         val extensionIds = manifest.extensions.map { it.id.lowercase() }

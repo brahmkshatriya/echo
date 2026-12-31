@@ -7,16 +7,20 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 public sealed interface WebProfile {
-    /** Isolated incognito session cleared once the task completes. */
+    /**
+     * Isolated incognito session cleared once the task completes.
+     *
+     * Note: If the host WebView backend lacks profile isolation support, Echo falls back to the
+     * shared default profile.
+     */
     @Serializable
     public data object Ephemeral : WebProfile
 
     /**
      * Named persistent WebView profile preserved across tasks.
      *
-     * [name] must be non-blank and is passed directly to the platform WebView backend; use a
-     * unique extension-prefixed identifier (for example `"my_ext-login-v1"`) to avoid sharing
-     * cookies with other extensions.
+     * Echo automatically scopes [name] per extension (`"ext:<extensionId>:<name>"`) so profiles
+     * cannot collide across different extensions (when the backend supports isolated profiles).
      *
      * @property name Non-blank persistent profile identifier.
      */
@@ -55,38 +59,26 @@ public data class WebCookie(
 
 /**
  * Specification describing an automated or user-interactive WebView task executed through
- * [dev.brahmkshatriya.echo.dsl.EchoWebView] or [AuthMethodSpec.WebLogin][dev.brahmkshatriya.echo.models.AuthMethodSpec.WebLogin].
+ * [EchoWebView][dev.brahmkshatriya.echo.dsl.EchoWebView] or [AuthMethodSpec.WebLogin].
  *
- * In Wasm extensions, both [url][dev.brahmkshatriya.echo.models.WebViewTask.url] and every URL in [captureCookieUrls][dev.brahmkshatriya.echo.models.WebViewTask.captureCookieUrls] must be permitted by Gradle
- * `permissions { webView(...) }` (otherwise [EchoError.Unauthorized][dev.brahmkshatriya.echo.models.EchoError.Unauthorized] is thrown). Native extensions have direct WebView access without permission declarations.
- *
- * ```kotlin
- * val task = WebViewTask(
- *     url = "https://example.com/login",
- *     profile = WebProfile.Persistent("my_ext-main"),
- *     stopUrlPattern = "^https://example\\.com/home",
- *     captureCookieUrls = listOf("https://example.com"),
- *     evaluateJsOnStop = "localStorage.getItem('token')",
- * )
- * val result = webView.run(task)
- * val sid = result.cookies["https://example.com"]
- *     ?.firstOrNull { it.name == "sid" }?.value
- * val jsToken = result.jsResult?.trim('"')?.takeIf { it != "null" }
- * val token = jsToken ?: sid
- * ```
+ * [url], every URL in [captureCookieUrls], and (for `webView.run(...)`) the completed `finalUrl`
+ * must match Gradle `permissions { webView(...) }` (otherwise [EchoError.Unauthorized] is thrown).
+ * Hidden tasks (`interactive = false`) time out after 120 s. See [EchoWebView][dev.brahmkshatriya.echo.dsl.EchoWebView]
+ * and [WebLoginScope][dev.brahmkshatriya.echo.dsl.WebLoginScope] for examples.
  *
  * @property url Initial URL opened inside the WebView.
- * @property headers Initial HTTP headers sent when loading [url][dev.brahmkshatriya.echo.models.WebViewTask.url] (defaults to `emptyMap()`).
- * @property userAgent Optional custom `User-Agent` string (defaults to `null`).
- * @property profile Cookie/storage isolation mode (defaults to [WebProfile.Ephemeral][dev.brahmkshatriya.echo.models.WebProfile.Ephemeral]).
- * @property interactive When `true` (default), presents the WebView UI to the user; when `false`, runs the WebView hidden in the background (full browser engine, not headless) when supported by the host.
- * @property stopUrlPattern Optional regex (full or substring match) tested against navigated URLs to complete the task automatically.
- * @property captureCookieUrls Additional URLs whose cookies are collected in [WebViewResult.cookies][dev.brahmkshatriya.echo.models.WebViewResult.cookies] upon completion (cookies for [WebViewResult.finalUrl][dev.brahmkshatriya.echo.models.WebViewResult.finalUrl] are also captured automatically; URLs with zero cookies are omitted).
- * @property userScripts Non-blank JavaScript snippets injected at document-end into the main frame of loaded pages.
- * @property evaluateJsOnStop Optional JavaScript expression evaluated once the task finishes (after [stopUrlPattern][dev.brahmkshatriya.echo.models.WebViewTask.stopUrlPattern] matches, a message arrives via `window.webviewKmp.postMessage(...)` when [awaitPostMessage][dev.brahmkshatriya.echo.models.WebViewTask.awaitPostMessage] is `true`, or the initial page finishes loading). The return value is JSON-encoded into [WebViewResult.jsResult][dev.brahmkshatriya.echo.models.WebViewResult.jsResult] (JS strings are quote-wrapped); a JS evaluation error fails the task.
- * @property awaitPostMessage When `true` (defaults to `false`) and [stopUrlPattern][dev.brahmkshatriya.echo.models.WebViewTask.stopUrlPattern] is unset, keeps the task open until the page posts a string via `window.webviewKmp.postMessage(payload)` before returning [WebViewResult.messages][dev.brahmkshatriya.echo.models.WebViewResult.messages].
+ * @property headers Initial HTTP headers sent when loading [url].
+ * @property userAgent Optional custom `User-Agent` string.
+ * @property profile Cookie/storage isolation mode ([WebProfile.Ephemeral] by default).
+ * @property interactive When `true` (default), shows the WebView UI; when `false`, runs hidden in the background.
+ * @property stopUrlPattern Optional regex (full or substring match) tested against navigated URLs to complete automatically.
+ * @property captureCookieUrls Additional URLs whose cookies are captured in [WebViewResult.cookies] (cookies for `finalUrl` are always captured).
+ * @property userScripts JavaScript snippets injected at document-end into loaded pages.
+ * @property evaluateJsOnStop Optional JavaScript expression evaluated once the task stops; JSON-encoded into [WebViewResult.jsResult].
+ * @property awaitPostMessage When `true` and [stopUrlPattern] is unset, waits for `window.webviewKmp.postMessage(payload)`.
  * @see WebViewResult
  * @see dev.brahmkshatriya.echo.dsl.EchoWebView
+ * @see dev.brahmkshatriya.echo.dsl.WebLoginScope
  */
 @Serializable
 public data class WebViewTask(
@@ -185,6 +177,7 @@ public sealed interface SettingSchemaItem {
         public val options: List<ChoiceOption>,
         public val default: String,
         override val summary: String? = null,
+        public val searchBar: Boolean? = null,
     ) : SettingSchemaItem
 
     /** Multi-selection checklist ([Set]`<String>` matching selected [ChoiceOption.value][dev.brahmkshatriya.echo.models.ChoiceOption.value] entries). */
@@ -195,6 +188,7 @@ public sealed interface SettingSchemaItem {
         public val options: List<ChoiceOption>,
         public val default: Set<String> = emptySet(),
         override val summary: String? = null,
+        public val searchBar: Boolean? = null,
     ) : SettingSchemaItem
 
     /**
@@ -235,14 +229,32 @@ public sealed interface SettingSchemaItem {
         override val summary: String? = null,
         public val items: List<SettingSchemaItem> = emptyList(),
     ) : SettingSchemaItem
+
+    /** Declarative custom UI block embedded directly inside the settings screen (rendered via [EchoUiSurfaceId.setting]). */
+    @Serializable
+    public data class Custom(
+        override val key: String,
+        override val title: String = "",
+        override val summary: String? = null,
+    ) : SettingSchemaItem
+
+    /** Navigable sub-page row opening a dedicated child settings screen containing [items][dev.brahmkshatriya.echo.models.SettingSchemaItem.Page.items]. */
+    @Serializable
+    public data class Page(
+        override val key: String,
+        override val title: String,
+        override val summary: String? = null,
+        public val items: List<SettingSchemaItem> = emptyList(),
+        public val searchBar: Boolean = false,
+    ) : SettingSchemaItem
 }
 
 /**
  * Signed-in user profile surfaced in Echo's account switcher and `onAccountChanged` callbacks.
  *
- * Never store passwords, refresh tokens, or session cookies in [extras][dev.brahmkshatriya.echo.models.Account.extras]; store extension-readable
- * secrets in [dev.brahmkshatriya.echo.dsl.EchoScope.credentials] (via `credentials.put` / `bindHttpHeader`),
- * or pass host-managed per-account secrets in [AccountSecrets][dev.brahmkshatriya.echo.models.AccountSecrets].
+ * Never store passwords, refresh tokens, or session cookies in [extras][dev.brahmkshatriya.echo.models.Account.extras];
+ * pass them in [AuthResult.secrets][dev.brahmkshatriya.echo.models.AuthResult.secrets] or manage them via
+ * [EchoServices.accounts][dev.brahmkshatriya.echo.dsl.EchoServices.accounts].
  *
  * @property id Stable user/account identifier within the extension.
  * @property name Display name or username.
@@ -260,13 +272,13 @@ public data class Account(
 )
 
 /**
- * Host-managed authentication material attached to an [AuthResult][dev.brahmkshatriya.echo.models.AuthResult] and excluded from display-only
- * [Account][dev.brahmkshatriya.echo.models.Account] models.
+ * Host-managed encrypted authentication material attached to an [AuthResult][dev.brahmkshatriya.echo.models.AuthResult]
+ * and excluded from display-only [Account][dev.brahmkshatriya.echo.models.Account] models.
  *
- * Note: Echo stores [AccountSecrets][dev.brahmkshatriya.echo.models.AccountSecrets] in a separate host-only account vault (cleared on sign-out)
- * and does **not** automatically mirror these entries into [dev.brahmkshatriya.echo.dsl.EchoScope.credentials].
- * Extensions that need to read tokens back via `credentials.get(...)` or bind them via
- * `credentials.bindHttpHeader(...)` should persist them explicitly via `credentials.put(...)`.
+ * Echo stores [AccountSecrets][dev.brahmkshatriya.echo.models.AccountSecrets] encrypted per account
+ * in the platform keystore/keyring, delivers them to `auth { onAccountChanged { account, secrets -> ... } }`,
+ * allows mid-session reads and updates via [dev.brahmkshatriya.echo.dsl.EchoServices.accounts],
+ * and automatically deletes them when that account signs out.
  *
  * @property data Secret key-value pairs stored host-side for the signed-in account.
  */
@@ -276,28 +288,16 @@ public data class AccountSecrets(
 )
 
 /**
- * Result returned by authentication completion callbacks ([dev.brahmkshatriya.echo.dsl.WebLoginScope.onComplete],
- * [dev.brahmkshatriya.echo.dsl.FormLoginScope.onSubmit], [dev.brahmkshatriya.echo.dsl.OAuthLoginScope.onCallback]).
+ * Result returned by [WebLoginScope.onComplete][dev.brahmkshatriya.echo.dsl.WebLoginScope.onComplete]
+ * and [FormLoginScope.onSubmit][dev.brahmkshatriya.echo.dsl.FormLoginScope.onSubmit].
  *
- * Returning multiple [accounts][dev.brahmkshatriya.echo.models.AuthResult.accounts] surfaces additional profiles in Echo's account switcher;
- * `accounts.firstOrNull()` becomes the active account (and receives `onAccountChanged` and [secrets][dev.brahmkshatriya.echo.models.AuthResult.secrets] storage).
- * Note that [secrets][dev.brahmkshatriya.echo.models.AuthResult.secrets] is host-managed per-account storage and is **not** copied into
- * [dev.brahmkshatriya.echo.dsl.EchoScope.credentials]; call `credentials.put(...)` inside your login callback if you
- * intend to read tokens via `credentials.get(...)`.
+ * Returning multiple [accounts] populates Echo's account switcher; `accounts.firstOrNull()` becomes
+ * active and receives `onAccountChanged`, and [secrets] is stored on each returned account. See
+ * [AuthFeatureScope][dev.brahmkshatriya.echo.dsl.AuthFeatureScope] for an example.
  *
- * ```kotlin
- * credentials.put("access_token", token)
- * AuthResult(
- *     account = Account(
- *         id = user.id,
- *         name = user.displayName,
- *         avatar = user.avatarUrl?.toImageSource(),
- *     ),
- * )
- * ```
- *
- * @property accounts Authenticated user profile(s) discovered during sign-in (pass at least one account; `firstOrNull()` is activated).
- * @property secrets Optional host-managed encrypted secrets associated with the primary signed-in account.
+ * @property accounts Authenticated user profile(s) (`firstOrNull()` is activated).
+ * @property secrets Host-managed encrypted secrets associated with the signed-in account(s).
+ * @see dev.brahmkshatriya.echo.dsl.AuthFeatureScope
  */
 @Serializable
 public data class AuthResult(
@@ -308,7 +308,7 @@ public data class AuthResult(
      * Convenience constructor for single-account logins.
      *
      * @param account Single authenticated [Account][dev.brahmkshatriya.echo.models.Account].
-     * @param secrets Optional host-managed secret map (not mirrored into [dev.brahmkshatriya.echo.dsl.EchoScope.credentials]).
+     * @param secrets Optional encrypted secret map tied to [account].
      */
     public constructor(
         account: Account,
@@ -317,28 +317,17 @@ public data class AuthResult(
 }
 
 /**
- * Single input field definition rendered inside [AuthMethodSpec.FormLogin][dev.brahmkshatriya.echo.models.AuthMethodSpec.FormLogin].
+ * Single input field definition rendered inside [AuthMethodSpec.FormLogin].
+ * Add via [FormLoginScope.field][dev.brahmkshatriya.echo.dsl.FormLoginScope.field] (see
+ * [FormLoginScope][dev.brahmkshatriya.echo.dsl.FormLoginScope] for an example).
  *
- * Typically added using [dev.brahmkshatriya.echo.dsl.FormLoginScope.field]:
- *
- * ```kotlin
- * formLogin("token", "Sign in with Token") {
- *     field(
- *         key = "token",
- *         label = "API Token",
- *         type = FormField.FieldType.Password,
- *         hint = "Paste token",
- *     )
- *     onSubmit { values -> api.login(values.getValue("token")) }
- * }
- * ```
- *
- * @property key Map key under which the user's input is passed to [dev.brahmkshatriya.echo.dsl.FormLoginScope.onSubmit].
+ * @property key Map key passed to [FormLoginScope.onSubmit][dev.brahmkshatriya.echo.dsl.FormLoginScope.onSubmit].
  * @property label User-visible field label.
- * @property type Keyboard/input presentation hint (defaults to [FieldType.Text][dev.brahmkshatriya.echo.models.FormField.FieldType.Text]).
- * @property required Whether Echo requires non-empty input before enabling submission (defaults to `true`).
- * @property hint Optional placeholder hint shown inside an empty field (defaults to `null`).
- * @property default Optional pre-filled default text (defaults to `""`).
+ * @property type Input presentation hint ([FieldType.Text] by default).
+ * @property required Whether Echo requires non-empty input before enabling submission.
+ * @property hint Optional placeholder hint shown when empty.
+ * @property default Optional pre-filled default text.
+ * @see dev.brahmkshatriya.echo.dsl.FormLoginScope
  */
 @Serializable
 public data class FormField(
@@ -392,21 +381,9 @@ public sealed interface AuthMethodSpec {
         public val fields: List<FormField>,
     ) : AuthMethodSpec
 
-    /** OAuth 2.0 browser redirect flow managed by Echo (supporting PKCE). */
+    /** Interactive declarative Material3 UI login flow registered via `auth { customLogin(...) { ... } }` (rendered via [EchoUiSurfaceId.auth]). */
     @Serializable
-    public data class OAuthLogin(
-        override val id: String,
-        override val label: String,
-        public val authorizeUrl: String,
-        public val redirectUri: String,
-        public val clientId: String,
-        public val scopes: List<String> = emptyList(),
-        public val pkce: Boolean = true,
-    ) : AuthMethodSpec
-
-    /** Native Compose login screen registered via `NativeEchoScope.authUi`. */
-    @Serializable
-    public data class CustomUi(
+    public data class Custom(
         override val id: String,
         override val label: String,
     ) : AuthMethodSpec
@@ -441,14 +418,14 @@ public enum class ActionTarget {
  *
  * @property target UI surface from which the action was invoked.
  * @property item Target [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] if invoked on a track, album, artist, playlist, radio, or player item.
- * @property category Target [StandardFeedItem.Category][dev.brahmkshatriya.echo.models.StandardFeedItem.Category] if invoked on a category tile.
+ * @property category Target [FeedItem.Category][dev.brahmkshatriya.echo.models.FeedItem.Category] if invoked on a category tile.
  * @property feedRef Target [FeedRef][dev.brahmkshatriya.echo.models.FeedRef] if invoked on a feed surface (or the backing feed of [category]).
  */
 @Serializable
 public data class ActionContext(
     public val target: ActionTarget,
     public val item: MediaItem? = null,
-    public val category: StandardFeedItem.Category? = null,
+    public val category: FeedItem.Category? = null,
     public val feedRef: FeedRef? = null,
 ) {
     /** Primary [Actionable][dev.brahmkshatriya.echo.models.Actionable] entity for this invocation ([item], [category], or [feedRef]). */

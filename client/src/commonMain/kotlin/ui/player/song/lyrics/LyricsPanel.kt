@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.ScrollableState
@@ -27,9 +29,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -70,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
@@ -318,42 +318,55 @@ private fun SimpleLyricsPanel(
         lineHeight = typography.headlineLarge.lineHeight,
     )
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val listState = rememberLazyListState()
-        ReportLyricsScrollState(listState, active, onScrollStateChanged)
+        val scrollState = rememberScrollState()
+        ReportLyricsScrollState(scrollState, active, onScrollStateChanged)
         val topPadding = if (constraints.hasBoundedHeight) minOf(maxHeight * 0.16f, 112.dp) else 64.dp
         val bottomPadding = if (constraints.hasBoundedHeight) maxHeight / 2 else 64.dp
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().lyricsEdgeFade(
-                viewportHeightPx = visibleViewportHeight,
-                fadeFraction = { edgeFadeFraction.value },
-            ),
-            state = listState,
-            userScrollEnabled = userScrollEnabled,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(
-                start = FullLyricsLinePadding,
-                end = FullLyricsLinePadding,
-                top = topPadding,
-                bottom = bottomPadding,
-            ),
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .lyricsEdgeFade(
+                    viewportHeightPx = visibleViewportHeight,
+                    backgroundColor = playerItemBackgroundColor,
+                    fadeFraction = { edgeFadeFraction.value },
+                ),
         ) {
-            itemsIndexed(
-                items = lines,
-                key = { index, _ -> index },
-            ) { _, rawLine ->
-                val clean = rawLine.trim()
-                if (clean.isEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                } else {
-                    Text(
-                        text = clean,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = lineStyle,
-                        color = colorScheme.onSurface,
-                    )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(state = scrollState, enabled = userScrollEnabled)
+                    .padding(
+                        start = FullLyricsLinePadding,
+                        end = FullLyricsLinePadding,
+                        top = topPadding,
+                        bottom = bottomPadding,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                lines.forEach { rawLine ->
+                    SimpleLyricsLine(rawLine = rawLine, lineStyle = lineStyle)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SimpleLyricsLine(
+    rawLine: String,
+    lineStyle: TextStyle,
+) {
+    val clean = rawLine.trim()
+    if (clean.isEmpty()) {
+        Spacer(Modifier.height(14.dp))
+    } else {
+        Text(
+            text = clean,
+            modifier = Modifier.fillMaxWidth(),
+            style = lineStyle,
+            color = colorScheme.onSurface,
+        )
     }
 }
 

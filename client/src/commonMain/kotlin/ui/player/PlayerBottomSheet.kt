@@ -70,7 +70,9 @@ import dev.brahmkshatriya.echo.app.ui.components.ContentOverlayHost
 import dev.brahmkshatriya.echo.app.ui.components.LocalContentOverlayHost
 import dev.brahmkshatriya.echo.app.ui.components.blurFadePagerTransition
 import dev.brahmkshatriya.echo.app.ui.components.redrawOnReveal
+import dev.brahmkshatriya.echo.app.platform.ProvideFluidGpuContext
 import dev.brahmkshatriya.echo.app.platform.fluidShaderSupported
+import dev.brahmkshatriya.echo.app.ui.components.LocalBackgroundContentVisible
 import dev.brahmkshatriya.echo.app.ui.errors.ErrorDetailsRequest
 import dev.brahmkshatriya.echo.app.ui.errors.LocalPlayerSnackbarAnchors
 import dev.brahmkshatriya.echo.app.ui.errors.PlaybackErrors
@@ -258,14 +260,17 @@ fun PlayerBottomSheet(
     val playerVisible by remember(betterSheet) {
         derivedStateOf { betterSheet.progressState.value > -1f }
     }
+    val playerExpandedForVisuals by remember(betterSheet) {
+        derivedStateOf { betterSheet.progressState.value > 0.05f }
+    }
     val currentMediaKind = controls.currentMedia?.kind
     val audioVisualsActive by remember(
         windowVisible,
         playerVisible,
+        playerExpandedForVisuals,
         currentMediaKind,
         shaderMode,
         abstractShapesEnabled,
-        betterSheet,
         presentation,
     ) {
         derivedStateOf {
@@ -273,21 +278,25 @@ fun PlayerBottomSheet(
                 ((shaderMode && fluidShaderSupported) ||
                     (presentation.mode == PlayerPresentationMode.Kinetic &&
                         abstractShapesEnabled &&
-                        betterSheet.progressState.value > 0f))
+                        playerExpandedForVisuals))
         }
     }
+    // Keep the analyzer attached across pause/resume and miniplayer collapse while visuals are
+    // active so GStreamer's downstream audio buffer stays timed and beat reactivity resumes
+    // immediately on play instead of waiting 1-2s for the pipeline buffer to drain.
+    val audioAnalyzerNeeded = audioVisualsActive
     val motionEffectsEnabled = LocalMotionEffects.current.enabled
     val motion = rememberDeviceMotion(audioVisualsActive && motionEffectsEnabled)
     val currentEntryId = controls.currentEntryId
-    DisposableEffect(controls, audioVisualsActive) {
-        controls.engine.setAudioAnalyzerActive(audioVisualsActive)
+    DisposableEffect(controls, audioAnalyzerNeeded) {
+        controls.engine.setAudioAnalyzerActive(audioAnalyzerNeeded)
         onDispose {
             controls.engine.setAudioAnalyzerActive(false)
         }
     }
     val beat = remember(controls, currentEntryId) { mutableStateOf<PlayerBeatPlayback?>(null) }
-    LaunchedEffect(beat, audioVisualsActive) {
-        if (!audioVisualsActive) return@LaunchedEffect
+    LaunchedEffect(beat, audioAnalyzerNeeded) {
+        if (!audioAnalyzerNeeded) return@LaunchedEffect
         beat.value = PlayerBeatPlayback(this, controls, currentEntryId) { true }
         try {
             awaitCancellation()
@@ -320,6 +329,8 @@ fun PlayerBottomSheet(
             overlayHost = overlayHost,
             snackbarAnchors = snackbarAnchors,
             presentation = presentation,
+            windowVisible = windowVisible,
+            highPrecisionTimeline = playerExpandedForVisuals,
             onViewError = onViewError,
             content = content,
         )
@@ -343,6 +354,8 @@ private fun PlayerBottomSheetScaffoldHost(
     overlayHost: ContentOverlayHost?,
     snackbarAnchors: PlayerSnackbarAnchors,
     presentation: PlayerPresentationState,
+    windowVisible: Boolean,
+    highPrecisionTimeline: Boolean,
     onViewError: (ErrorDetailsRequest) -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -399,13 +412,15 @@ private fun PlayerBottomSheetScaffoldHost(
                 pageScrolledToTop[controls.entryIdAt(pagerState.currentPage)] != false
         }
     }
-    LaunchedEffect(pagerState, backGestureActiveState) {
+    LaunchedEffect(controls, pagerState, backGestureActiveState) {
         snapshotFlow { backGestureActiveState.value }
             .distinctUntilChanged()
             .filter { it }
             .collectLatest {
                 if (pagerState.isScrollInProgress || pagerState.currentPageOffsetFraction != 0f) {
-                    val page = pagerState.settledPage
+                    val page = controls.indexOfEntry(controls.currentEntryId)
+                        .takeIf { it in 0 until pagerState.pageCount }
+                        ?: pagerState.settledPage
                     pagerState.stopScroll(MutatePriority.PreventUserInput)
                     pagerState.scrollToPage(page)
                 }
@@ -424,55 +439,64 @@ private fun PlayerBottomSheetScaffoldHost(
     } else {
         expandedPagerFling
     }
-    ProvidePlaybackSession(controls, pagerState) {
-        Box(Modifier.fillMaxSize()) {
-            BetterSheetScaffold(
-                sheetContent = {
-                    PlayerSheetContent(
-                        controls = controls,
-                        betterSheet = betterSheet,
-                        pagerState = pagerState,
-                        queueListState = queueListState,
-                        theme = theme,
-                        currentEntryId = currentEntryId,
-                        leftSystemGestureInset = leftSystemGestureInset,
-                        rightSystemGestureInset = rightSystemGestureInset,
-                        edgeTouchActive = edgeTouchActive,
-                        pagerUserScrollEnabled = pagerUserScrollEnabled,
-                        flingBehavior = flingBehavior,
-                        pageScrolledToTop = pageScrolledToTop,
-                        presentation = presentation,
-                    )
-                },
-                bottomPadding = actualBottomPadding,
-                betterSheet = betterSheet,
-                sheetShape = RectangleShape,
-                snackBarHost = {},
-                sheetShadowElevation = 0.dp,
-                sheetContainerColor = Color.Unspecified,
-                sheetMaxWidth = Dp.Unspecified,
-                // Retained queue/overlay state must not lock the collapsed player.
-                sheetSwipeEnabled = controls.hasQueue && sheetDragAllowed,
-                containerColor = Color.Unspecified,
-                content = {
-                    PlayerBackgroundContent(
-                        betterSheet = betterSheet,
-                        overlayHost = overlayHost,
-                        modifier = backgroundScaleModifier,
-                        content = content,
-                    )
-                },
-            )
-            PlayerErrorsOverlay(
-                controls = controls,
-                betterSheet = betterSheet,
-                snackbarAnchors = snackbarAnchors,
-                startPaddingState = startPaddingState,
-                safeStartPadding = safeStartPadding,
-                endPadding = endPadding,
-                bottomPaddingState = bottomPaddingState,
-                onViewError = onViewError,
-            )
+    val sheetContentSlot: @Composable () -> Unit = {
+        PlayerSheetContent(
+            controls = controls,
+            betterSheet = betterSheet,
+            pagerState = pagerState,
+            queueListState = queueListState,
+            theme = theme,
+            currentEntryId = currentEntryId,
+            leftSystemGestureInset = leftSystemGestureInset,
+            rightSystemGestureInset = rightSystemGestureInset,
+            edgeTouchActive = edgeTouchActive,
+            pagerUserScrollEnabled = pagerUserScrollEnabled,
+            flingBehavior = flingBehavior,
+            pageScrolledToTop = pageScrolledToTop,
+            presentation = presentation,
+        )
+    }
+    val backgroundContentSlot: @Composable (PaddingValues) -> Unit = {
+        PlayerBackgroundContent(
+            betterSheet = betterSheet,
+            overlayHost = overlayHost,
+            windowVisible = windowVisible,
+            modifier = backgroundScaleModifier,
+            content = content,
+        )
+    }
+    ProvidePlaybackSession(
+        session = controls,
+        pagerState = pagerState,
+        highPrecisionTimeline = highPrecisionTimeline,
+    ) {
+        ProvideFluidGpuContext { gpuContextModifier ->
+            Box(Modifier.fillMaxSize().then(gpuContextModifier)) {
+                BetterSheetScaffold(
+                    sheetContent = sheetContentSlot,
+                    bottomPadding = actualBottomPadding,
+                    betterSheet = betterSheet,
+                    sheetShape = RectangleShape,
+                    snackBarHost = {},
+                    sheetShadowElevation = 0.dp,
+                    sheetContainerColor = Color.Unspecified,
+                    sheetMaxWidth = Dp.Unspecified,
+                    // Retained queue/overlay state must not lock the collapsed player.
+                    sheetSwipeEnabled = controls.hasQueue && sheetDragAllowed,
+                    containerColor = Color.Unspecified,
+                    content = backgroundContentSlot,
+                )
+                PlayerErrorsOverlay(
+                    controls = controls,
+                    betterSheet = betterSheet,
+                    snackbarAnchors = snackbarAnchors,
+                    startPaddingState = startPaddingState,
+                    safeStartPadding = safeStartPadding,
+                    endPadding = endPadding,
+                    bottomPaddingState = bottomPaddingState,
+                    onViewError = onViewError,
+                )
+            }
         }
     }
 }
@@ -637,7 +661,6 @@ private fun PlayerPagerViewport(
                     controls = controls,
                     betterSheet = betterSheet,
                     pagerState = pagerState,
-                    skipNavigator = skipNavigator,
                     manualSwipeBlurActive = manualSwipeBlurActive,
                     page = page,
                     playerViewport = playerViewport,
@@ -696,7 +719,6 @@ private fun PlayerPagerPage(
     controls: PlayerSession,
     betterSheet: BetterSheet,
     pagerState: PagerState,
-    skipNavigator: PlayerSkipNavigator?,
     manualSwipeBlurActive: Boolean,
     page: Int,
     playerViewport: IntSize,
@@ -717,7 +739,6 @@ private fun PlayerPagerPage(
             // Focus within a transformed page must not navigate the horizontal song pager.
             .blockDescendantBringIntoView()
             .blurFadePagerTransition(pagerState, page, blurProgress)
-            .animatedSkipEntrance(skipNavigator, entryId)
             .redrawOnReveal(pageVisible),
     ) {
         MediaPlayerPage(
@@ -733,6 +754,7 @@ private fun PlayerPagerPage(
 private fun PlayerBackgroundContent(
     betterSheet: BetterSheet,
     overlayHost: ContentOverlayHost?,
+    windowVisible: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -766,7 +788,11 @@ private fun PlayerBackgroundContent(
             ),
     ) {
         Box(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalContentOverlayHost provides activeOverlayHost) {
+            CompositionLocalProvider(
+                LocalContentOverlayHost provides activeOverlayHost,
+                LocalBackgroundContentVisible provides backgroundContentVisible,
+                LocalPlayerVisualsActive provides (windowVisible && backgroundContentVisible),
+            ) {
                 content()
             }
         }

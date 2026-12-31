@@ -61,6 +61,9 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name="dev.brahmkshatriya.echo.app.extensions.EchoLinkOpenerInstallReceiver"
+            android:exported="false" />
         <activity
             android:name="dev.brahmkshatriya.echo.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
@@ -109,8 +112,6 @@
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
                 <data android:pathSuffix=".ewasm" />
-                <data android:pathSuffix=".eapk" />
-                <data android:pathSuffix=".edex" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -122,8 +123,6 @@
                 <data android:scheme="file" />
                 <data android:host="*" />
                 <data android:pathSuffix=".ewasm" />
-                <data android:pathSuffix=".eapk" />
-                <data android:pathSuffix=".edex" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

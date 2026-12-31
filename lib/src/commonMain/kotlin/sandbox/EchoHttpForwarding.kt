@@ -3,22 +3,64 @@ package dev.brahmkshatriya.echo.sandbox
 import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.asException
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.headers
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.HttpStatement
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 
 private val EXPLICIT_SCHEME_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+
+/** Internal control header instructing the host whether to follow HTTP 3xx redirects (`"false"` returns raw 3xx). */
+public const val ECHO_HTTP_HEADER_FOLLOW_REDIRECTS: String = "X-Ktor-Wasi-Follow-Redirects"
+
+/** Internal control header forwarding per-request Ktor `connectTimeoutMillis` to the host. */
+public const val ECHO_HTTP_HEADER_CONNECT_TIMEOUT_MS: String = "X-Ktor-Wasi-Connect-Timeout-Ms"
+
+/** Internal control header forwarding per-request Ktor `socketTimeoutMillis` to the host. */
+public const val ECHO_HTTP_HEADER_SOCKET_TIMEOUT_MS: String = "X-Ktor-Wasi-Socket-Timeout-Ms"
+
+/** Internal control header forwarding per-request Ktor `requestTimeoutMillis` to the host. */
+public const val ECHO_HTTP_HEADER_REQUEST_TIMEOUT_MS: String = "X-Ktor-Wasi-Request-Timeout-Ms"
+
+/** Internal control header indicating the guest engine supports streaming HTTP responses via [ECHO_HTTP_HEADER_STREAM_HANDLE]. */
+public const val ECHO_HTTP_HEADER_STREAM_RESPONSE: String = "X-Ktor-Wasi-Stream-Response"
+
+/** Internal response header carrying the host resource handle for streaming remaining response bytes. */
+public const val ECHO_HTTP_HEADER_STREAM_HANDLE: String = "X-Ktor-Wasi-Stream-Handle"
+
+/** Internal request header referencing a chunk-uploaded request body staged on the host. */
+public const val ECHO_HTTP_HEADER_UPLOAD_HANDLE: String = "X-Ktor-Wasi-Upload-Handle"
+
+/** Minimum clamped per-request HTTP timeout accepted from guest requests (100 ms). */
+public const val ECHO_HTTP_MIN_TIMEOUT_MS: Long = 100L
+
+/** Maximum clamped per-request HTTP timeout accepted from guest requests (120 s). */
+public const val ECHO_HTTP_MAX_TIMEOUT_MS: Long = 120_000L
+
+/**
+ * Clamps a guest-requested timeout value into `[ECHO_HTTP_MIN_TIMEOUT_MS, ECHO_HTTP_MAX_TIMEOUT_MS]`,
+ * optionally preserving `Long.MAX_VALUE` (`HttpTimeoutConfig.INFINITE_TIMEOUT_MS`) when [allowInfinite] is `true`.
+ */
+public fun clampGuestHttpTimeoutMs(rawMs: Long?, allowInfinite: Boolean = false): Long? {
+    if (rawMs == null || rawMs <= 0L) return null
+    if (allowInfinite && rawMs == Long.MAX_VALUE) return Long.MAX_VALUE
+    return rawMs.coerceIn(ECHO_HTTP_MIN_TIMEOUT_MS, ECHO_HTTP_MAX_TIMEOUT_MS)
+}
 
 /** Returns `true` for HTTP headers managed directly by Ktor's HTTP client engine. */
 public fun isManagedHttpHeader(name: String): Boolean =
@@ -33,6 +75,69 @@ public fun parseContentTypeOrNull(raw: String?): ContentType? {
     return runCatching { ContentType.parse(trimmed) }.getOrNull()
 }
 
+private fun HttpRequestBuilder.configureForwardedHttpRequest(
+    method: String,
+    headers: List<Pair<String, String>>,
+    body: ByteArray,
+    explicitContentType: String? = null,
+    bodyContent: OutgoingContent? = null,
+    connectTimeoutMs: Long? = null,
+    socketTimeoutMs: Long? = null,
+    requestTimeoutMs: Long? = null,
+) {
+    val contentTypeHeader = explicitContentType
+        ?: headers.firstOrNull { it.first.equals(HttpHeaders.ContentType, ignoreCase = true) }?.second
+    val parsedContentType = parseContentTypeOrNull(contentTypeHeader)
+    this.method = HttpMethod.parse(method)
+    headers {
+        for ([name, value] in headers) {
+            if (!isManagedHttpHeader(name)) {
+                append(name, value)
+            }
+        }
+    }
+    if (connectTimeoutMs != null || socketTimeoutMs != null || requestTimeoutMs != null) {
+        timeout {
+            connectTimeoutMs?.let { connectTimeoutMillis = it }
+            socketTimeoutMs?.let { socketTimeoutMillis = it }
+            requestTimeoutMs?.let { requestTimeoutMillis = it }
+        }
+    }
+    when {
+        bodyContent != null -> setBody(bodyContent)
+        body.isNotEmpty() -> setBody(ByteArrayContent(body, contentType = parsedContentType))
+        parsedContentType != null -> contentType(parsedContentType)
+    }
+}
+
+/**
+ * Prepares a streaming Ktor [HttpStatement] with filtered engine-managed headers, safe
+ * `Content-Type` parsing, optional custom [OutgoingContent], and optional per-request timeouts.
+ */
+public suspend fun prepareForwardedHttpRequest(
+    client: HttpClient,
+    url: String,
+    method: String,
+    headers: List<Pair<String, String>>,
+    body: ByteArray = ByteArray(0),
+    explicitContentType: String? = null,
+    bodyContent: OutgoingContent? = null,
+    connectTimeoutMs: Long? = null,
+    socketTimeoutMs: Long? = null,
+    requestTimeoutMs: Long? = null,
+): HttpStatement = client.prepareRequest(url) {
+    configureForwardedHttpRequest(
+        method = method,
+        headers = headers,
+        body = body,
+        explicitContentType = explicitContentType,
+        bodyContent = bodyContent,
+        connectTimeoutMs = connectTimeoutMs,
+        socketTimeoutMs = socketTimeoutMs,
+        requestTimeoutMs = requestTimeoutMs,
+    )
+}
+
 /**
  * Shared Ktor HTTP request forwarding helper filtering engine-managed headers and safely parsing
  * `Content-Type` without throwing on malformed header strings.
@@ -44,25 +149,19 @@ public suspend fun executeForwardedHttpRequest(
     headers: List<Pair<String, String>>,
     body: ByteArray,
     explicitContentType: String? = null,
-): HttpResponse {
-    val contentTypeHeader = explicitContentType
-        ?: headers.firstOrNull { it.first.equals(HttpHeaders.ContentType, ignoreCase = true) }?.second
-    val parsedContentType = parseContentTypeOrNull(contentTypeHeader)
-    return client.request(url) {
-        this.method = HttpMethod.parse(method)
-        headers {
-            for ([name, value] in headers) {
-                if (!isManagedHttpHeader(name)) {
-                    append(name, value)
-                }
-            }
-        }
-        if (body.isNotEmpty()) {
-            setBody(ByteArrayContent(body, contentType = parsedContentType))
-        } else if (parsedContentType != null) {
-            contentType(parsedContentType)
-        }
-    }
+    connectTimeoutMs: Long? = null,
+    socketTimeoutMs: Long? = null,
+    requestTimeoutMs: Long? = null,
+): HttpResponse = client.request(url) {
+    configureForwardedHttpRequest(
+        method = method,
+        headers = headers,
+        body = body,
+        explicitContentType = explicitContentType,
+        connectTimeoutMs = connectTimeoutMs,
+        socketTimeoutMs = socketTimeoutMs,
+        requestTimeoutMs = requestTimeoutMs,
+    )
 }
 
 /**

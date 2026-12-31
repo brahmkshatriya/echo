@@ -41,7 +41,41 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
 val LocalMainBackStack = compositionLocalOf<NavBackStack<NavKey>?> { null }
+internal val LocalBackButtonBurstTracker = compositionLocalOf<BackButtonBurstTracker?> { null }
+
+private val BackButtonSpamWindow = 650.milliseconds
+private const val BACK_BUTTON_SPAM_TAP_THRESHOLD = 3
+
+internal class BackButtonBurstTracker {
+    private var lastTapMark: TimeMark? = null
+    private var rapidTapCount: Int = 0
+
+    fun shouldPopToRootOnTap(stackSize: Int): Boolean {
+        val now = TimeSource.Monotonic.markNow()
+        val prev = lastTapMark
+        rapidTapCount = if (prev != null && prev.elapsedNow() <= BackButtonSpamWindow) {
+            rapidTapCount + 1
+        } else {
+            1
+        }
+        lastTapMark = now
+        if (rapidTapCount >= BACK_BUTTON_SPAM_TAP_THRESHOLD && stackSize > 2) {
+            reset()
+            return true
+        }
+        return false
+    }
+
+    fun reset() {
+        lastTapMark = null
+        rapidTapCount = 0
+    }
+}
 
 /** The [NavKey] of the back-stack entry currently rendered in this composition subtree. */
 val LocalCurrentNavKey = compositionLocalOf<NavKey?> { null }
@@ -87,6 +121,15 @@ fun NavBackStack<NavKey>.popFrom(sourceKey: NavKey?) {
         return
     }
     while (lastIndex >= idx && size > 1) {
+        removeLastOrNull()
+    }
+}
+
+/**
+ * Pops all entries above the root entry, returning directly to the root tab the user started from.
+ */
+fun NavBackStack<NavKey>.popToRoot() {
+    while (size > 1) {
         removeLastOrNull()
     }
 }
@@ -227,8 +270,10 @@ fun BetterNavDisplay(
                 },
             )
         }
+    val backButtonBurstTracker = remember(backStack) { BackButtonBurstTracker() }
     CompositionLocalProvider(
         LocalMainBackStack provides backStack,
+        LocalBackButtonBurstTracker provides backButtonBurstTracker,
         LocalExternalSceneEntryKeys provides activeExternalSceneKeys,
         LocalIsCurrentSceneMultiPane provides (scene is MultiPaneScene<*>),
     ) {

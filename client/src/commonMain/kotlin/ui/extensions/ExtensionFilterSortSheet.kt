@@ -296,7 +296,7 @@ private fun FilterSortSheetBody(
         buildList {
             add(ExtensionFilterCategory.UpdateStatus)
             add(ExtensionFilterCategory.InstallSource)
-            add(ExtensionFilterCategory.RuntimeAndType)
+            add(ExtensionFilterCategory.Type)
             add(ExtensionFilterCategory.Status)
             if (showAdultExtensions) add(ExtensionFilterCategory.ContentRating)
         }

@@ -3,21 +3,21 @@ package dev.brahmkshatriya.echo.host
 import dev.brahmkshatriya.echo.manifest.EchoExtensionEntry
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
 import dev.brahmkshatriya.echo.models.EchoException
-import dev.brahmkshatriya.wasmtime.WasmtimeHttpHeader
-import dev.brahmkshatriya.wasmtime.WasmtimePermissionDeniedException
-import dev.brahmkshatriya.wasmtime.WasmtimeReceiveResult
-import dev.brahmkshatriya.wasmtime.WasmtimeSocketAddress
-import dev.brahmkshatriya.wasmtime.WasmtimeSocketHandler
-import dev.brahmkshatriya.wasmtime.WasmtimeTcpServerSocket
-import dev.brahmkshatriya.wasmtime.WasmtimeTcpSocket
-import dev.brahmkshatriya.wasmtime.WasmtimeUdpDatagram
-import dev.brahmkshatriya.wasmtime.WasmtimeUdpSocket
-import dev.brahmkshatriya.wasmtime.WasmtimeWebSocketConnectRequest
-import dev.brahmkshatriya.wasmtime.WasmtimeWebSocketConnectResponse
-import dev.brahmkshatriya.wasmtime.WasmtimeWebSocketFrame
-import dev.brahmkshatriya.wasmtime.WasmtimeWebSocketFrameType
-import dev.brahmkshatriya.wasmtime.WasmtimeWebSocketHandler
-import dev.brahmkshatriya.wasmtime.WasmtimeWebSocketSession
+import dev.brahmkshatriya.nanowasm.NanoWasmHttpHeader
+import dev.brahmkshatriya.nanowasm.NanoWasmPermissionDeniedException
+import dev.brahmkshatriya.nanowasm.NanoWasmReceiveResult
+import dev.brahmkshatriya.nanowasm.NanoWasmSocketAddress
+import dev.brahmkshatriya.nanowasm.NanoWasmSocketHandler
+import dev.brahmkshatriya.nanowasm.NanoWasmTcpServerSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmTcpSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmUdpDatagram
+import dev.brahmkshatriya.nanowasm.NanoWasmUdpSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketConnectRequest
+import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketConnectResponse
+import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketFrame
+import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketFrameType
+import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketHandler
+import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketSession
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.pluginOrNull
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
@@ -45,6 +45,10 @@ import kotlin.time.Duration.Companion.milliseconds
 internal const val MAX_TCP_READ_BYTES: Int = 1024 * 1024
 internal const val MAX_UDP_PAYLOAD_BYTES: Int = 65_507
 
+internal interface DeadlinePauser {
+    suspend fun <T> withPaused(block: suspend () -> T): T
+}
+
 internal suspend fun <T> ReceiveChannel<T>.receiveWithTimeout(timeoutMs: Long): ChannelResult<T>? =
     if (timeoutMs <= 0L) {
         val tried = tryReceive()
@@ -55,7 +59,7 @@ internal suspend fun <T> ReceiveChannel<T>.receiveWithTimeout(timeoutMs: Long): 
 
 /**
  * Host-side WebSocket and TCP/UDP socket coordinator backing Ktor (`ktor-client-wasi` and
- * `ktor-network`) inside Wasmtime extensions, with per-extension sandbox permission enforcement.
+ * `ktor-network`) inside NanoWasm extensions, with per-extension sandbox permission enforcement.
  */
 public class EchoHostNetwork(
     private val borrowedHttpClient: HttpClient? = null,
@@ -70,84 +74,123 @@ public class EchoHostNetwork(
     @Volatile
     private var ownedWsHttpClient: HttpClient? = null
 
+    private val proxyHttpClientPool = EchoProxyHttpClientPool()
+
     @Volatile
     private var socketDriver: PlatformSocketDriver? = null
 
-    public fun webSocketHandlerFor(entry: EchoExtensionEntry): WasmtimeWebSocketHandler =
+    public fun webSocketHandlerFor(entry: EchoExtensionEntry): NanoWasmWebSocketHandler =
         effectiveWebSocketHandlerFor(entry) { EchoEffectivePermissions(entry.permissions) }
 
     public fun webSocketHandlerFor(
         entry: EchoExtensionEntry,
         permissionsProvider: () -> EchoExtensionPermissions,
-    ): WasmtimeWebSocketHandler =
+    ): NanoWasmWebSocketHandler =
         effectiveWebSocketHandlerFor(entry) { EchoEffectivePermissions(permissionsProvider()) }
 
     public fun effectiveWebSocketHandlerFor(
         entry: EchoExtensionEntry,
         permissionsProvider: () -> EchoEffectivePermissions,
-    ): WasmtimeWebSocketHandler =
-        WasmtimeWebSocketHandler { request: WasmtimeWebSocketConnectRequest ->
+    ): NanoWasmWebSocketHandler = effectiveWebSocketHandlerFor(entry, permissionsProvider, deadlinePauser = null)
+
+    internal fun effectiveWebSocketHandlerFor(
+        entry: EchoExtensionEntry,
+        permissionsProvider: () -> EchoEffectivePermissions,
+        deadlinePauser: DeadlinePauser?,
+    ): NanoWasmWebSocketHandler =
+        NanoWasmWebSocketHandler { request: NanoWasmWebSocketConnectRequest ->
             check(!closed) { "EchoHostNetwork is closed" }
             if (enforceWebSocketPermissions) {
                 checkPermission {
                     EchoPermissionEnforcer.checkWebSocketUrl(entry.id, permissionsProvider(), request.url)
                 }
             }
-            val client = ensureWebSocketHttpClient()
-            val session = client.webSocketSession(request.url) {
-                headers {
-                    request.headers
-                        .filterNot { isRestrictedWebSocketHeader(it.name) }
-                        .forEach { append(it.name, it.value) }
+            val proxyUrl = request.proxyUrl?.trim()?.takeIf(String::isNotEmpty)
+            val client = if (proxyUrl != null) {
+                proxyHttpClientPool.getOrCreate(
+                    proxyUrl = proxyUrl,
+                    installWebSockets = true,
+                    followRedirects = false,
+                    connectTimeoutMs = 15_000L,
+                    socketTimeoutMs = 30_000L,
+                    requestTimeoutMs = null,
+                )
+            } else {
+                ensureWebSocketHttpClient()
+            }
+            val connectBlock: suspend () -> DefaultClientWebSocketSession = {
+                client.webSocketSession(request.url) {
+                    headers {
+                        request.headers
+                            .filterNot { isRestrictedWebSocketHeader(it.name) }
+                            .forEach { append(it.name, it.value) }
+                    }
                 }
             }
+            val session = deadlinePauser?.withPaused(connectBlock) ?: connectBlock()
             val responseHeaders = extractWebSocketResponseHeaders(session)
-            WasmtimeWebSocketConnectResponse(
-                session = KtorWasmtimeWebSocketSession(request.url, session),
+            val rawSession: NanoWasmWebSocketSession = KtorNanoWasmWebSocketSession(request.url, session)
+            val wrappedSession = if (deadlinePauser != null) {
+                DeadlinePausingWebSocketSession(rawSession, deadlinePauser)
+            } else {
+                rawSession
+            }
+            NanoWasmWebSocketConnectResponse(
+                session = wrappedSession,
                 responseHeaders = responseHeaders,
             )
         }
 
-    private fun extractWebSocketResponseHeaders(session: DefaultClientWebSocketSession): List<WasmtimeHttpHeader> =
+    private fun extractWebSocketResponseHeaders(session: DefaultClientWebSocketSession): List<NanoWasmHttpHeader> =
         try {
             session.call.response.headers.entries().flatMap { [name, values] ->
                 if (name.startsWith("X-Ktor-Wasi-", ignoreCase = true)) {
                     emptyList()
                 } else {
-                    values.map { value -> WasmtimeHttpHeader(name, value) }
+                    values.map { value -> NanoWasmHttpHeader(name, value) }
                 }
             }
         } catch (_: Throwable) {
             emptyList()
         }
 
-    public fun socketHandlerFor(entry: EchoExtensionEntry): WasmtimeSocketHandler =
+    public fun socketHandlerFor(entry: EchoExtensionEntry): NanoWasmSocketHandler =
         effectiveSocketHandlerFor(entry) { EchoEffectivePermissions(entry.permissions) }
 
     public fun socketHandlerFor(
         entry: EchoExtensionEntry,
         permissionsProvider: () -> EchoExtensionPermissions,
-    ): WasmtimeSocketHandler =
+    ): NanoWasmSocketHandler =
         effectiveSocketHandlerFor(entry) { EchoEffectivePermissions(permissionsProvider()) }
 
     public fun effectiveSocketHandlerFor(
         entry: EchoExtensionEntry,
         permissionsProvider: () -> EchoEffectivePermissions,
-    ): WasmtimeSocketHandler = object : WasmtimeSocketHandler {
+    ): NanoWasmSocketHandler = effectiveSocketHandlerFor(entry, permissionsProvider, deadlinePauser = null)
+
+    internal fun effectiveSocketHandlerFor(
+        entry: EchoExtensionEntry,
+        permissionsProvider: () -> EchoEffectivePermissions,
+        deadlinePauser: DeadlinePauser?,
+    ): NanoWasmSocketHandler = object : NanoWasmSocketHandler {
+        private suspend fun <T> maybePause(block: suspend () -> T): T =
+            deadlinePauser?.withPaused(block) ?: block()
+
         override suspend fun connectTcp(
             host: String,
             port: Int,
             timeoutMs: Long?,
             noDelay: Boolean,
             keepAlive: Boolean?,
-        ): WasmtimeTcpSocket {
+        ): NanoWasmTcpSocket {
             check(!closed) { "EchoHostNetwork is closed" }
             if (enforceSocketPermissions) {
                 checkPermission {
                     EchoPermissionEnforcer.checkTcpEndpoint(entry.id, permissionsProvider(), host, port)
                 }
             }
-            return ensureSocketDriver().connectTcp(host, port, timeoutMs, noDelay, keepAlive)
+            val socket = maybePause { ensureSocketDriver().connectTcp(host, port, timeoutMs, noDelay, keepAlive) }
+            return if (deadlinePauser != null) DeadlinePausingTcpSocket(socket, deadlinePauser) else socket
         }
 
         override suspend fun bindTcp(
@@ -155,14 +198,15 @@ public class EchoHostNetwork(
             localPort: Int,
             backlog: Int,
             reuseAddress: Boolean,
-        ): WasmtimeTcpServerSocket {
+        ): NanoWasmTcpServerSocket {
             check(!closed) { "EchoHostNetwork is closed" }
             if (enforceSocketPermissions) {
                 checkPermission {
                     EchoPermissionEnforcer.checkTcpBind(entry.id, permissionsProvider(), localHost, localPort)
                 }
             }
-            return ensureSocketDriver().bindTcp(localHost, localPort, backlog, reuseAddress)
+            val server = maybePause { ensureSocketDriver().bindTcp(localHost, localPort, backlog, reuseAddress) }
+            return if (deadlinePauser != null) DeadlinePausingTcpServerSocket(server, deadlinePauser) else server
         }
 
         override suspend fun bindUdp(
@@ -170,15 +214,16 @@ public class EchoHostNetwork(
             localPort: Int,
             broadcast: Boolean,
             reuseAddress: Boolean,
-        ): WasmtimeUdpSocket {
+        ): NanoWasmUdpSocket {
             check(!closed) { "EchoHostNetwork is closed" }
             if (enforceSocketPermissions) {
                 checkPermission {
                     EchoPermissionEnforcer.checkUdpBind(entry.id, permissionsProvider(), localHost, localPort)
                 }
             }
-            val delegate = ensureSocketDriver().bindUdp(localHost, localPort, broadcast, reuseAddress)
-            return wrapUdpSendGuard(entry.id, permissionsProvider, delegate)
+            val delegate = maybePause { ensureSocketDriver().bindUdp(localHost, localPort, broadcast, reuseAddress) }
+            val guarded = wrapUdpSendGuard(entry.id, permissionsProvider, delegate)
+            return if (deadlinePauser != null) DeadlinePausingUdpSocket(guarded, deadlinePauser) else guarded
         }
 
         override suspend fun connectUdp(
@@ -188,7 +233,7 @@ public class EchoHostNetwork(
             localPort: Int,
             broadcast: Boolean,
             reuseAddress: Boolean,
-        ): WasmtimeUdpSocket {
+        ): NanoWasmUdpSocket {
             check(!closed) { "EchoHostNetwork is closed" }
             if (enforceSocketPermissions) {
                 checkPermission {
@@ -199,16 +244,19 @@ public class EchoHostNetwork(
                     }
                 }
             }
-            val delegate = ensureSocketDriver().connectUdp(host, port, localHost, localPort, broadcast, reuseAddress)
-            return wrapUdpSendGuard(entry.id, permissionsProvider, delegate)
+            val delegate = maybePause {
+                ensureSocketDriver().connectUdp(host, port, localHost, localPort, broadcast, reuseAddress)
+            }
+            val guarded = wrapUdpSendGuard(entry.id, permissionsProvider, delegate)
+            return if (deadlinePauser != null) DeadlinePausingUdpSocket(guarded, deadlinePauser) else guarded
         }
     }
 
     internal fun wrapUdpSendGuard(
         extensionId: String,
         permissionsProvider: () -> EchoEffectivePermissions,
-        delegate: WasmtimeUdpSocket,
-    ): WasmtimeUdpSocket = PermissionEnforcedUdpSocket(
+        delegate: NanoWasmUdpSocket,
+    ): NanoWasmUdpSocket = PermissionEnforcedUdpSocket(
         delegate = delegate,
         checkSend = { destHost, destPort ->
             if (enforceSocketPermissions) {
@@ -273,6 +321,10 @@ public class EchoHostNetwork(
             wsClient?.close()
         } catch (_: Throwable) {
         }
+        try {
+            proxyHttpClientPool.close()
+        } catch (_: Throwable) {
+        }
     }
 }
 
@@ -280,14 +332,14 @@ internal inline fun checkPermission(block: () -> Unit) {
     try {
         block()
     } catch (ex: EchoException) {
-        throw WasmtimePermissionDeniedException(ex.message ?: "Permission denied", ex)
+        throw NanoWasmPermissionDeniedException(ex.message ?: "Permission denied", ex)
     }
 }
 
-private class KtorWasmtimeWebSocketSession(
+private class KtorNanoWasmWebSocketSession(
     private val url: String,
     private val session: DefaultClientWebSocketSession,
-) : WasmtimeWebSocketSession {
+) : NanoWasmWebSocketSession {
     private val sendLock = Mutex()
     private val receiveLock = Mutex()
 
@@ -297,44 +349,44 @@ private class KtorWasmtimeWebSocketSession(
     private var sessionCancelled = false
     private var emittedClose = false
 
-    override suspend fun send(frame: WasmtimeWebSocketFrame) {
+    override suspend fun send(frame: NanoWasmWebSocketFrame) {
         sendLock.withLock {
             if (closed) throw IllegalStateException("WebSocket '$url' is closed")
             when (frame.type) {
-                WasmtimeWebSocketFrameType.Text -> session.send(Frame.Text(fin = frame.fin, data = frame.data))
-                WasmtimeWebSocketFrameType.Binary -> session.send(Frame.Binary(fin = frame.fin, data = frame.data))
-                WasmtimeWebSocketFrameType.Close -> {
+                NanoWasmWebSocketFrameType.Text -> session.send(Frame.Text(fin = frame.fin, data = frame.data))
+                NanoWasmWebSocketFrameType.Binary -> session.send(Frame.Binary(fin = frame.fin, data = frame.data))
+                NanoWasmWebSocketFrameType.Close -> {
                     val reason = decodeCloseReason(frame.data)
                     session.close(reason)
                 }
-                WasmtimeWebSocketFrameType.Ping -> session.send(Frame.Ping(data = frame.data))
-                WasmtimeWebSocketFrameType.Pong -> session.send(Frame.Pong(data = frame.data))
+                NanoWasmWebSocketFrameType.Ping -> session.send(Frame.Ping(data = frame.data))
+                NanoWasmWebSocketFrameType.Pong -> session.send(Frame.Pong(data = frame.data))
             }
         }
     }
 
-    override suspend fun receive(timeoutMs: Long): WasmtimeReceiveResult<WasmtimeWebSocketFrame> = receiveLock.withLock {
-        if (closed) return@withLock WasmtimeReceiveResult.Closed
+    override suspend fun receive(timeoutMs: Long): NanoWasmReceiveResult<NanoWasmWebSocketFrame> = receiveLock.withLock {
+        if (closed) return@withLock NanoWasmReceiveResult.Closed
         val result = session.incoming.receiveWithTimeout(timeoutMs)
-            ?: return@withLock WasmtimeReceiveResult.Timeout
+            ?: return@withLock NanoWasmReceiveResult.Timeout
         if (result.isClosed) {
             return@withLock handleClosedChannel(result.exceptionOrNull())
         }
-        WasmtimeReceiveResult.Value(mapIncomingFrame(result.getOrThrow()))
+        NanoWasmReceiveResult.Value(mapIncomingFrame(result.getOrThrow()))
     }
 
-    private suspend fun handleClosedChannel(cause: Throwable?): WasmtimeReceiveResult<WasmtimeWebSocketFrame> {
+    private suspend fun handleClosedChannel(cause: Throwable?): NanoWasmReceiveResult<NanoWasmWebSocketFrame> {
         if (cause != null && !closed) {
             throw cause
         }
         if (emittedClose || closed) {
-            return WasmtimeReceiveResult.Closed
+            return NanoWasmReceiveResult.Closed
         }
-        val reason = awaitCloseReasonOrNull() ?: return WasmtimeReceiveResult.Closed
+        val reason = awaitCloseReasonOrNull() ?: return NanoWasmReceiveResult.Closed
         emittedClose = true
-        return WasmtimeReceiveResult.Value(
-            WasmtimeWebSocketFrame(
-                type = WasmtimeWebSocketFrameType.Close,
+        return NanoWasmReceiveResult.Value(
+            NanoWasmWebSocketFrame(
+                type = NanoWasmWebSocketFrameType.Close,
                 data = encodeClosePayload(reason.code, reason.message),
                 fin = true,
             ),
@@ -351,15 +403,15 @@ private class KtorWasmtimeWebSocketSession(
     }
 
     @Suppress("REDUNDANT_ELSE_IN_WHEN")
-    private fun mapIncomingFrame(frame: Frame): WasmtimeWebSocketFrame = when (frame) {
-        is Frame.Text -> WasmtimeWebSocketFrame(WasmtimeWebSocketFrameType.Text, frame.data, frame.fin)
-        is Frame.Binary -> WasmtimeWebSocketFrame(WasmtimeWebSocketFrameType.Binary, frame.data, frame.fin)
+    private fun mapIncomingFrame(frame: Frame): NanoWasmWebSocketFrame = when (frame) {
+        is Frame.Text -> NanoWasmWebSocketFrame(NanoWasmWebSocketFrameType.Text, frame.data, frame.fin)
+        is Frame.Binary -> NanoWasmWebSocketFrame(NanoWasmWebSocketFrameType.Binary, frame.data, frame.fin)
         is Frame.Close -> {
             emittedClose = true
-            WasmtimeWebSocketFrame(WasmtimeWebSocketFrameType.Close, frame.data, fin = true)
+            NanoWasmWebSocketFrame(NanoWasmWebSocketFrameType.Close, frame.data, fin = true)
         }
-        is Frame.Ping -> WasmtimeWebSocketFrame(WasmtimeWebSocketFrameType.Ping, frame.data, fin = true)
-        is Frame.Pong -> WasmtimeWebSocketFrame(WasmtimeWebSocketFrameType.Pong, frame.data, fin = true)
+        is Frame.Ping -> NanoWasmWebSocketFrame(NanoWasmWebSocketFrameType.Ping, frame.data, fin = true)
+        is Frame.Pong -> NanoWasmWebSocketFrame(NanoWasmWebSocketFrameType.Pong, frame.data, fin = true)
         else -> error("Unsupported WebSocket frame type: ${frame::class.simpleName}")
     }
 
@@ -399,19 +451,75 @@ private class KtorWasmtimeWebSocketSession(
     }
 }
 
+private class DeadlinePausingWebSocketSession(
+    private val delegate: NanoWasmWebSocketSession,
+    private val pauser: DeadlinePauser,
+) : NanoWasmWebSocketSession {
+    override suspend fun send(frame: NanoWasmWebSocketFrame) = pauser.withPaused { delegate.send(frame) }
+    override suspend fun receive(timeoutMs: Long): NanoWasmReceiveResult<NanoWasmWebSocketFrame> =
+        pauser.withPaused { delegate.receive(timeoutMs) }
+    override suspend fun close(code: Short, reason: String) = pauser.withPaused { delegate.close(code, reason) }
+    override fun closeNow() = delegate.closeNow()
+}
+
+private class DeadlinePausingTcpSocket(
+    private val delegate: NanoWasmTcpSocket,
+    private val pauser: DeadlinePauser,
+) : NanoWasmTcpSocket {
+    override val localAddress: NanoWasmSocketAddress get() = delegate.localAddress
+    override val remoteAddress: NanoWasmSocketAddress get() = delegate.remoteAddress
+    override suspend fun read(maxBytes: Int, timeoutMs: Long): NanoWasmReceiveResult<ByteArray> =
+        pauser.withPaused { delegate.read(maxBytes, timeoutMs) }
+    override suspend fun write(bytes: ByteArray) = pauser.withPaused { delegate.write(bytes) }
+    override suspend fun close() = pauser.withPaused { delegate.close() }
+    override fun closeNow() = delegate.closeNow()
+}
+
+private class DeadlinePausingTcpServerSocket(
+    private val delegate: NanoWasmTcpServerSocket,
+    private val pauser: DeadlinePauser,
+) : NanoWasmTcpServerSocket {
+    override val localAddress: NanoWasmSocketAddress get() = delegate.localAddress
+    override suspend fun accept(timeoutMs: Long): NanoWasmReceiveResult<NanoWasmTcpSocket> =
+        pauser.withPaused {
+            when (val res = delegate.accept(timeoutMs)) {
+                is NanoWasmReceiveResult.Value ->
+                    NanoWasmReceiveResult.Value(DeadlinePausingTcpSocket(res.value, pauser))
+                NanoWasmReceiveResult.Timeout -> NanoWasmReceiveResult.Timeout
+                NanoWasmReceiveResult.Closed -> NanoWasmReceiveResult.Closed
+            }
+        }
+    override suspend fun close() = pauser.withPaused { delegate.close() }
+    override fun closeNow() = delegate.closeNow()
+}
+
+private class DeadlinePausingUdpSocket(
+    private val delegate: NanoWasmUdpSocket,
+    private val pauser: DeadlinePauser,
+) : NanoWasmUdpSocket {
+    override val localAddress: NanoWasmSocketAddress get() = delegate.localAddress
+    override val remoteAddress: NanoWasmSocketAddress? get() = delegate.remoteAddress
+    override suspend fun send(host: String, port: Int, data: ByteArray) =
+        pauser.withPaused { delegate.send(host, port, data) }
+    override suspend fun receive(timeoutMs: Long): NanoWasmReceiveResult<NanoWasmUdpDatagram> =
+        pauser.withPaused { delegate.receive(timeoutMs) }
+    override suspend fun close() = pauser.withPaused { delegate.close() }
+    override fun closeNow() = delegate.closeNow()
+}
+
 private class PermissionEnforcedUdpSocket(
-    private val delegate: WasmtimeUdpSocket,
+    private val delegate: NanoWasmUdpSocket,
     private val checkSend: (host: String, port: Int) -> Unit,
-) : WasmtimeUdpSocket {
-    override val localAddress: WasmtimeSocketAddress get() = delegate.localAddress
-    override val remoteAddress: WasmtimeSocketAddress? get() = delegate.remoteAddress
+) : NanoWasmUdpSocket {
+    override val localAddress: NanoWasmSocketAddress get() = delegate.localAddress
+    override val remoteAddress: NanoWasmSocketAddress? get() = delegate.remoteAddress
 
     override suspend fun send(host: String, port: Int, data: ByteArray) {
         checkSend(host, port)
         delegate.send(host, port, data)
     }
 
-    override suspend fun receive(timeoutMs: Long): WasmtimeReceiveResult<WasmtimeUdpDatagram> =
+    override suspend fun receive(timeoutMs: Long): NanoWasmReceiveResult<NanoWasmUdpDatagram> =
         delegate.receive(timeoutMs)
 
     override suspend fun close() = delegate.close()

@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonColors
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes.Companion.Circle
@@ -52,8 +53,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.AvailableExtension
 import dev.brahmkshatriya.echo.app.extensions.ExtensionLoadState
+import dev.brahmkshatriya.echo.app.extensions.ExtensionProgressEntry
 import dev.brahmkshatriya.echo.app.extensions.LinkOpenerStatus
+import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
+import dev.brahmkshatriya.echo.app.extensions.WasmRuntimeCompileStatus
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
 import dev.brahmkshatriya.echo.app.ui.components.ExtensionIcon
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
 import dev.brahmkshatriya.echo.host.EchoAvailableUpdate
@@ -191,6 +196,79 @@ private fun ExtensionRowActionButton(
 }
 
 @Composable
+internal fun ExtensionInstallingRow(
+    item: AppActivityStatusController.ExtensionInstallProgress,
+    wasmCompileStatus: WasmRuntimeCompileStatus,
+    wasmCompilingExtensionName: String?,
+) {
+    val activeWasmStage = if (item.isActive) {
+        when (wasmCompileStatus) {
+            WasmRuntimeCompileStatus.DownloadingRuntime -> "Downloading Wasm runtime…"
+            WasmRuntimeCompileStatus.CompilingRuntime -> "Cold-compiling Wasm runtime…"
+            WasmRuntimeCompileStatus.CompilingExtension -> {
+                if (!wasmCompilingExtensionName.isNullOrBlank()) {
+                    "Compiling $wasmCompilingExtensionName…"
+                } else {
+                    "Cold-compiling Wasm…"
+                }
+            }
+            WasmRuntimeCompileStatus.Idle,
+            WasmRuntimeCompileStatus.Completed,
+            -> null
+        }
+    } else {
+        null
+    }
+    val subtitleText = activeWasmStage ?: item.stage
+    val subtitleColor = if (item.isActive) colorScheme.primary else colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = Modifier.heightIn(min = ExtensionRowMinHeight),
+    ) {
+        ExtensionRowFrame(
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+            icon = {
+                ExtensionRowIcon(
+                    seedId = item.label,
+                    name = item.label,
+                    iconPath = null,
+                )
+            },
+            title = item.label,
+            subtitle = subtitleText,
+            subtitleColor = subtitleColor,
+            trailingContent = if (item.isActive) {
+                {
+                    LoadingIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = colorScheme.primary,
+                    )
+                }
+            } else {
+                null
+            },
+        )
+        if (item.isActive) {
+            val fraction = item.progressFraction
+            if (fraction == null) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun ExtensionUpdateRow(
     extension: ManagedExtension,
     update: EchoAvailableUpdate,
@@ -282,47 +360,75 @@ internal fun ExtensionListRow(
     onDrag: (Float, Float?) -> Unit,
     onDragEnd: () -> Unit,
 ) {
+    val activeProgress = LocalExtensionComponent.current.activeExtensionProgress[extension.id]?.firstOrNull()
     val subtitleColor = when {
         extension.state is ExtensionLoadState.Error -> colorScheme.error
+        activeProgress != null -> colorScheme.primary
         else -> colorScheme.onSurfaceVariant
     }
+    val subtitleText = activeProgress?.let(::formatProgressRowSubtitle) ?: extensionSubtitle(extension)
     val sizeModifier = if (onHeightMeasured != null) {
         Modifier.onSizeChanged { onHeightMeasured(it.height) }
     } else {
         Modifier
     }
 
-    ExtensionRowFrame(
+    Column(
         modifier = Modifier
             .heightIn(min = minHeight)
             .then(sizeModifier)
             .clickable(onClick = onClick),
-        contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-        icon = { ExtensionRowIcon(extension) },
-        title = extension.name,
-        subtitle = extensionSubtitle(extension),
-        subtitleColor = subtitleColor,
-        titleBadges = {
-            if (showAdultBadge && extension.adultContent == EchoAdultContent.Yes) {
-                AdultExtensionBadge()
-            }
-        },
-        trailingContent = if (onOpen != null || reorderEnabled) {
-            {
-                ExtensionListRowTrailing(
-                    extension = extension,
-                    reorderEnabled = reorderEnabled,
-                    listCoordinates = listCoordinates,
-                    onOpen = onOpen,
-                    onDragStart = onDragStart,
-                    onDrag = onDrag,
-                    onDragEnd = onDragEnd,
+    ) {
+        ExtensionRowFrame(
+            contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            icon = { ExtensionRowIcon(extension) },
+            title = extension.name,
+            subtitle = subtitleText,
+            subtitleColor = subtitleColor,
+            titleBadges = {
+                if (showAdultBadge && extension.adultContent == EchoAdultContent.Yes) {
+                    AdultExtensionBadge()
+                }
+            },
+            trailingContent = if (onOpen != null || reorderEnabled) {
+                {
+                    ExtensionListRowTrailing(
+                        extension = extension,
+                        reorderEnabled = reorderEnabled,
+                        listCoordinates = listCoordinates,
+                        onOpen = onOpen,
+                        onDragStart = onDragStart,
+                        onDrag = onDrag,
+                        onDragEnd = onDragEnd,
+                    )
+                }
+            } else {
+                null
+            },
+        )
+        if (activeProgress != null) {
+            val fraction = activeProgress.fraction
+            if (fraction == null) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
                 )
             }
-        } else {
-            null
-        },
-    )
+        }
+    }
+}
+
+private fun formatProgressRowSubtitle(entry: ExtensionProgressEntry): String {
+    val total = entry.total ?: return entry.label
+    return "${entry.label} · ${entry.completed}/$total"
 }
 
 @Composable

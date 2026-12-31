@@ -1,17 +1,24 @@
 package dev.brahmkshatriya.echo.host
 
 import dev.brahmkshatriya.echo.models.PlatformKind
-import dev.brahmkshatriya.wasmtime.WasmtimeTcpServerSocket
-import dev.brahmkshatriya.wasmtime.WasmtimeTcpSocket
-import dev.brahmkshatriya.wasmtime.WasmtimeUdpSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmTcpServerSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmTcpSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmUdpSocket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 internal actual fun currentHostPlatform(): PlatformKind = PlatformKind.Web
 
-internal actual fun readZipArchiveEntries(zipBytes: ByteArray): Map<String, ByteArray> =
-    parseZipEntriesPureKotlin(zipBytes)
+internal actual fun crc32Platform(data: ByteArray): Long = crc32PureKotlin(data)
+
+internal actual fun inflateRawDeflatePlatform(
+    src: ByteArray,
+    start: Int,
+    end: Int,
+    expectedSize: Long,
+    maxBytes: Long,
+): ByteArray = inflateRawDeflatePureKotlin(src, start, end, expectedSize, maxBytes)
 
 private object UnsupportedPlatformSocketDriver : PlatformSocketDriver {
     private fun unsupported(): Nothing = throw UnsupportedOperationException(
@@ -24,21 +31,21 @@ private object UnsupportedPlatformSocketDriver : PlatformSocketDriver {
         timeoutMs: Long?,
         noDelay: Boolean,
         keepAlive: Boolean?,
-    ): WasmtimeTcpSocket = unsupported()
+    ): NanoWasmTcpSocket = unsupported()
 
     override suspend fun bindTcp(
         localHost: String,
         localPort: Int,
         backlog: Int,
         reuseAddress: Boolean,
-    ): WasmtimeTcpServerSocket = unsupported()
+    ): NanoWasmTcpServerSocket = unsupported()
 
     override suspend fun bindUdp(
         localHost: String,
         localPort: Int,
         broadcast: Boolean,
         reuseAddress: Boolean,
-    ): WasmtimeUdpSocket = unsupported()
+    ): NanoWasmUdpSocket = unsupported()
 
     override suspend fun connectUdp(
         host: String,
@@ -47,7 +54,7 @@ private object UnsupportedPlatformSocketDriver : PlatformSocketDriver {
         localPort: Int,
         broadcast: Boolean,
         reuseAddress: Boolean,
-    ): WasmtimeUdpSocket = unsupported()
+    ): NanoWasmUdpSocket = unsupported()
 
     override fun close() = Unit
 }

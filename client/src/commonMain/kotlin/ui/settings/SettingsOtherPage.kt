@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Button
@@ -11,6 +12,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CardElevation
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Text
@@ -31,6 +33,7 @@ import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
 import dev.brahmkshatriya.echo.app.storage.FeedCacheStats
 import dev.brahmkshatriya.echo.app.storage.LyricsCacheStats
+import dev.brahmkshatriya.echo.app.ui.BlockDesktopUnmountEffect
 import dev.brahmkshatriya.echo.app.ui.CrashLogs
 import dev.brahmkshatriya.echo.app.ui.components.EchoAlertDialog
 import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
@@ -120,6 +123,7 @@ internal fun SettingsOtherPage(
         onError = showMessage,
         defaultErrorMessage = "Could not install Link Opener",
     )
+    BlockDesktopUnmountEffect(blocked = linkOpenerInstaller.isBuilding)
 
     val cardColors = MaterialGroupDefaults.surfaceCardColors()
     val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -147,6 +151,7 @@ internal fun SettingsOtherPage(
             settingsOtherSystemGroup(
                 listState = listState,
                 linkOpenerStatus = linkOpenerStatus,
+                isLinkOpenerBuilding = linkOpenerInstaller.isBuilding,
                 showWebViewSelector = webViewBackends.size > 1,
                 currentWebViewLabel = currentWebViewLabel,
                 cardColors = cardColors,
@@ -218,8 +223,8 @@ internal fun SettingsOtherPage(
             ) {
                 SettingsNavigationRow(
                     icon = Res.drawable.ic_upload_file,
-                    title = "Export app settings",
-                    subtitle = "Save theme and playback preferences to JSON",
+                    title = "Export settings",
+                    subtitle = "Save to JSON",
                     onClick = {
                         val content = settingsStore?.exportJson() ?: return@SettingsNavigationRow
                         backupHandlers.exportJson("echo-settings.json", content)
@@ -235,8 +240,8 @@ internal fun SettingsOtherPage(
             ) {
                 SettingsNavigationRow(
                     icon = Res.drawable.ic_download,
-                    title = "Import app settings",
-                    subtitle = "Restore preferences from a saved JSON file",
+                    title = "Import settings",
+                    subtitle = "Load from JSON",
                     onClick = backupHandlers.launchImport,
                 )
             }
@@ -250,7 +255,7 @@ internal fun SettingsOtherPage(
                 SettingsNavigationRow(
                     icon = Res.drawable.ic_restart_alt,
                     title = "Reset settings",
-                    subtitle = "Restore all app settings to their defaults",
+                    subtitle = "Nuke it back to defaults",
                     onClick = { resetConfirmOpen = true },
                 )
             }
@@ -264,7 +269,7 @@ internal fun SettingsOtherPage(
                     SettingsChoiceOption<String?>(
                         value = null,
                         title = "Automatic",
-                        subtitle = "Use the recommended WebView for this platform",
+                        subtitle = "Platform default",
                     ),
                 )
                 webViewBackends.forEach { backend ->
@@ -274,6 +279,7 @@ internal fun SettingsOtherPage(
                             value = backend.id.value,
                             title = backend.displayName,
                             subtitle = unavailable?.let { "Unavailable · ${it.reason}" },
+                            enabled = unavailable == null,
                         ),
                     )
                 }
@@ -294,14 +300,14 @@ internal fun SettingsOtherPage(
 
     if (resetConfirmOpen) {
         SettingsConfirmDialog(
-            title = "Reset app settings?",
-            message = "Theme, player style, and playback preferences will be restored to defaults.",
+            title = "Reset settings?",
+            message = "Resets theme, visuals, and playback settings to default.",
             confirmLabel = "Reset",
             onDismiss = { resetConfirmOpen = false },
             onConfirm = {
                 resetConfirmOpen = false
                 settingsStore?.resetToDefaults()
-                showMessage("App settings reset to defaults")
+                showMessage("Settings reset")
             },
         )
     }
@@ -365,7 +371,7 @@ private fun ClearListeningHistoryDialog(
 ) {
     SettingsConfirmDialog(
         title = "Clear listening history?",
-        message = "All locally recorded plays and track statistics will be removed.",
+        message = "Wipes all local plays and stats. Gone forever.",
         confirmLabel = "Clear",
         onDismiss = onDismiss,
         onConfirm = onConfirm,
@@ -391,23 +397,23 @@ private fun LazyListScope.settingsOtherStorageGroup(
     val feedCacheSubtitle = if (totalCached == 0L) {
         "Empty"
     } else {
-        "$totalCached cached entries · ${formatStorageSize(feedCacheStats.totalBytes)}"
+        "$totalCached items · ${formatStorageSize(feedCacheStats.totalBytes)}"
     }
     val totalLyricsCached = lyricsCacheStats.entryCount + lyricsCacheStats.selectionCount
     val lyricsCacheSubtitle = if (totalLyricsCached == 0L) {
         "Empty"
     } else {
-        "$totalLyricsCached cached entries · ${formatStorageSize(lyricsCacheStats.totalBytes)}"
+        "$totalLyricsCached items · ${formatStorageSize(lyricsCacheStats.totalBytes)}"
     }
     val searchSubtitle = when (searchHistoryCount) {
-        0L -> "Empty"
-        1L -> "1 saved query"
-        else -> "$searchHistoryCount saved queries"
+        0L -> "Nothing to hide"
+        1L -> "1 query"
+        else -> "$searchHistoryCount queries"
     }
     val historySubtitle = when (playHistoryCount) {
         0L -> "Empty"
-        1L -> "1 recorded play"
-        else -> "$playHistoryCount recorded plays"
+        1L -> "1 play"
+        else -> "$playHistoryCount plays"
     }
 
     settingsSectionHeading(listState, "other-storage-header", "Storage & cache", topSpace = topSpace)
@@ -512,9 +518,9 @@ private fun LazyListScope.settingsOtherDiagnosticsGroup(
 ) {
     val cardModifier = Modifier.padding(horizontal = MaterialGroupDefaults.HorizontalPadding)
     val crashSubtitle = when (crashLogCount) {
-        0L -> "No crashes recorded"
-        1L -> "1 crash log · browse or export as ZIP"
-        else -> "$crashLogCount crash logs · browse or export as ZIP"
+        0L -> "Zero crashes (knock on wood)"
+        1L -> "1 crash"
+        else -> "$crashLogCount crashes"
     }
     settingsSectionHeading(listState, "other-diagnostics-header", "Diagnostics", topSpace = true)
     materialGroup(
@@ -542,6 +548,7 @@ private fun LazyListScope.settingsOtherDiagnosticsGroup(
 private fun LazyListScope.settingsOtherSystemGroup(
     listState: LazyListState,
     linkOpenerStatus: LinkOpenerStatus,
+    isLinkOpenerBuilding: Boolean,
     showWebViewSelector: Boolean,
     currentWebViewLabel: String,
     cardColors: CardColors,
@@ -564,19 +571,9 @@ private fun LazyListScope.settingsOtherSystemGroup(
                 elevation = cardElevation,
                 modifier = cardModifier,
             ) {
-                val subtitle = when {
-                    !linkOpenerStatus.installed && linkOpenerStatus.requiresUserInstall ->
-                        "Not installed · tap to install helper"
-                    linkOpenerStatus.needsUpdate ->
-                        "Update available · ${linkOpenerStatus.ruleCount} link rules"
-                    linkOpenerStatus.installed ->
-                        "Installed · ${linkOpenerStatus.ruleCount} link rules"
-                    else -> "Manage supported web links"
-                }
-                SettingsNavigationRow(
-                    icon = Res.drawable.ic_link,
-                    title = "Echo Link Opener",
-                    subtitle = subtitle,
+                SettingsLinkOpenerRow(
+                    linkOpenerStatus = linkOpenerStatus,
+                    isBuilding = isLinkOpenerBuilding,
                     onClick = onLinkOpenerClick,
                 )
             }
@@ -598,4 +595,40 @@ private fun LazyListScope.settingsOtherSystemGroup(
             }
         }
     }
+}
+
+@Composable
+private fun SettingsLinkOpenerRow(
+    linkOpenerStatus: LinkOpenerStatus,
+    isBuilding: Boolean,
+    onClick: () -> Unit,
+) {
+    val subtitle = when {
+        isBuilding -> "Building helper…"
+        !linkOpenerStatus.installed && linkOpenerStatus.requiresUserInstall ->
+            "Not installed · tap to install"
+        linkOpenerStatus.needsUpdate ->
+            "Update ready · ${linkOpenerStatus.ruleCount} rules"
+        linkOpenerStatus.installed ->
+            "${linkOpenerStatus.ruleCount} link rules"
+        else -> "Open web links in Echo"
+    }
+    val trailing: (@Composable () -> Unit)? = if (isBuilding) {
+        {
+            LoadingIndicator(
+                modifier = Modifier.size(20.dp),
+                color = colorScheme.primary,
+            )
+        }
+    } else {
+        null
+    }
+    SettingsNavigationRow(
+        icon = Res.drawable.ic_link,
+        title = "Echo Link Opener",
+        subtitle = subtitle,
+        enabled = !isBuilding,
+        onClick = onClick,
+        trailingContent = trailing,
+    )
 }

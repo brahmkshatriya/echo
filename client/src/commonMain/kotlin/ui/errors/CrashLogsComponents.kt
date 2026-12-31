@@ -139,8 +139,9 @@ internal fun buildExtensionFilterOptions(
         .forEach { entry ->
             val extId = entry.extensionId?.takeIf(String::isNotBlank) ?: return@forEach
             countsById[extId] = (countsById[extId] ?: 0) + 1
-            if (extId !in fallbackNames && !entry.extensionName.isNullOrBlank()) {
-                fallbackNames[extId] = entry.extensionName
+            val extName = entry.extensionName
+            if (extId !in fallbackNames && !extName.isNullOrBlank()) {
+                fallbackNames[extId] = extName
             }
         }
     if (!pinnedExtensionId.isNullOrBlank() && pinnedExtensionId !in countsById) {
@@ -230,6 +231,7 @@ internal fun CrashLogsTopBar(
                         iconRes = Res.drawable.ic_close,
                         contentDescription = "Cancel selection",
                         onClick = onExitSelectionMode,
+                        allowPopToRoot = false,
                     )
                 } else {
                     EchoTopBarBackButton(

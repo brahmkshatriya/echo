@@ -28,6 +28,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -281,7 +284,9 @@ fun MorphingProgressIconButton(
     LaunchedEffect(arcTransition, arcSpec) {
         arcTransition.fraction.animateTo(1f, arcSpec)
     }
-    val loadingPlayhead = if (indeterminate) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val windowVisible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val loadingPlayhead = if (indeterminate && windowVisible) {
         val transition = rememberInfiniteTransition(label = "Progress outline loading")
         transition.animateFloat(
             initialValue = 0f,

@@ -30,8 +30,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
-import dev.brahmkshatriya.echo.app.extensions.NativeActionIcon
-import dev.brahmkshatriya.echo.app.extensions.NativeItemAction
 import dev.brahmkshatriya.echo.app.platform.rememberLinkSharer
 import dev.brahmkshatriya.echo.app.ui.Feed
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
@@ -48,6 +46,7 @@ import dev.brahmkshatriya.echo.app.ui.components.reportErrorOrFallback
 import dev.brahmkshatriya.echo.app.ui.components.transitionSpec
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
+import dev.brahmkshatriya.echo.models.CategoryColor
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.ItemAction
@@ -66,11 +65,9 @@ import echo.client.generated.resources.ic_extension
 import echo.client.generated.resources.ic_favorite
 import echo.client.generated.resources.ic_favorite_filled
 import echo.client.generated.resources.ic_graphic_eq
-import echo.client.generated.resources.ic_open_in_new
 import echo.client.generated.resources.ic_play_arrow
 import echo.client.generated.resources.ic_playlist_add
 import echo.client.generated.resources.ic_playlist_play
-import echo.client.generated.resources.ic_refresh
 import echo.client.generated.resources.ic_sensors
 import echo.client.generated.resources.ic_share
 import echo.client.generated.resources.ic_shuffle
@@ -225,14 +222,6 @@ internal fun ItemMoreBottomSheet(
         }
     }
 
-    val invokeNativeAction: (NativeItemAction) -> Unit = { action ->
-        dismissAnimated()
-        if ((target as? MoreSheetTarget.Media)?.fromPlayer == true) {
-            playerSheet?.collapse()
-        }
-        action.onClick()
-    }
-
     val extensionPackageId = controller.extension?.packageId
     var mode by remember(extensionId, target) { mutableStateOf(MoreSheetMode.Options) }
 
@@ -247,7 +236,6 @@ internal fun ItemMoreBottomSheet(
             onModeChange = { mode = it },
             onNavigateMedia = navigateMedia,
             onNavigateFeed = navigateFeed,
-            onInvokeNativeAction = invokeNativeAction,
             onShareLink = shareLink,
             onLinkClick = handleLink,
             onDismiss = dismissAnimated,
@@ -270,7 +258,6 @@ private fun ItemMoreSheetContent(
         accentHexColor: String?,
         accentSeedKey: String?,
     ) -> Unit,
-    onInvokeNativeAction: (NativeItemAction) -> Unit,
     onShareLink: (title: String?, url: String) -> Unit,
     onLinkClick: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -298,7 +285,6 @@ private fun ItemMoreSheetContent(
                 openCurrentTarget = openCurrentTarget,
                 spatialSizeSpec = spatialSizeSpec,
                 onNavigateMedia = onNavigateMedia,
-                onInvokeNativeAction = onInvokeNativeAction,
                 onShareLink = onShareLink,
                 onLinkClick = onLinkClick,
                 onDismiss = onDismiss,
@@ -328,7 +314,6 @@ private fun ItemMoreSheetContent(
                         scrollable = false,
                         horizontalPadding = PaddingValues(horizontal = SheetHorizontalPadding),
                         onNavigateMedia = onNavigateMedia,
-                        onInvokeNativeAction = onInvokeNativeAction,
                         onShareLink = onShareLink,
                         onLinkClick = onLinkClick,
                         onDismiss = onDismiss,
@@ -349,7 +334,6 @@ private fun ItemMoreSheetContent(
                     scrollable = true,
                     horizontalPadding = PaddingValues(horizontal = SheetHorizontalPadding),
                     onNavigateMedia = onNavigateMedia,
-                    onInvokeNativeAction = onInvokeNativeAction,
                     onShareLink = onShareLink,
                     onLinkClick = onLinkClick,
                     onDismiss = onDismiss,
@@ -377,7 +361,6 @@ private fun ItemMoreLandscapeSheetBody(
     openCurrentTarget: (() -> Unit)?,
     spatialSizeSpec: FiniteAnimationSpec<IntSize>,
     onNavigateMedia: (MediaItem) -> Unit,
-    onInvokeNativeAction: (NativeItemAction) -> Unit,
     onShareLink: (title: String?, url: String) -> Unit,
     onLinkClick: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -430,7 +413,6 @@ private fun ItemMoreLandscapeSheetBody(
                 scrollable = true,
                 horizontalPadding = rightHorizontalPadding,
                 onNavigateMedia = onNavigateMedia,
-                onInvokeNativeAction = onInvokeNativeAction,
                 onShareLink = onShareLink,
                 onLinkClick = onLinkClick,
                 onDismiss = onDismiss,
@@ -451,7 +433,6 @@ private fun ItemMoreAnimatedTabBody(
     scrollable: Boolean,
     horizontalPadding: PaddingValues,
     onNavigateMedia: (MediaItem) -> Unit,
-    onInvokeNativeAction: (NativeItemAction) -> Unit,
     onShareLink: (title: String?, url: String) -> Unit,
     onLinkClick: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -472,7 +453,6 @@ private fun ItemMoreAnimatedTabBody(
                 scrollable = scrollable,
                 horizontalPadding = horizontalPadding,
                 onNavigateMedia = onNavigateMedia,
-                onInvokeNativeAction = onInvokeNativeAction,
                 onShareLink = onShareLink,
                 onDismiss = onDismiss,
             )
@@ -495,12 +475,10 @@ private fun ItemMoreOptionsTab(
     scrollable: Boolean,
     horizontalPadding: PaddingValues,
     onNavigateMedia: (MediaItem) -> Unit,
-    onInvokeNativeAction: (NativeItemAction) -> Unit,
     onShareLink: (title: String?, url: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val latestOnNavigateMedia by rememberUpdatedState(onNavigateMedia)
-    val latestOnInvokeNativeAction by rememberUpdatedState(onInvokeNativeAction)
     val latestOnShareLink by rememberUpdatedState(onShareLink)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
@@ -509,7 +487,6 @@ private fun ItemMoreOptionsTab(
     val pendingActions = controller.pendingActions
     val pendingQueueOp = controller.pendingQueueOp
     val pendingCustomActionId = controller.pendingCustomActionId
-    val matchingNativeActions = controller.matchingNativeItemActions
     val matchingCustomActions = controller.matchingCustomActions
     val isCurrentlyPlaying = controller.isCurrentlyPlaying
     val isLiked = controller.isLiked
@@ -528,7 +505,6 @@ private fun ItemMoreOptionsTab(
         controller,
         currentTarget,
         capabilities.supportsHide,
-        matchingNativeActions,
         matchingCustomActions,
         pendingCustomActionId,
         isHidden,
@@ -537,7 +513,6 @@ private fun ItemMoreOptionsTab(
         buildContextChips(
             controller = controller,
             onNavigateMedia = { latestOnNavigateMedia(it) },
-            onInvokeNativeAction = { latestOnInvokeNativeAction(it) },
             onDismiss = { latestOnDismiss() },
         )
     }
@@ -621,7 +596,6 @@ private fun resolveHeroAction(caps: ItemMoreCapabilities): SheetHeroAction = whe
 private fun buildContextChips(
     controller: ItemMoreSheetController,
     onNavigateMedia: (MediaItem) -> Unit,
-    onInvokeNativeAction: (NativeItemAction) -> Unit,
     onDismiss: () -> Unit,
 ): List<SheetContextChipSpec> = buildList {
     val target = controller.currentTarget
@@ -660,23 +634,6 @@ private fun buildContextChips(
                 )
             }
         }
-    }
-
-    controller.matchingNativeItemActions.forEach { action ->
-        val iconRes = when (action.icon) {
-            NativeActionIcon.OpenExternal -> Res.drawable.ic_open_in_new
-            NativeActionIcon.Refresh -> Res.drawable.ic_refresh
-            NativeActionIcon.Extension -> Res.drawable.ic_extension
-        }
-        add(
-            SheetContextChipSpec(
-                id = "native:${action.id}",
-                label = action.label,
-                icon = iconRes,
-                pillShape = action.pillShape,
-                onClick = { onInvokeNativeAction(action) },
-            ),
-        )
     }
 
     controller.matchingCustomActions.forEach { spec ->
@@ -968,13 +925,19 @@ private fun openPrimaryTarget(
     when (val t = controller.currentTarget) {
         is MoreSheetTarget.Media -> onNavigateMedia(t.item)
         is MoreSheetTarget.Category -> t.category.feed?.let { ref ->
+            val accentHex = (t.category.backgroundColor as? CategoryColor.Custom)?.hex
+            val accentSeed = if (t.category.backgroundColor is CategoryColor.Auto) {
+                "${t.category.id}:${t.category.title}"
+            } else {
+                null
+            }
             onNavigateFeed(
                 ref,
                 t.category.title,
                 t.category.subtitle,
-                t.category.image ?: ref.cover,
-                t.category.backgroundColor,
-                "${t.category.id}:${t.category.title}",
+                t.category.image?.source ?: ref.cover,
+                accentHex,
+                accentSeed,
             )
         }
         is MoreSheetTarget.Feed -> onNavigateFeed(

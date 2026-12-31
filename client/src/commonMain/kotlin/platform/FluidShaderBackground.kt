@@ -10,6 +10,14 @@ import dev.brahmkshatriya.echo.app.ui.components.WavyGrainyShader
 internal expect fun createFluidRuntimeEffect(@Suppress("unused", "RedundantSuppression") sksl: String): RuntimeEffect?
 internal expect val fluidShaderSupported: Boolean
 
+/**
+ * Captures the live GPU recording context at an unlayered root so descendant [FluidShaderSurface]
+ * composables inside Compose `graphicsLayer`s can still render into a cached offscreen GPU texture
+ * instead of re-executing the SkSL caustic shader on every unrelated UI redraw.
+ */
+@Composable
+internal expect fun ProvideFluidGpuContext(content: @Composable (Modifier) -> Unit)
+
 internal fun fluidRenderDimension(size: Int): Int = (size / 3).coerceIn(1, 780)
 
 internal fun fluidGrainOpacity(isDarkTheme: Boolean, intensity: Float): Float {

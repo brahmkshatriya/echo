@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme.colorScheme
@@ -15,6 +14,7 @@ import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -37,7 +37,14 @@ import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.extensions.PlatformLinkOpener
 import dev.brahmkshatriya.echo.app.extensions.matchesExtensionsMode
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
+import dev.brahmkshatriya.echo.app.ui.BlockDesktopUnmountEffect
+import dev.brahmkshatriya.echo.app.ui.ExtensionCustomScreen
 import dev.brahmkshatriya.echo.app.ui.ExtensionDetail
+import dev.brahmkshatriya.echo.app.ui.ExtensionSettingsPage
+import dev.brahmkshatriya.echo.app.ui.LocalAppActivityStatus
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
 import dev.brahmkshatriya.echo.app.ui.components.LocalContentOverlayHost
 import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
 import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
@@ -56,7 +63,9 @@ import dev.brahmkshatriya.echo.app.ui.components.popToMain
 import dev.brahmkshatriya.echo.app.ui.components.rememberCompactListHeaders
 import dev.brahmkshatriya.echo.app.ui.components.rememberEchoPullToRefreshState
 import dev.brahmkshatriya.echo.app.ui.components.rememberExtensionHeaderShapeColors
+import dev.brahmkshatriya.echo.app.ui.components.PersistSearchBarScrollStateEffect
 import dev.brahmkshatriya.echo.app.ui.components.rememberResponsiveTopAppBarScrollBehavior
+import dev.brahmkshatriya.echo.app.ui.components.rememberTopBarAndSearchBarNestedScrollConnection
 import dev.brahmkshatriya.echo.app.ui.components.snackbarFabAnchor
 import dev.brahmkshatriya.echo.app.ui.components.topBarWheelScroll
 import dev.brahmkshatriya.echo.app.ui.feed.feedScaffoldBodyPadding
@@ -64,8 +73,14 @@ import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_add
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
+
+private val EmptyExtensionInstallsFlow =
+    MutableStateFlow<List<AppActivityStatusController.ExtensionInstallProgress>>(emptyList()).asStateFlow()
+private val EmptyExtensionsFocusNonceFlow = MutableStateFlow(0L).asStateFlow()
 
 @Composable
 fun ExtensionsPage(
@@ -73,7 +88,19 @@ fun ExtensionsPage(
     onAddExtension: () -> Unit = {},
 ) {
     val extensionComponent = LocalExtensionComponent.current
-    val viewModel = viewModel { ExtensionsViewModel(extensionComponent) }
+    val activityStatus = LocalAppActivityStatus.current
+    val activeExtensionInstalls by (activityStatus?.activeExtensionInstalls ?: EmptyExtensionInstallsFlow)
+        .collectAsState()
+    val extensionsFocusNonce by (activityStatus?.extensionsFocusNonce ?: EmptyExtensionsFocusNonceFlow)
+        .collectAsState()
+    val uiSessionStore = LocalUiSessionStore.current
+    val viewModel = viewModel { ExtensionsViewModel(extensionComponent, uiSessionStore) }
+    BlockDesktopUnmountEffect(
+        blocked = viewModel.addController.isBusy ||
+            viewModel.addController.isFlowVisible ||
+            viewModel.filterSheetVisible ||
+            viewModel.storesDialogVisible,
+    )
     val backStack = LocalMainBackStack.current
     val currentNavKey = LocalCurrentNavKey.current
     val paneInfo = LocalPaneInfo.current
@@ -82,7 +109,13 @@ fun ExtensionsPage(
     }
     val activeDetailExtensionId by remember(backStack, paneInfo.isMultiPane) {
         derivedStateOf {
-            if (paneInfo.isMultiPane) (backStack?.lastOrNull() as? ExtensionDetail)?.extensionId else null
+            if (!paneInfo.isMultiPane) return@derivedStateOf null
+            when (val top = backStack?.lastOrNull()) {
+                is ExtensionDetail -> top.extensionId
+                is ExtensionSettingsPage -> top.extensionId
+                is ExtensionCustomScreen -> top.extensionId
+                else -> null
+            }
         }
     }
     val openExtensionDetail: (ManagedExtension) -> Unit = remember(backStack, currentNavKey) {
@@ -122,7 +155,7 @@ fun ExtensionsPage(
         }
     }
 
-    val listState = rememberLazyListState()
+    val listState = rememberRestorableLazyListState(key = "extensions")
     val compactWindow = isCompactListWindow()
     val headerPinning = rememberCompactListHeaders(listState, compactWindow)
     val headerOffset = if (headerPinning != null) headerPinning::offset else null
@@ -186,10 +219,12 @@ fun ExtensionsPage(
     val maxAutoScrollPxPerSecond = with(density) { 620.dp.toPx() }
 
     val extensionIds = remember(allExtensions) { allExtensions.map { it.id } }
+    val hasInstallingGroup = activeExtensionInstalls.isNotEmpty()
     val hasUpdatesGroup = updatableExtensions.isNotEmpty()
     val allExtensionsStartIndex =
         (if (pullToRefreshState.isInlineSlotActive) 1 else 0) +
             (if (showLinkOpenerBanner) 1 else 0) +
+            (if (hasInstallingGroup) activeExtensionInstalls.size + 2 else 0) +
             (if (hasUpdatesGroup) updatableExtensions.size + 2 else 0) +
             1
 
@@ -226,11 +261,23 @@ fun ExtensionsPage(
         listState = listState,
         hideWhenCompact = compactWindow,
         canScrollExtra = canScrollHeader,
+        persistKey = "extensions",
     )
     val searchScaffold = rememberPaneSearchScaffoldState(
         searchTextFieldState = viewModel.searchTextFieldState,
         canScroll = canScrollHeader,
     )
+    PersistSearchBarScrollStateEffect(
+        key = "extensions",
+        scrollState = searchScaffold.searchBarScrollState,
+    )
+    LaunchedEffect(activityStatus, extensionsFocusNonce) {
+        if (activityStatus?.consumeExtensionsFocusRequest(extensionsFocusNonce) == true) {
+            scrollBehavior.state.heightOffset = 0f
+            searchScaffold.searchBarScrollState.scrollOffset = 0f
+            listState.animateScrollToItem(0)
+        }
+    }
     val fabExpanded by remember(listState, scrollBehavior, searchScaffold.searchBarScrollState, pullToRefreshState) {
         derivedStateOf {
             val topIndex = if (pullToRefreshState.isInlineSlotActive) 1 else 0
@@ -248,11 +295,10 @@ fun ExtensionsPage(
         listState = listState,
     )
 
-    val searchNestedScrollModifier = if (!searchScaffold.isLargeScreen) {
-        Modifier.nestedScroll(searchScaffold.searchBarScrollBehavior.nestedScrollConnection)
-    } else {
-        Modifier
-    }
+    val headerNestedScrollConnection = rememberTopBarAndSearchBarNestedScrollConnection(
+        topBarBehavior = scrollBehavior,
+        searchBarBehavior = if (!searchScaffold.isLargeScreen) searchScaffold.searchBarScrollBehavior else null,
+    )
     val onCheckUpdates: () -> Unit = {
         searchScaffold.searchBarScrollState.scrollOffset = 0f
         pullToRefreshState.restart()
@@ -310,9 +356,8 @@ fun ExtensionsPage(
             Scaffold(
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .topBarWheelScroll(scrollBehavior, expandOnly = true)
-                    .then(searchNestedScrollModifier),
+                    .nestedScroll(headerNestedScrollConnection)
+                    .topBarWheelScroll(scrollBehavior, expandOnly = true),
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0.dp),
                 topBar = {
@@ -381,6 +426,9 @@ fun ExtensionsPage(
                     linkOpenerStatus = linkOpenerStatus,
                     isBuildingLinkOpener = linkOpenerInstaller.isBuilding,
                     onInstallOrUpdateLinkOpener = linkOpenerInstaller::installOrUpdate,
+                    activeExtensionInstalls = activeExtensionInstalls,
+                    wasmCompileStatus = extensionComponent.wasmRuntimeCompileStatus,
+                    wasmCompilingExtensionName = extensionComponent.wasmCompilingExtensionName,
                     updatableExtensions = updatableExtensions,
                     updatingPackageIds = extensionComponent.updatingPackageIds,
                     installedTotalCount = installedExtensions.size,

@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -38,6 +40,12 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val PREVIOUS_BITMAP_CLEAR_DELAY_MS = 350L
+
+/**
+ * Provides a monotonically increasing revision counter read lazily only by failed local `file://`
+ * image composables so recovered cached artwork retries without recomposing healthy images.
+ */
+internal val LocalArtworkRevisionProvider = staticCompositionLocalOf { { 0L } }
 
 private val EmptyImageComponent: ImageComponent = ImagePluginComponent(mutableListOf())
 private val DefaultCrossfadeComponent: ImageComponent = ImagePluginComponent(
@@ -95,6 +103,19 @@ fun BetterImage(
         )
     }
     val modelValue = model()
+    val isLocalFile = (modelValue as? String)?.startsWith("file://", ignoreCase = true) == true
+    val artworkRevisionProvider = LocalArtworkRevisionProvider.current
+    var failedAtRevision by remember(modelValue) { mutableStateOf<Long?>(null) }
+    var retryNonce by remember(modelValue) { mutableStateOf(0L) }
+    if (isLocalFile && failedAtRevision != null) {
+        val currentRevision = artworkRevisionProvider()
+        LaunchedEffect(modelValue, currentRevision) {
+            if (failedAtRevision != null && currentRevision != failedAtRevision) {
+                failedAtRevision = null
+                retryNonce++
+            }
+        }
+    }
     val resolvedModel = remember(modelValue) { { modelValue } }
     val cachedBitmap = remember(modelValue, loader) {
         (modelValue as? String)?.let(loader::peekMemoryCache)?.data?.let(::convertToImageBitmap)
@@ -124,15 +145,20 @@ fun BetterImage(
         }
     }
     val latestOnStateChanged by rememberUpdatedState(onImageStateChanged)
-    val wrappedOnStateChanged: (LandscapistImageState) -> Unit = remember {
+    val latestRevisionProvider by rememberUpdatedState(artworkRevisionProvider)
+    val wrappedOnStateChanged: (LandscapistImageState) -> Unit = remember(modelValue) {
         { state ->
             when (state) {
                 is LandscapistImageState.Success -> {
+                    failedAtRevision = null
                     state.data?.let(::convertToImageBitmap)?.let { currentBitmap = it }
                 }
                 is LandscapistImageState.Failure -> {
                     previousBitmap = null
                     currentBitmap = null
+                    if (isLocalFile) {
+                        failedAtRevision = latestRevisionProvider()
+                    }
                 }
                 else -> Unit
             }
@@ -167,16 +193,18 @@ fun BetterImage(
     } else {
         modifier
     }
-    LandscapistImage(
-        imageModel = resolvedModel,
-        modifier = imageModifier,
-        landscapist = loader,
-        requestBuilder = requestBuilder,
-        component = component,
-        imageOptions = imageOptions,
-        onImageStateChanged = wrappedOnStateChanged,
-        failure = failureContent,
-    )
+    key(retryNonce) {
+        LandscapistImage(
+            imageModel = resolvedModel,
+            modifier = imageModifier,
+            landscapist = loader,
+            requestBuilder = requestBuilder,
+            component = component,
+            imageOptions = imageOptions,
+            onImageStateChanged = wrappedOnStateChanged,
+            failure = failureContent,
+        )
+    }
 }
 
 private fun DrawScope.drawPreviousBitmap(

@@ -1,7 +1,6 @@
 package dev.brahmkshatriya.echo.testing
 
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
-import dev.brahmkshatriya.echo.manifest.EchoSharedPermissions
 import dev.brahmkshatriya.echo.sandbox.EchoSandboxPermissions
 
 internal object EchoTestPermissions {
@@ -20,28 +19,20 @@ internal object EchoTestPermissions {
         EchoSandboxPermissions.checkWebViewUrl(extensionId, permissions, url)
     }
 
-    fun checkStorage(extensionId: String, permissions: EchoExtensionPermissions) {
-        EchoSandboxPermissions.checkStorage(extensionId, permissions)
-    }
-
-    fun checkCredentials(extensionId: String, permissions: EchoExtensionPermissions) {
-        EchoSandboxPermissions.checkCredentials(extensionId, permissions)
-    }
-
-    fun checkSharedStorage(extensionId: String, shared: EchoSharedPermissions) {
-        EchoSandboxPermissions.checkSharedStorage(extensionId, shared)
-    }
-
-    fun checkSharedCredentials(extensionId: String, shared: EchoSharedPermissions) {
-        EchoSandboxPermissions.checkSharedCredentials(extensionId, shared)
-    }
-
     fun checkCrossExtension(
         extensionId: String,
         permissions: EchoExtensionPermissions,
         targetId: String,
     ) {
         EchoSandboxPermissions.checkCrossExtension(extensionId, permissions, targetId)
+    }
+
+    fun checkNativeDriver(extensionId: String, permissions: EchoExtensionPermissions) {
+        EchoSandboxPermissions.checkNativeDriver(extensionId, permissions)
+    }
+
+    fun checkFiles(extensionId: String, permissions: EchoExtensionPermissions) {
+        EchoSandboxPermissions.checkFiles(extensionId, permissions)
     }
 
     fun matchesAnyHost(host: String, patterns: List<String>): Boolean =

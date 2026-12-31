@@ -20,7 +20,7 @@ group = providers.gradleProperty("GROUP")
     .get()
 version = providers.gradleProperty("ECHO_SDK_VERSION")
     .orElse(providers.environmentVariable("ECHO_SDK_VERSION"))
-    .orElse(rootGradleProperties.getProperty("ECHO_SDK_VERSION") ?: "1.0.0")
+    .orElse(rootGradleProperties.getProperty("ECHO_SDK_VERSION") ?: "1.1.0")
     .get()
 
 kotlin {
@@ -30,10 +30,11 @@ kotlin {
 dependencies {
     implementation(libs.kotlin.gradle.plugin)
     implementation(libs.kotlin.serialization.plugin)
-    implementation(libs.wasmtime.gradle.plugin)
-    implementation(libs.runtime.loader.gradle.plugin)
+    implementation(libs.nanowasm.gradle.plugin)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.zstd.jni)
     compileOnly("com.android.tools.build:gradle-api:${libs.versions.agp.get()}")
+    testImplementation(kotlin("test"))
 }
 
 java {
@@ -56,18 +57,6 @@ gradlePlugin {
             implementationClass = "dev.brahmkshatriya.echo.gradle.EchoWasmExtensionPlugin"
             displayName = "Echo Wasm Extension Plugin"
             description = "Builds and packages sandboxed Kotlin/Wasm-WASI Echo extensions (.ewasm)."
-        }
-        create("echoNative") {
-            id = "dev.brahmkshatriya.echo.native"
-            implementationClass = "dev.brahmkshatriya.echo.gradle.EchoNativeExtensionPlugin"
-            displayName = "Echo Native Extension Plugin"
-            description = "Builds and packages native Echo extensions (.edll/.eso/.edylib/.edex/.eapk/.emjs)."
-        }
-        create("echoWorkspace") {
-            id = "dev.brahmkshatriya.echo.workspace"
-            implementationClass = "dev.brahmkshatriya.echo.gradle.EchoWorkspacePlugin"
-            displayName = "Echo Workspace Convention Plugin"
-            description = "Configures shared KMP, Android, and SDK defaults for the Echo repository."
         }
     }
 }
@@ -112,7 +101,6 @@ tasks.register("publishPublicPluginsToEchoRepository") {
     dependsOn(
         "publishPluginMavenPublicationToEchoRepository",
         "publishEchoWasmPluginMarkerMavenPublicationToEchoRepository",
-        "publishEchoNativePluginMarkerMavenPublicationToEchoRepository",
     )
 }
 

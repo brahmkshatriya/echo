@@ -16,10 +16,15 @@ fun Modifier.blurFadePagerTransition(
 ): Modifier {
     val pageZIndex = if (pagerState.currentPage == page) 1f else 0f
     return zIndex(pageZIndex).graphicsLayer {
-        val offset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+        val currentPage = pagerState.currentPage
+        val offset = (currentPage - page) + pagerState.currentPageOffsetFraction
         val progress = offset.absoluteValue.coerceIn(0f, 1f)
         translationX = offset * size.width
-        val pageAlpha = 1f - progress
+        val pageAlpha = when {
+            currentPage == page -> 1f - progress
+            progress < 1f -> 1f
+            else -> 0f
+        }
         alpha = pageAlpha
 
         if (progress <= 0f || pageAlpha <= 0f) renderEffect = null
@@ -28,7 +33,7 @@ fun Modifier.blurFadePagerTransition(
             val radiusPixels = 24.dp.toPx() * transformedBlurProgress
             renderEffect =
                 if (radiusPixels <= 0f) null
-                else BlurEffect(radiusPixels, radiusPixels, TileMode.Decal)
+                else BlurEffect(radiusPixels, radiusPixels, TileMode.Clamp)
         }
     }
 }

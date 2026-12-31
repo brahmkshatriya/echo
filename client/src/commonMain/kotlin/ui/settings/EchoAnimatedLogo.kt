@@ -9,17 +9,26 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +46,8 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -45,12 +56,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val LOGO_TOTAL_DURATION_MS = 1750
 private const val LOGO_VIEWPORT_MIN = 20f
 private const val LOGO_VIEWPORT_SPAN = 64f
+private const val MONO_LOGO_VIEWPORT_MIN = 28f
+private const val MONO_LOGO_VIEWPORT_SPAN = 48f
 private const val LOGO_PIVOT = 52f
 
 private val AccelerateEasing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
@@ -211,6 +225,92 @@ internal fun EchoAnimatedLogo(
     }
 }
 
+/**
+ * Monochrome 24.dp primary-tinted Echo app icon for main route top bars.
+ * Tapping refreshes the active page; holding animates the logo continuously until released.
+ */
+@Composable
+internal fun EchoMonoTopBarLogoButton(
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 24.dp,
+) {
+    val geometry = remember { EchoLogoGeometry() }
+    val timelineMs = remember { Animatable(0f) }
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val latestIsPressed by rememberUpdatedState(isPressed)
+    var isHolding by remember { mutableStateOf(false) }
+    var animateRequests by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isPressed) {
+        if (!isPressed) {
+            isHolding = false
+        }
+    }
+
+    LaunchedEffect(timelineMs) {
+        var handledRequests = 0
+        while (true) {
+            snapshotFlow { isHolding || animateRequests > handledRequests }.first { it }
+            do {
+                handledRequests = animateRequests
+                timelineMs.snapTo(0f)
+                timelineMs.animateTo(
+                    targetValue = LOGO_TOTAL_DURATION_MS.toFloat(),
+                    animationSpec = tween(
+                        durationMillis = LOGO_TOTAL_DURATION_MS,
+                        easing = LinearEasing,
+                    ),
+                )
+            } while (isHolding || animateRequests > handledRequests)
+            timelineMs.snapTo(0f)
+        }
+    }
+
+    val tint = colorScheme.primary
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(40.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = "Echo" }
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, radius = 20.dp),
+                role = Role.Button,
+                onClickLabel = "Refresh page",
+                onLongClickLabel = "Animate Echo logo",
+                onClick = onRefresh,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (latestIsPressed) {
+                        isHolding = true
+                    }
+                    animateRequests++
+                },
+            ),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(iconSize)
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
+        ) {
+            drawEchoLogoFrame(
+                timeMs = timelineMs.value,
+                geometry = geometry,
+                viewportMin = MONO_LOGO_VIEWPORT_MIN,
+                viewportSpan = MONO_LOGO_VIEWPORT_SPAN,
+                monoTint = tint,
+            )
+        }
+    }
+}
+
 private fun pickEasterEggMessage(): String? = when (Random.nextInt(10)) {
     0 -> "Ooo what do we have here?"
     2 -> "Nothing to see here."
@@ -223,10 +323,13 @@ private fun pickEasterEggMessage(): String? = when (Random.nextInt(10)) {
 private fun DrawScope.drawEchoLogoFrame(
     timeMs: Float,
     geometry: EchoLogoGeometry,
+    viewportMin: Float = LOGO_VIEWPORT_MIN,
+    viewportSpan: Float = LOGO_VIEWPORT_SPAN,
+    monoTint: Color? = null,
 ) {
-    val scaleFactor = minOf(size.width, size.height) / LOGO_VIEWPORT_SPAN
-    val offsetX = (size.width - LOGO_VIEWPORT_SPAN * scaleFactor) / 2f - LOGO_VIEWPORT_MIN * scaleFactor
-    val offsetY = (size.height - LOGO_VIEWPORT_SPAN * scaleFactor) / 2f - LOGO_VIEWPORT_MIN * scaleFactor
+    val scaleFactor = minOf(size.width, size.height) / viewportSpan
+    val offsetX = (size.width - viewportSpan * scaleFactor) / 2f - viewportMin * scaleFactor
+    val offsetY = (size.height - viewportSpan * scaleFactor) / 2f - viewportMin * scaleFactor
     val pivot = Offset(LOGO_PIVOT, LOGO_PIVOT)
 
     val flowerRotation = 120f * (
@@ -260,10 +363,11 @@ private fun DrawScope.drawEchoLogoFrame(
         geometry.scratchPlayPath
     }
 
+    val flowerBaseColor = monoTint ?: Color.White
     translate(left = offsetX, top = offsetY) {
         scale(scale = scaleFactor, pivot = Offset.Zero) {
             rotate(degrees = flowerRotation, pivot = pivot) {
-                drawPath(path = geometry.flowerOuterPath, color = Color.White)
+                drawPath(path = geometry.flowerOuterPath, color = flowerBaseColor)
                 drawPath(
                     path = geometry.flowerRingGapPath,
                     color = Color.Black,
@@ -309,12 +413,14 @@ private fun DrawScope.drawEchoLogoFrame(
                 }
             }
 
-            drawRect(
-                brush = LogoGradientBrush,
-                topLeft = Offset.Zero,
-                size = Size(104f, 104f),
-                blendMode = BlendMode.SrcIn,
-            )
+            if (monoTint == null) {
+                drawRect(
+                    brush = LogoGradientBrush,
+                    topLeft = Offset.Zero,
+                    size = Size(104f, 104f),
+                    blendMode = BlendMode.SrcIn,
+                )
+            }
         }
     }
 }

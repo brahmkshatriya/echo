@@ -165,8 +165,21 @@ internal class MutableAudioMetadata {
     var embeddedLyrics: Lyrics.Content? = null
     val chapters: MutableList<Chapter> = mutableListOf()
     var artwork: EmbeddedArtworkRef? = null
+    var artworkIsFrontCover: Boolean = false
     var origin: EchoOriginMetadata? = null
     var titleFromFilename: Boolean = false
+
+    fun offerArtwork(ref: EmbeddedArtworkRef, pictureType: Int = -1) {
+        val isFront = pictureType == PICTURE_TYPE_FRONT_COVER
+        if (artwork == null || (isFront && !artworkIsFrontCover)) {
+            artwork = ref
+            if (isFront) artworkIsFrontCover = true
+        }
+    }
+
+    companion object {
+        const val PICTURE_TYPE_FRONT_COVER: Int = 3
+    }
 
     fun setDateText(raw: String?) {
         val parsed = parsePartialDate(raw) ?: return

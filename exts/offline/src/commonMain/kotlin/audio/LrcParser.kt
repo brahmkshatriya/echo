@@ -16,7 +16,7 @@ object LrcParser {
     )
 
     fun parse(raw: String?): Lyrics.Content? {
-        val text = raw?.replace("\r\n", "\n")?.replace('\r', '\n')?.trim()
+        val text = raw?.trimStart('\uFEFF')?.replace("\r\n", "\n")?.replace('\r', '\n')?.trim()
         if (text.isNullOrEmpty()) return null
 
         var offsetMs = 0L

@@ -2,18 +2,27 @@ package dev.brahmkshatriya.echo.app.ui
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme.colorScheme
+import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -35,12 +44,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -55,6 +64,7 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.savedstate.serialization.SavedStateConfiguration
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.ExtensionPlaybackBridge
+import dev.brahmkshatriya.echo.app.extensions.LinkOpenerUninstallPrompt
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionPlaybackBridge
 import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
@@ -69,6 +79,7 @@ import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.ReplayGainConfig
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
 import dev.brahmkshatriya.echo.app.settings.rememberAppSettingsStore
+import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
@@ -80,19 +91,20 @@ import kotlinx.coroutines.launch
 import dev.brahmkshatriya.echo.app.ui.components.BetterNavDisplay
 import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
 import dev.brahmkshatriya.echo.app.ui.components.ContentOverlayHost
+import dev.brahmkshatriya.echo.app.ui.components.EchoAlertDialog
 import dev.brahmkshatriya.echo.app.ui.components.LocalAppContentPadding
+import dev.brahmkshatriya.echo.app.ui.components.LocalArtworkRevisionProvider
 import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
 import dev.brahmkshatriya.echo.app.ui.components.LocalMainBackStack
-import dev.brahmkshatriya.echo.app.ui.components.LocalMultiPaneAnimationTracker
 import dev.brahmkshatriya.echo.app.ui.components.LocalMultiPaneSettledWidthDeltaPx
 import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarFabAnchors
 import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
-import dev.brahmkshatriya.echo.app.ui.components.MultiPaneAnimationTracker
 import dev.brahmkshatriya.echo.app.ui.components.MultiPaneScene
 import dev.brahmkshatriya.echo.app.ui.components.PageMaskedContainer
 import dev.brahmkshatriya.echo.app.ui.components.SnackbarFabAnchors
 import dev.brahmkshatriya.echo.app.ui.components.defaultMainRoute
 import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
+import dev.brahmkshatriya.echo.app.ui.components.popFrom
 import dev.brahmkshatriya.echo.app.ui.components.popToMain
 import dev.brahmkshatriya.echo.app.ui.components.rememberBetterSheet
 import dev.brahmkshatriya.echo.app.ui.components.rememberMaxPaneCount
@@ -115,11 +127,16 @@ import dev.brahmkshatriya.echo.app.ui.errors.resolveErrorSnackbar
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionAccountSwitcherSheet
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionAuthController
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionAuthModalHost
+import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionCustomAuthPage
+import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionCustomScreenPage
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionDetailPage
+import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionSettingsSubPage
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionWebViewOverlay
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionsPage
 import dev.brahmkshatriya.echo.app.ui.extensions.HiddenExtensionWebViewHost
 import dev.brahmkshatriya.echo.app.ui.extensions.LocalExtensionAuthController
+import dev.brahmkshatriya.echo.app.ui.extensions.LocalOpenExtensionCustomScreen
+import dev.brahmkshatriya.echo.app.ui.extensions.LocalOpenExtensionSettingsPage
 import dev.brahmkshatriya.echo.app.ui.feed.FeedPage
 import dev.brahmkshatriya.echo.app.ui.feed.isSameTarget
 import dev.brahmkshatriya.echo.app.ui.main.LocalMainSearchExpandRequests
@@ -144,7 +161,10 @@ import dev.brahmkshatriya.echo.app.ui.shortcuts.NavForwardHistory
 import dev.brahmkshatriya.echo.app.ui.shortcuts.ShortcutTextInputTracker
 import dev.brahmkshatriya.echo.app.ui.theme.EchoTheme
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.PolymorphicSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlin.time.Clock
@@ -190,6 +210,22 @@ data class ExtensionDetail(
     val navId: Long = nextAppNavId(),
 ) : AppNavKey
 @Serializable
+data class ExtensionSettingsPage(
+    val extensionId: String,
+    val pageKeyPath: List<String>,
+    val title: String,
+    val targetSettingKey: String? = null,
+    val navId: Long = nextAppNavId(),
+) : AppNavKey
+@Serializable
+data class ExtensionCustomScreen(
+    val extensionId: String,
+    val screenId: String,
+    val payload: String? = null,
+    val title: String? = null,
+    val navId: Long = nextAppNavId(),
+) : AppNavKey
+@Serializable
 data object Settings : AppNavKey
 @Serializable
 data class SettingsSection(
@@ -213,6 +249,16 @@ private data class ErrorDetails(
 ) : AppNavKey
 @Serializable
 private data class ExtensionWebView(val requestId: Long) : AppNavKey
+@Serializable
+private data class ExtensionCustomAuth(
+    val extensionId: String,
+    val methodId: String,
+    val methodLabel: String,
+    val step: String? = null,
+    val payload: String? = null,
+    val flowId: Long = nextAppNavId(),
+    val navId: Long = nextAppNavId(),
+) : AppNavKey
 
 internal fun isSameAppDestination(existing: NavKey, next: NavKey): Boolean = when (existing) {
     is Media if next is Media ->
@@ -223,6 +269,14 @@ internal fun isSameAppDestination(existing: NavKey, next: NavKey): Boolean = whe
         existing.extensionId == next.extensionId && existing.ref.isSameTarget(next.ref)
     is ExtensionDetail if next is ExtensionDetail ->
         existing.extensionId == next.extensionId && existing.targetSettingKey == next.targetSettingKey
+    is ExtensionSettingsPage if next is ExtensionSettingsPage ->
+        existing.extensionId == next.extensionId &&
+            existing.pageKeyPath == next.pageKeyPath &&
+            existing.targetSettingKey == next.targetSettingKey
+    is ExtensionCustomScreen if next is ExtensionCustomScreen ->
+        existing.extensionId == next.extensionId &&
+            existing.screenId == next.screenId &&
+            existing.payload == next.payload
     is SettingsSection if next is SettingsSection ->
         existing.section == next.section && existing.targetSettingKey == next.targetSettingKey
     is CrashLogs if next is CrashLogs ->
@@ -246,10 +300,38 @@ private val module = SerializersModule {
     polymorphic(NavKey::class) { subclassesOfSealed<AppNavKey>() }
 }
 private val config = SavedStateConfiguration { serializersModule = module }
+private val appBackStackJson = Json {
+    serializersModule = module
+    ignoreUnknownKeys = true
+    classDiscriminator = "#class"
+}
+private val appBackStackSerializer = ListSerializer(PolymorphicSerializer(NavKey::class))
+
+fun encodeAppBackStackJson(entries: List<AppNavKey>): String? {
+    val persistable = entries.filter { it !is AppShell && it !is ExtensionWebView }
+    if (persistable.isEmpty()) return null
+    return runCatching {
+        appBackStackJson.encodeToString(appBackStackSerializer, persistable)
+    }.getOrNull()
+}
+
+fun decodeAppBackStackJson(raw: String): List<AppNavKey>? =
+    runCatching {
+        appBackStackJson.decodeFromString(appBackStackSerializer, raw)
+            .filterIsInstance<AppNavKey>()
+            .filter { it !is AppShell && it !is ExtensionWebView }
+            .takeIf { it.isNotEmpty() }
+    }.getOrNull()
 
 val LocalPlaybackComponent = staticCompositionLocalOf<PlaybackComponent> {
     error("The app entry point must provide a playback component")
 }
+
+/** Optional host-retained navigation back stack preserved across desktop background UI teardown. */
+val LocalPersistedAppBackStack = staticCompositionLocalOf<MutableList<AppNavKey>?> { null }
+
+/** Optional host-retained player sheet expansion state preserved across desktop background UI teardown. */
+val LocalPersistedPlayerExpanded = staticCompositionLocalOf<MutableState<Boolean>?> { null }
 
 @Composable
 fun App() {
@@ -264,17 +346,27 @@ fun App() {
     val shortcutController = externalShortcutController ?: remember {
         EchoShortcutController(allowFullscreenShortcut = true)
     }
+    val unmountGuard = LocalDesktopUnmountGuard.current
+    val externalActivityStatus = LocalAppActivityStatus.current
+    val activityStatus = externalActivityStatus ?: remember(unmountGuard) {
+        AppActivityStatusController(unmountGuard = unmountGuard)
+    }
+    val artworkRevisionProvider = remember(extensionComponent) {
+        { extensionComponent.localArtworkRevision }
+    }
     CompositionLocalProvider(
         LocalViewModelStoreOwner provides rootViewModelStoreOwner,
         LocalAppSettings provides settingsStore,
         LocalEchoShortcutController provides shortcutController,
+        LocalAppActivityStatus provides activityStatus,
+        LocalArtworkRevisionProvider provides artworkRevisionProvider,
     ) {
         EchoTheme {
             ShortcutTextInputTracker(
                 controller = shortcutController,
                 attachComposeKeyListeners = externalShortcutController == null,
             ) {
-                AppRoot(playback.session, shortcutController)
+                AppRoot(playback.session, shortcutController, activityStatus)
             }
         }
     }
@@ -284,11 +376,11 @@ fun App() {
 private fun AppRoot(
     session: PlayerSession,
     shortcutController: EchoShortcutController,
+    activityStatus: AppActivityStatusController,
 ) {
     val pages = rememberNavBackStack(config, AppShell)
     val extensionComponent = LocalExtensionComponent.current
     val rootScope = rememberCoroutineScope()
-    val uriHandler = LocalUriHandler.current
     val showAuthMessage: (String) -> Unit = remember(rootScope, extensionComponent) {
         { message ->
             rootScope.launch {
@@ -296,17 +388,25 @@ private fun AppRoot(
             }
         }
     }
-    val openAuthUrl: (String) -> Unit = remember(uriHandler, showAuthMessage) {
-        { url ->
-            runCatching { uriHandler.openUri(url) }
-                .onFailure { showAuthMessage("Unable to open link") }
+    val openCustomAuth: (String, AuthMethodSpec.Custom) -> Unit = remember(pages) {
+        { extensionId, method ->
+            pages.removeAll { it is ExtensionCustomAuth }
+            pages.add(
+                ExtensionCustomAuth(
+                    extensionId = extensionId,
+                    methodId = method.id,
+                    methodLabel = method.label,
+                ),
+            )
         }
     }
-    val extensionAuthController = remember(extensionComponent, rootScope, showAuthMessage) {
+    val extensionAuthController = remember(extensionComponent, rootScope, showAuthMessage, pages, openCustomAuth) {
         ExtensionAuthController(
             extensionComponent = extensionComponent,
             scope = rootScope,
             showMessage = showAuthMessage,
+            hasActiveCustomAuth = { pages.any { it is ExtensionCustomAuth } },
+            onOpenCustomAuth = openCustomAuth,
         )
     }
     val activeWebView = extensionComponent.activeWebViewRequest
@@ -315,12 +415,21 @@ private fun AppRoot(
     val isWindowFocused = windowInfo.isWindowFocused
     val topRootPage = pages.lastOrNull()
     val hasAuthModal = extensionAuthController.authChooserExtensionId != null ||
-        extensionAuthController.activeFormLogin != null ||
-        extensionAuthController.activeOAuthLogin != null
+        extensionAuthController.activeFormLogin != null
+    val isCustomAuthBusy = topRootPage is ExtensionCustomAuth &&
+        extensionAuthController.isAuthenticating(topRootPage.extensionId)
+    val hasAuthActivity = hasAuthModal ||
+        extensionAuthController.authenticatingExtensionId != null ||
+        extensionAuthController.isSigningOut
+    val hasExtensionWork = extensionComponent.activeExtensionProgress.isNotEmpty() ||
+        extensionComponent.updatingPackageIds.isNotEmpty()
+    BlockDesktopUnmountEffect(
+        blocked = hasAuthActivity || topRootPage !is AppShell || hasExtensionWork,
+    )
     SideEffect {
         val onAppShell = topRootPage is AppShell
         shortcutController.allowAppShortcuts = onAppShell && !hasAuthModal
-        shortcutController.allowBackShortcut = topRootPage !is ExtensionWebView
+        shortcutController.allowBackShortcut = topRootPage !is ExtensionWebView && !isCustomAuthBusy
         shortcutController.allowFallbackShortcuts = onAppShell && !hasAuthModal
     }
     LaunchedEffect(activeWebView?.id) {
@@ -362,6 +471,18 @@ private fun AppRoot(
             )
         }
     }
+    val openExtensionsFromShell = remember { mutableStateOf<(() -> Unit)?>(null) }
+    val openExtensionsFromActivityPill: () -> Unit = remember(pages, activityStatus) {
+        {
+            if (pages.lastOrNull() is ErrorDetails) {
+                pages.removeAll { it is ErrorDetails }
+            }
+            if (pages.lastOrNull() is AppShell) {
+                activityStatus.requestFocusExtensions()
+                openExtensionsFromShell.value?.invoke()
+            }
+        }
+    }
     CompositionLocalProvider(
         LocalExtensionAuthController provides extensionAuthController,
     ) {
@@ -372,7 +493,7 @@ private fun AppRoot(
                 onComplete = extensionComponent::completeWebView,
                 onFail = extensionComponent::failWebView,
             )
-            BetterNavDisplay(pages, rememberUpdatedState(true), Modifier.fillMaxSize()) {
+            BetterNavDisplay(pages, rememberUpdatedState(!isCustomAuthBusy), Modifier.fillMaxSize()) {
                 entry<AppShell> {
                     val shellOwner = LocalViewModelStoreOwner.current
                     CompositionLocalProvider(
@@ -380,7 +501,12 @@ private fun AppRoot(
                         LocalAppShellViewModelStoreOwner provides shellOwner,
                         LocalOpenErrorDetails provides openErrorDetails,
                     ) {
-                        AppContent(session, shortcutController, openErrorDetails)
+                        AppContent(
+                            session = session,
+                            shortcutController = shortcutController,
+                            onViewError = openErrorDetails,
+                            onRegisterOpenExtensions = { handler -> openExtensionsFromShell.value = handler },
+                        )
                     }
                 }
                 entry<ErrorDetails> { error ->
@@ -397,14 +523,58 @@ private fun AppRoot(
                         pages = pages,
                     )
                 }
+                entry<ExtensionCustomAuth> { auth ->
+                    ExtensionCustomAuthRoute(
+                        auth = auth,
+                        pages = pages,
+                        authController = extensionAuthController,
+                    )
+                }
             }
             ExtensionAuthModalHost(
                 controller = extensionAuthController,
                 extensionComponent = extensionComponent,
-                onOpenUrl = openAuthUrl,
+            )
+            AppActivityStatusPill(
+                controller = activityStatus,
+                onOpenExtensions = openExtensionsFromActivityPill,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 12.dp, start = 16.dp, end = 16.dp),
             )
         }
     }
+}
+
+@Composable
+private fun ExtensionCustomAuthRoute(
+    auth: ExtensionCustomAuth,
+    pages: NavBackStack<NavKey>,
+    authController: ExtensionAuthController,
+) {
+    ExtensionCustomAuthPage(
+        extensionId = auth.extensionId,
+        methodId = auth.methodId,
+        methodLabel = auth.methodLabel,
+        step = auth.step,
+        payload = auth.payload,
+        navId = auth.navId,
+        isBusy = authController.isAuthenticating(auth.extensionId),
+        onBusyChange = { busy -> authController.setCustomAuthBusy(auth.extensionId, busy) },
+        onNavigateStep = { nextStep, nextPayload ->
+            pages.add(
+                auth.copy(
+                    step = nextStep,
+                    payload = nextPayload,
+                    navId = nextAppNavId(),
+                ),
+            )
+        },
+        onBack = { pages.remove(auth) },
+        onClose = { pages.removeAll { it is ExtensionCustomAuth && it.flowId == auth.flowId } },
+        onCloseMessage = authController::showAuthMessage,
+    )
 }
 
 @Composable
@@ -456,19 +626,36 @@ private fun AppContent(
     session: PlayerSession,
     shortcutController: EchoShortcutController,
     onViewError: (ErrorDetailsRequest) -> Unit,
+    onRegisterOpenExtensions: ((() -> Unit)?) -> Unit = {},
 ) {
+    val persistedPlayerExpanded = LocalPersistedPlayerExpanded.current
     val initialSheetValue = when {
         !session.hasQueue -> SheetValue.Hidden
-        session.pendingExpandPlayer -> SheetValue.Expanded
+        session.pendingExpandPlayer || persistedPlayerExpanded?.value == true -> SheetValue.Expanded
         else -> SheetValue.PartiallyExpanded
     }
     val betterSheet = rememberBetterSheet(MiniPlayerHeight, initialSheetValue)
+    LaunchedEffect(betterSheet, persistedPlayerExpanded) {
+        if (persistedPlayerExpanded == null) return@LaunchedEffect
+        snapshotFlow { betterSheet.isExpandedState.value }.collect { expanded ->
+            persistedPlayerExpanded.value = expanded
+        }
+    }
     val playerPresentation = rememberPlayerPresentationState()
-    val backStack = rememberNavBackStack(config, Main(MainRoute.Home))
+    val persistedBackStack = LocalPersistedAppBackStack.current
+    val initialBackStackEntries: Array<NavKey> = remember(persistedBackStack) {
+        persistedBackStack?.takeIf { it.isNotEmpty() }?.toTypedArray()
+            ?: arrayOf(Main(MainRoute.Home))
+    }
+    val backStack = rememberNavBackStack(config, *initialBackStackEntries)
     val forwardHistory = remember(backStack) { NavForwardHistory(backStack.toList()) }
-    LaunchedEffect(backStack, forwardHistory) {
+    LaunchedEffect(backStack, forwardHistory, persistedBackStack) {
         snapshotFlow { backStack.toList() }.collect { entries ->
             forwardHistory.sync(entries)
+            if (persistedBackStack != null) {
+                persistedBackStack.clear()
+                entries.filterIsInstance<AppNavKey>().forEach(persistedBackStack::add)
+            }
         }
     }
     val maxPanes = rememberMaxPaneCount()
@@ -540,7 +727,23 @@ private fun AppContent(
     val extensionComponent = LocalExtensionComponent.current
     val playbackBridge = LocalExtensionPlaybackBridge.current
     val appSettings = LocalAppSettings.current
+    val activityStatus = LocalAppActivityStatus.current
+    val unmountGuard = LocalDesktopUnmountGuard.current
     val appScope = rememberCoroutineScope()
+
+    DisposableEffect(backStack, betterSheet, onRegisterOpenExtensions) {
+        onRegisterOpenExtensions {
+            betterSheet.collapse()
+            if (backStack.lastOrNull() !is Extensions) {
+                backStack.navigateFrom(
+                    sourceKey = backStack.lastOrNull(),
+                    target = Extensions,
+                    isSameDestination = ::isSameAppDestination,
+                )
+            }
+        }
+        onDispose { onRegisterOpenExtensions(null) }
+    }
 
     LaunchedEffect(
         playbackBridge,
@@ -574,10 +777,17 @@ private fun AppContent(
         )
     }
     val linkOpenerStatus by PlatformLinkOpener.status.collectAsState()
+    val linkOpenerUninstallPrompt by PlatformLinkOpener.uninstallPrompt.collectAsState()
+    val linkOpenerInstallError by PlatformLinkOpener.installError.collectAsState()
     var lastPromptedLinkRuleKey by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
     val onExtensionsScreen by remember(backStack, maxPanes) {
         derivedStateOf {
-            backStack.takeLast(maxPanes).any { it is Extensions || it is ExtensionDetail }
+            backStack.takeLast(maxPanes).any {
+                it is Extensions ||
+                    it is ExtensionDetail ||
+                    it is ExtensionSettingsPage ||
+                    it is ExtensionCustomScreen
+            }
         }
     }
 
@@ -627,42 +837,32 @@ private fun AppContent(
         }
     }
 
-    LaunchedEffect(extensionComponent.wasmRuntimeCompileStatus, extensionComponent.wasmCompilingExtensionName) {
-        when (extensionComponent.wasmRuntimeCompileStatus) {
-            WasmRuntimeCompileStatus.Idle -> Unit
-            WasmRuntimeCompileStatus.CompilingRuntime -> {
-                betterSheet.snackBarHostState.currentSnackbarData?.dismiss()
-                betterSheet.snackBarHostState.showSnackbar(
-                    message = "Cold-compiling Wasm runtime…",
-                    withDismissAction = true,
-                    duration = SnackbarDuration.Indefinite,
-                )
-            }
-            WasmRuntimeCompileStatus.CompilingExtension -> {
-                val targetName = extensionComponent.wasmCompilingExtensionName
-                val message = if (targetName != null) {
-                    "Cold-compiling $targetName (Wasm)…"
-                } else {
-                    "Cold-compiling Wasm extension…"
-                }
-                betterSheet.snackBarHostState.currentSnackbarData?.dismiss()
-                betterSheet.snackBarHostState.showSnackbar(
-                    message = message,
-                    withDismissAction = true,
-                    duration = SnackbarDuration.Indefinite,
-                )
-            }
-            WasmRuntimeCompileStatus.Completed -> {
-                betterSheet.snackBarHostState.currentSnackbarData?.dismiss()
-                try {
-                    betterSheet.snackBarHostState.showSnackbar(
-                        message = "Wasm compilation complete",
-                        withDismissAction = true,
-                        duration = SnackbarDuration.Short,
-                    )
-                } finally {
-                    extensionComponent.acknowledgeWasmRuntimeCompileCompleted()
-                }
+    val wasmActivityToken = remember { mutableStateOf<AppActivityStatusController.Token?>(null) }
+    DisposableEffect(activityStatus) {
+        onDispose {
+            wasmActivityToken.value?.finish()
+            wasmActivityToken.value = null
+        }
+    }
+    LaunchedEffect(
+        extensionComponent.wasmRuntimeCompileStatus,
+        extensionComponent.wasmCompilingExtensionName,
+        activityStatus,
+    ) {
+        val compileStatus = extensionComponent.wasmRuntimeCompileStatus
+        val statusMessage = formatWasmRuntimeCompileStatusMessage(
+            status = compileStatus,
+            extensionName = extensionComponent.wasmCompilingExtensionName,
+        )
+        if (statusMessage != null) {
+            wasmActivityToken.value =
+                wasmActivityToken.value?.also { it.update(statusMessage) }
+                    ?: activityStatus?.begin(statusMessage, kind = AppActivityKind.WasmCompile)
+        } else {
+            wasmActivityToken.value?.finish()
+            wasmActivityToken.value = null
+            if (compileStatus == WasmRuntimeCompileStatus.Completed) {
+                extensionComponent.acknowledgeWasmRuntimeCompileCompleted()
             }
         }
     }
@@ -717,16 +917,31 @@ private fun AppContent(
         )
         if (result == SnackbarResult.ActionPerformed) {
             appScope.launch {
-                PlatformLinkOpener.installOrUpdate()
-                    .onFailure { err ->
-                        appErrorReporter.report(
-                            error = err,
-                            fallbackMessage = "Could not build Echo Link Opener",
-                            header = "Error",
-                        )
-                    }
+                val action: suspend () -> Result<Unit> = { PlatformLinkOpener.installOrUpdate() }
+                val outcome = if (activityStatus != null) {
+                    activityStatus.runActivity(
+                        initialMessage = "Building Echo Link Opener…",
+                        kind = AppActivityKind.LinkOpenerBuild,
+                    ) { action() }
+                } else {
+                    unmountGuard.withUnmountBlockedOrRun { action() }
+                }
+                outcome.onFailure { err ->
+                    appErrorReporter.report(
+                        error = err,
+                        fallbackMessage = "Could not build Echo Link Opener",
+                        header = "Error",
+                    )
+                }
             }
         }
+    }
+
+    LaunchedEffect(linkOpenerInstallError) {
+        val message = linkOpenerInstallError ?: return@LaunchedEffect
+        PlatformLinkOpener.dismissInstallError()
+        betterSheet.snackBarHostState.currentSnackbarData?.dismiss()
+        betterSheet.snackBarHostState.showSnackbar(message)
     }
 
     LaunchedEffect(linkOpenerStatus.clipboardUrlDetected) {
@@ -741,7 +956,14 @@ private fun AppContent(
             val url = PlatformLinkOpener.readClipboardUrlIfSupported()
             if (url != null) {
                 appScope.launch {
-                    extensionComponent.handleIncomingUrl(url)
+                    openClipboardUrl(
+                        url = url,
+                        extensionComponent = extensionComponent,
+                        betterSheet = betterSheet,
+                        errorReporter = appErrorReporter,
+                        activityStatus = activityStatus,
+                        unmountGuard = unmountGuard,
+                    )
                 }
             }
         }
@@ -762,7 +984,6 @@ private fun AppContent(
     }
 
     val windowOverlayHost = remember { ContentOverlayHost() }
-    val multiPaneAnimationTracker = remember { MultiPaneAnimationTracker() }
     val searchExpandRequests = remember { MainSearchExpandSignal() }
     var accountSwitcherVisible by remember { mutableStateOf(false) }
 
@@ -778,14 +999,18 @@ private fun AppContent(
         fullscreenControl = LocalWindowFullscreenControl.current,
     )
 
+    val openExtensionSettingsPage = rememberOpenExtensionSettingsPage(backStack, sourceKey = null)
+    val openExtensionCustomScreen = rememberOpenExtensionCustomScreen(backStack, sourceKey = null)
+
     CompositionLocalProvider(
         LocalMainBackStack provides backStack,
         LocalSnackbarHostState provides betterSheet.snackBarHostState,
         LocalAppErrorReporter provides appErrorReporter,
         LocalSnackbarFabAnchors provides snackbarFabAnchors,
         LocalMultiPaneSettledWidthDeltaPx provides multiPaneSettledWidthDeltaPx,
-        LocalMultiPaneAnimationTracker provides multiPaneAnimationTracker,
         LocalMainSearchExpandRequests provides searchExpandRequests,
+        LocalOpenExtensionSettingsPage provides openExtensionSettingsPage,
+        LocalOpenExtensionCustomScreen provides openExtensionCustomScreen,
     ) {
         PlayerBottomSheet(
             controls = session,
@@ -931,11 +1156,78 @@ private fun AppContent(
             windowOverlayHost.Content()
         }
 
+        linkOpenerUninstallPrompt?.let { prompt ->
+            LinkOpenerUninstallPromptDialog(
+                prompt = prompt,
+                onDismiss = PlatformLinkOpener::dismissUninstallPrompt,
+                onConfirmUninstall = {
+                    confirmUninstallLinkOpener(appScope, appErrorReporter)
+                },
+            )
+        }
+
         AppDropTargetContainer(
             extensionComponent = extensionComponent,
             session = session,
             errorReporter = appErrorReporter,
         )
+    }
+}
+
+private fun confirmUninstallLinkOpener(
+    scope: CoroutineScope,
+    errorReporter: AppErrorReporter,
+) {
+    scope.launch {
+        PlatformLinkOpener.uninstallAndReinstall().onFailure { err ->
+            errorReporter.report(
+                error = err,
+                fallbackMessage = "Could not uninstall Echo Link Opener",
+                header = "Error",
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinkOpenerUninstallPromptDialog(
+    prompt: LinkOpenerUninstallPrompt,
+    onDismiss: () -> Unit,
+    onConfirmUninstall: () -> Unit,
+) {
+    EchoAlertDialog(
+        title = "Uninstall existing Link Opener?",
+        onDismiss = onDismiss,
+    ) {
+        val bodyText = if (!prompt.reason.isNullOrBlank()) {
+            "${prompt.reason}\n\nUninstall the existing Echo Link Opener so Echo can install the updated one?"
+        } else {
+            "Echo could not install the updated Link Opener over the version already on this device. Uninstall the existing Echo Link Opener so Echo can install the new one?"
+        }
+        Text(
+            text = bodyText,
+            style = typography.bodyMedium,
+            color = colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            TextButton(
+                onClick = onDismiss,
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text("Cancel")
+            }
+            Button(
+                onClick = onConfirmUninstall,
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text("Uninstall")
+            }
+        }
     }
 }
 
@@ -956,6 +1248,61 @@ private fun handleMainRouteReselected(
     when {
         ext.accounts.isNotEmpty() -> onOpenAccountSwitcher()
         ext.authMethods.isNotEmpty() -> authController?.openLogin(ext.id)
+    }
+}
+
+private fun formatWasmRuntimeCompileStatusMessage(
+    status: WasmRuntimeCompileStatus,
+    extensionName: String?,
+): String? = when (status) {
+    WasmRuntimeCompileStatus.DownloadingRuntime -> {
+        if (!extensionName.isNullOrBlank()) {
+            "Downloading Wasm runtime for $extensionName…"
+        } else {
+            "Downloading Wasm runtime…"
+        }
+    }
+    WasmRuntimeCompileStatus.CompilingRuntime -> "Cold-compiling Wasm runtime…"
+    WasmRuntimeCompileStatus.CompilingExtension -> {
+        if (!extensionName.isNullOrBlank()) {
+            "Cold-compiling $extensionName (Wasm)…"
+        } else {
+            "Cold-compiling Wasm extension…"
+        }
+    }
+    WasmRuntimeCompileStatus.Idle,
+    WasmRuntimeCompileStatus.Completed,
+    -> null
+}
+
+private suspend fun openClipboardUrl(
+    url: String,
+    extensionComponent: ExtensionComponent,
+    betterSheet: BetterSheet,
+    errorReporter: AppErrorReporter,
+    activityStatus: AppActivityStatusController?,
+    unmountGuard: DesktopUnmountGuard?,
+) {
+    val outcome = if (activityStatus != null) {
+        activityStatus.runActivity("Opening link…") {
+            extensionComponent.handleIncomingUrl(url)
+        }
+    } else {
+        unmountGuard.withUnmountBlockedOrRun {
+            extensionComponent.handleIncomingUrl(url)
+        }
+    }
+    outcome.onSuccess { resolved ->
+        if (resolved == null) {
+            betterSheet.snackBarHostState.currentSnackbarData?.dismiss()
+            betterSheet.snackBarHostState.showSnackbar("No extension could open this link")
+        }
+    }.onFailure { err ->
+        errorReporter.report(
+            error = err,
+            fallbackMessage = "Could not open link",
+            header = "Link Error",
+        )
     }
 }
 
@@ -1041,6 +1388,9 @@ private suspend fun presentAppError(
         extensionOverride = extension,
         subtitle = request.subtitle ?: formatExtensionSubtitle(extension),
     )
+    val disabledPlayer = extensionComponent.extensions.firstOrNull {
+        Capability.PlayerEngine in it.capabilities && !it.enabled
+    }
     val resolved = resolveErrorSnackbar(
         error = request.error,
         fallbackTitle = request.fallbackMessage,
@@ -1051,6 +1401,9 @@ private suspend fun presentAppError(
         extensionVersion = extension?.version,
         extensionSdkVersion = extension?.sdkVersion,
         canSignIn = extension != null && extension.authMethods.isNotEmpty(),
+        canOpenExtensions = true,
+        disabledPlayerExtensionId = disabledPlayer?.id,
+        disabledPlayerExtensionName = disabledPlayer?.name,
         activeAccountId = extension?.activeAccount?.id,
         onRetry = request.onRetry,
     )
@@ -1075,6 +1428,82 @@ private suspend fun presentAppError(
             )
         },
         onOpenErrorDetails = onViewError,
+        onOpenExtensions = {
+            betterSheet.collapse()
+            backStack.navigateFrom(
+                sourceKey = backStack.lastOrNull(),
+                target = Extensions,
+                isSameDestination = ::isSameAppDestination,
+            )
+        },
+        onEnableExtension = { extId, extName ->
+            extensionComponent.launchOnUiScope {
+                extensionComponent.setExtensionEnabled(extId, enabled = true)
+                    .onSuccess {
+                        betterSheet.snackBarHostState.currentSnackbarData?.dismiss()
+                        betterSheet.snackBarHostState.showSnackbar("Enabled $extName")
+                    }
+                    .onFailure { err ->
+                        betterSheet.snackBarHostState.currentSnackbarData?.dismiss()
+                        betterSheet.snackBarHostState.showSnackbar(err.message ?: "Could not enable $extName")
+                    }
+            }
+        },
+    )
+}
+
+@Composable
+private fun rememberOpenExtensionSettingsPage(
+    backStack: NavBackStack<NavKey>,
+    sourceKey: NavKey?,
+): (extensionId: String, pageKeyPath: List<String>, title: String) -> Unit =
+    remember(backStack, sourceKey) {
+        { extensionId, pageKeyPath, title ->
+            backStack.navigateFrom(
+                sourceKey = sourceKey ?: backStack.lastOrNull(),
+                target = ExtensionSettingsPage(
+                    extensionId = extensionId,
+                    pageKeyPath = pageKeyPath,
+                    title = title,
+                ),
+                isSameDestination = ::isSameAppDestination,
+            )
+        }
+    }
+
+@Composable
+private fun rememberOpenExtensionCustomScreen(
+    backStack: NavBackStack<NavKey>,
+    sourceKey: NavKey?,
+): (extensionId: String, screenId: String, payload: String?, title: String?) -> Unit =
+    remember(backStack, sourceKey) {
+        { extensionId, screenId, payload, title ->
+            backStack.navigateFrom(
+                sourceKey = sourceKey ?: backStack.lastOrNull(),
+                target = ExtensionCustomScreen(
+                    extensionId = extensionId,
+                    screenId = screenId,
+                    payload = payload,
+                    title = title,
+                ),
+                isSameDestination = ::isSameAppDestination,
+            )
+        }
+    }
+
+@Composable
+private fun AppNavEntryScope(
+    navKey: NavKey,
+    backStack: NavBackStack<NavKey>,
+    content: @Composable () -> Unit,
+) {
+    val openSettingsPage = rememberOpenExtensionSettingsPage(backStack, navKey)
+    val openCustomScreen = rememberOpenExtensionCustomScreen(backStack, navKey)
+    CompositionLocalProvider(
+        LocalCurrentNavKey provides navKey,
+        LocalOpenExtensionSettingsPage provides openSettingsPage,
+        LocalOpenExtensionCustomScreen provides openCustomScreen,
+        content = content,
     )
 }
 
@@ -1094,12 +1523,12 @@ private fun AppMainNavDisplay(
         backTransitionState = backTransitionState,
     ) {
         entry<Main>(metadata = MultiPaneScene.multiPane(weight = 0.9f)) { key ->
-            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+            AppNavEntryScope(navKey = key, backStack = backStack) {
                 PageMaskedContainer { key.route.content() }
             }
         }
         entry<Feed>(metadata = MultiPaneScene.multiPane(weight = 1f)) { feed ->
-            CompositionLocalProvider(LocalCurrentNavKey provides feed) {
+            AppNavEntryScope(navKey = feed, backStack = backStack) {
                 FeedPage(
                     extensionId = feed.extensionId,
                     ref = feed.ref,
@@ -1112,7 +1541,7 @@ private fun AppMainNavDisplay(
             }
         }
         entry<Media>(metadata = MultiPaneScene.multiPane(weight = 1f)) { media ->
-            CompositionLocalProvider(LocalCurrentNavKey provides media) {
+            AppNavEntryScope(navKey = media, backStack = backStack) {
                 MediaPage(
                     extensionId = media.extensionId,
                     initialItem = media.item,
@@ -1121,12 +1550,12 @@ private fun AppMainNavDisplay(
             }
         }
         entry<Extensions>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
-            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+            AppNavEntryScope(navKey = key, backStack = backStack) {
                 PageMaskedContainer { ExtensionsPage() }
             }
         }
         entry<ExtensionDetail>(metadata = MultiPaneScene.multiPane(weight = 1.15f)) { detail ->
-            CompositionLocalProvider(LocalCurrentNavKey provides detail) {
+            AppNavEntryScope(navKey = detail, backStack = backStack) {
                 PageMaskedContainer {
                     ExtensionDetailPage(
                         extensionId = detail.extensionId,
@@ -1135,13 +1564,39 @@ private fun AppMainNavDisplay(
                 }
             }
         }
+        entry<ExtensionSettingsPage>(metadata = MultiPaneScene.multiPane(weight = 1.1f)) { page ->
+            AppNavEntryScope(navKey = page, backStack = backStack) {
+                PageMaskedContainer {
+                    ExtensionSettingsSubPage(
+                        extensionId = page.extensionId,
+                        pageKeyPath = page.pageKeyPath,
+                        fallbackTitle = page.title,
+                        targetSettingKey = page.targetSettingKey,
+                        onBack = { backStack.popFrom(page) },
+                    )
+                }
+            }
+        }
+        entry<ExtensionCustomScreen>(metadata = MultiPaneScene.multiPane(weight = 1.1f)) { screen ->
+            AppNavEntryScope(navKey = screen, backStack = backStack) {
+                PageMaskedContainer {
+                    ExtensionCustomScreenPage(
+                        extensionId = screen.extensionId,
+                        screenId = screen.screenId,
+                        payload = screen.payload,
+                        fallbackTitle = screen.title,
+                        onBack = { backStack.popFrom(screen) },
+                    )
+                }
+            }
+        }
         entry<Settings>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
-            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+            AppNavEntryScope(navKey = key, backStack = backStack) {
                 PageMaskedContainer { SettingsPage() }
             }
         }
         entry<SettingsSection>(metadata = MultiPaneScene.multiPane(weight = 1f)) { key ->
-            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+            AppNavEntryScope(navKey = key, backStack = backStack) {
                 PageMaskedContainer {
                     SettingsSectionPage(
                         section = key.section,
@@ -1151,7 +1606,7 @@ private fun AppMainNavDisplay(
             }
         }
         entry<CrashLogs>(metadata = MultiPaneScene.multiPane(weight = 1.1f)) { key ->
-            CompositionLocalProvider(LocalCurrentNavKey provides key) {
+            AppNavEntryScope(navKey = key, backStack = backStack) {
                 PageMaskedContainer {
                     CrashLogsPage(
                         initialExtensionId = key.initialExtensionId,

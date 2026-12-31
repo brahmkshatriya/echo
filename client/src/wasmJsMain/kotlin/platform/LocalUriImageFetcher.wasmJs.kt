@@ -6,7 +6,6 @@ import com.skydoves.landscapist.core.ImageRequest
 import com.skydoves.landscapist.core.model.DataSource
 import com.skydoves.landscapist.core.network.FetchResult
 import com.skydoves.landscapist.core.network.ImageFetcher
-import dev.brahmkshatriya.echo.models.ImageSource
 import kotlin.io.encoding.Base64
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlinx.coroutines.CancellationException
@@ -50,31 +49,5 @@ internal class WebLocalUriImageFetcher : ImageFetcher {
         } catch (error: Exception) {
             FetchResult.Error(error)
         }
-    }
-}
-
-internal actual suspend fun readLocalImageSourceBytes(
-    uri: String,
-    maxBytes: Int,
-): ImageSource.Bytes? {
-    if (maxBytes <= 0) return null
-    val supported = uri.startsWith("blob:", ignoreCase = true) || uri.startsWith("data:", ignoreCase = true)
-    if (!supported) return null
-    return try {
-        val encoded = jsFetchBoundedLocalUriAsBase64(uri, maxBytes)
-            .awaitWasm("Blob fetch failed")
-            ?.toString()
-            ?: return null
-        val sep = encoded.indexOf('|')
-        if (sep < 0) return null
-        val bytes = Base64.decode(encoded.substring(sep + 1))
-        if (bytes.isEmpty() || bytes.size > maxBytes) return null
-        val mime = encoded.substring(0, sep).takeIf { it.startsWith("image/", ignoreCase = true) }
-            ?: detectLocalImageMimeType(bytes, uri)
-        ImageSource.Bytes(data = bytes, mimeType = mime)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Throwable) {
-        null
     }
 }

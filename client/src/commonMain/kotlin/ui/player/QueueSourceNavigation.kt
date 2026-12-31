@@ -9,8 +9,35 @@ import dev.brahmkshatriya.echo.app.ui.Feed
 import dev.brahmkshatriya.echo.app.ui.Media
 import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
 import dev.brahmkshatriya.echo.app.ui.components.popToMain
+import dev.brahmkshatriya.echo.app.ui.feed.mediaTypeIcon
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.main.MainRoute
+import echo.client.generated.resources.Res
+import echo.client.generated.resources.ic_album
+import echo.client.generated.resources.ic_bookmark_filled
+import echo.client.generated.resources.ic_dynamic_feed
+import echo.client.generated.resources.ic_home_filled
+import echo.client.generated.resources.ic_music
+import echo.client.generated.resources.ic_playlist_play
+import echo.client.generated.resources.ic_search_outline
+import org.jetbrains.compose.resources.DrawableResource
+
+internal fun queueSourceIconOrNull(source: QueueSource?): DrawableResource? = when (source) {
+    is QueueSource.Media -> mediaTypeIcon(source.item)
+    is QueueSource.SingleTrack ->
+        if (source.track.album != null) Res.drawable.ic_album else Res.drawable.ic_music
+    is QueueSource.Feed -> Res.drawable.ic_dynamic_feed
+    is QueueSource.Search -> Res.drawable.ic_search_outline
+    is QueueSource.MainTab -> when (source.tab) {
+        QueueMainTab.Home -> Res.drawable.ic_home_filled
+        QueueMainTab.Search -> Res.drawable.ic_search_outline
+        QueueMainTab.Library -> Res.drawable.ic_bookmark_filled
+    }
+    is QueueSource.ManualQueue, null -> null
+}
+
+internal fun queueSourceIcon(source: QueueSource?): DrawableResource =
+    queueSourceIconOrNull(source) ?: Res.drawable.ic_playlist_play
 
 internal fun canNavigateToQueueSource(source: QueueSource?): Boolean = when (source) {
     is QueueSource.Media -> source.extensionId.isNotBlank()

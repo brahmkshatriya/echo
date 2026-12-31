@@ -1,20 +1,24 @@
+import dev.brahmkshatriya.echo.buildlogic.registerPackageEchoRuntimeTask
+
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.androidKMPLibrary)
-    alias(libs.plugins.wasmtimeHost)
+    id("dev.brahmkshatriya.nanowasm.host")
     `maven-publish`
 }
 
-wasmtimeHost {
+nanowasmHost {
     contractInterface.set("dev.brahmkshatriya.echo.protocol.EchoWasmBridge")
     runtimeDependencies {
         add(projects.lib)
         add(libs.kotlinx.serialization.json)
+        add(libs.kotlinx.datetime)
+        add(libs.kotlinx.datetime.zoneinfo)
         add(libs.ktorwasi.client.wasi)
         add(libs.ktorwasi.network)
     }
-    bundleJvmRuntime("echo/wasmtime/runtime")
+    bundleJvmRuntime("echo/nanowasm/runtime")
 }
 
 kotlin {
@@ -34,7 +38,7 @@ kotlin {
             api(projects.lib)
             api(libs.kmpstorage)
             api(libs.kmpstorage.db)
-            api(libs.wasmtime.lib)
+            api(libs.nanowasm.lib)
             implementation(libs.kotlinx.io.core)
         }
 
@@ -47,20 +51,17 @@ kotlin {
 
         val jvmAndroidMain = create("jvmAndroidMain") {
             dependsOn(socketMain)
+            dependencies {
+                implementation(libs.ktor.client.okhttp)
+            }
         }
 
         jvmMain {
             dependsOn(jvmAndroidMain)
-            dependencies {
-                implementation(libs.ktor.client.okhttp)
-            }
         }
 
         androidMain {
             dependsOn(jvmAndroidMain)
-            dependencies {
-                implementation(libs.ktor.client.okhttp)
-            }
         }
 
         nativeMain {
@@ -88,3 +89,5 @@ kotlin {
         }
     }
 }
+
+registerPackageEchoRuntimeTask()

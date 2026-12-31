@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme.colorScheme
@@ -48,8 +47,10 @@ import dev.brahmkshatriya.echo.app.playback.QueueSource
 import dev.brahmkshatriya.echo.app.platform.currentLocalHour
 import dev.brahmkshatriya.echo.app.ui.Extensions
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
 import dev.brahmkshatriya.echo.app.ui.Settings
 import dev.brahmkshatriya.echo.app.ui.appShellViewModel
+import dev.brahmkshatriya.echo.app.ui.rememberRestorableLazyListState
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshDefaults
 import dev.brahmkshatriya.echo.app.ui.components.EchoPullToRefreshState
 import dev.brahmkshatriya.echo.app.ui.components.LocalCurrentNavKey
@@ -79,6 +80,7 @@ import dev.brahmkshatriya.echo.app.ui.feed.playFeedSectionTracks
 import dev.brahmkshatriya.echo.app.ui.feed.rememberFeedActions
 import dev.brahmkshatriya.echo.app.ui.feed.rememberFeedSwitchTransitionSpec
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
+import dev.brahmkshatriya.echo.app.ui.settings.EchoMonoTopBarLogoButton
 import dev.brahmkshatriya.echo.app.ui.shortcuts.RegisterPageRefreshShortcut
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import dev.brahmkshatriya.echo.models.Capability
@@ -92,7 +94,8 @@ import kotlin.time.Duration.Companion.seconds
 @Composable
 fun Home() {
     val extensionComponent = LocalExtensionComponent.current
-    val viewModel = appShellViewModel(key = "home") { HomeViewModel(extensionComponent) }
+    val uiSessionStore = LocalUiSessionStore.current
+    val viewModel = appShellViewModel(key = "home") { HomeViewModel(extensionComponent, uiSessionStore) }
     val selectedExtension = extensionComponent.selectedContentExtension
     val hour by rememberLocalHour()
     val greeting = greetingPrefix(hour)
@@ -146,11 +149,13 @@ internal fun MainExtensionFeedScreen(
     RegisterPageRefreshShortcut(viewModel::refresh)
     var activeListState by remember { mutableStateOf<LazyListState?>(null) }
     var activePullToRefreshState by remember { mutableStateOf<EchoPullToRefreshState?>(null) }
-    val canScrollTopBar = remember { { activePullToRefreshState?.isDragging != true } }
+    val canScrollTopBar = remember { { activePullToRefreshState?.isInlineSlotActive != true } }
     val canCollapseTopBar = remember {
         {
             val list = activeListState
-            list != null && (list.canScrollForward || list.canScrollBackward)
+            activePullToRefreshState?.isInlineSlotActive != true &&
+                list != null &&
+                (list.canScrollForward || list.canScrollBackward)
         }
     }
     val canExpandTopBar = remember {
@@ -163,6 +168,7 @@ internal fun MainExtensionFeedScreen(
         canScroll = canScrollTopBar,
         canCollapse = canCollapseTopBar,
         canExpand = canExpandTopBar,
+        persistKey = "$keyPrefix:${selectedExtensionId.orEmpty()}",
     )
     val showAccountInTopBar = useBottomNavigationBar()
 
@@ -218,6 +224,10 @@ internal fun MainExtensionFeedScreen(
                 showAccountInTopBar = showAccountInTopBar,
                 scrollBehavior = scrollBehavior,
                 isContentScrolling = { activeListState?.isScrollInProgress == true },
+                onRefresh = {
+                    activePullToRefreshState?.restart()
+                    viewModel.refresh()
+                },
                 onAccountClick = openSettings,
             )
         },
@@ -227,7 +237,7 @@ internal fun MainExtensionFeedScreen(
             .feedScaffoldBodyPadding(
                 innerPadding = innerPadding,
                 bottomInsets = WindowInsets.safeDrawing.paneOnly(paneInfo, bottom = true),
-                extraTop = { if (!currentFeedHasTabs) 8.dp * scrollBehavior.hiddenFraction else 0.dp },
+                extraTop = { 8.dp * scrollBehavior.hiddenFraction },
                 extraBottom = 8.dp,
             )
             .windowInsetsPadding(WindowInsets.safeDrawing.paneOnly(paneInfo, start = true, end = true))
@@ -317,14 +327,6 @@ private fun MainExtensionFeedSlot(
         liveExtension = extensionComponent.get(extensionId),
     ) ?: return
 
-    val slotListState = rememberLazyListState()
-    val slotPullToRefreshState = rememberEchoPullToRefreshState()
-    SideEffect {
-        if (isCurrentPane && extensionId == currentSelectedExtensionId) {
-            onBindActiveState(slotListState, slotPullToRefreshState)
-        }
-    }
-
     val isLive = isCurrentPane &&
         extensionId == currentSelectedExtensionId &&
         viewModel.boundExtensionId == extensionId
@@ -333,6 +335,16 @@ private fun MainExtensionFeedSlot(
         boundExtensionId = viewModel.boundExtensionId,
         liveFeedState = viewModel.feedState,
     )
+    val slotListState = rememberRestorableLazyListState(
+        key = "$keyPrefix:$extensionId",
+        readyToRestore = !slotFeedState.isInitialLoading && slotFeedState.displayItems.isNotEmpty(),
+    )
+    val slotPullToRefreshState = rememberEchoPullToRefreshState()
+    SideEffect {
+        if (isCurrentPane && extensionId == currentSelectedExtensionId) {
+            onBindActiveState(slotListState, slotPullToRefreshState)
+        }
+    }
     val activeTab = slotFeedState.selectedTab
     val activeTabTitle = activeTab?.title?.takeIf { it.isNotBlank() }
     val fallbackTitle = queueFallbackTitle(slotExtension)
@@ -383,6 +395,7 @@ private fun MainFeedTopBar(
     showAccountInTopBar: Boolean,
     scrollBehavior: TopAppBarScrollBehavior,
     isContentScrolling: () -> Boolean,
+    onRefresh: () -> Unit,
     onAccountClick: () -> Unit,
 ) {
     val paneInfo = LocalPaneInfo.current
@@ -401,7 +414,7 @@ private fun MainFeedTopBar(
         titleHighlightStart = highlightStart,
         titleHighlightColor = highlightColor,
         icon = null,
-        navigationIcon = null,
+        navigationIcon = { EchoMonoTopBarLogoButton(onRefresh = onRefresh) },
         actions = {
             if (showAccountInTopBar) {
                 AccountSwitcher(onClick = onAccountClick)
@@ -410,6 +423,7 @@ private fun MainFeedTopBar(
         collapsedHeight = 48.dp,
         expandedHeight = 84.dp + extraBottom,
         titleBottomPadding = 12.dp + extraBottom,
+        collapsedTitleStartOffset = (-8).dp,
         hideOnScroll = true,
         windowInsets = WindowInsets(0.dp),
         colors = echoTopAppBarColors(),
@@ -501,6 +515,7 @@ private fun MainExtensionFeedBody(
             endSpacerMinHeight = endSpacerMinHeight,
             emptyTitle = emptyTitle,
             emptySubtitle = emptySubtitle,
+            onRefreshFeed = { guardLive(viewModel::refresh) },
         )
     }
 }

@@ -8,8 +8,8 @@ plugins {
     alias(libs.plugins.composeHotReload)
 
     alias(libs.plugins.androidKMPLibrary)
-    alias(libs.plugins.wasmtimeHost)
-    `maven-publish`
+    id("dev.brahmkshatriya.nanowasm.host")
+    id("dev.brahmkshatriya.echo.bundled-extensions")
 }
 
 group = property("GROUP").toString()
@@ -18,8 +18,13 @@ version = providers.gradleProperty("VERSION")
     .orElse("0.1.0")
     .get()
 
-wasmtimeHost {
+nanowasmHost {
     bundleComposeRuntime(projects.host, "files/wasm")
+}
+
+echoBundledExtensions {
+    include(projects.exts.offline)
+    include(projects.exts.kmplayerWasm)
 }
 
 kotlin {
@@ -42,16 +47,13 @@ kotlin {
 
     android {
         androidResources.enable = true
+        withHostTest {}
     }
 
     sourceSets {
         commonMain.dependencies {
-            api(projects.host)
-            api(libs.runtime.loader)
-            api(libs.bundles.playback)
-            api(libs.knetworkquality)
+            api(projects.core)
             api(libs.bundles.webview)
-            api(libs.bundles.parsing)
 
             api(libs.bundles.compose)
             api(libs.androidx.navigation)
@@ -65,14 +67,11 @@ kotlin {
 
         androidMain.dependencies {
             api(libs.androidx.activity.compose)
-            implementation(libs.link.opener)
         }
 
         desktopNativeMain.dependencies {
             api(libs.compose.native.desktop)
-            implementation(libs.wasmtime.worker)
-            implementation(libs.ktor.network)
-            implementation(libs.link.opener)
+            api(libs.ktui)
         }
 
         matching { it.name == "skiaTargetMain" }.configureEach {

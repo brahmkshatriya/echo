@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.app.ui.player
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,9 +9,13 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
+import dev.brahmkshatriya.echo.app.ui.SavedPlayerPresentation
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -214,6 +219,29 @@ class PlayerPresentationState {
             updateChromeCollapsed((values.getOrNull(1) as? Boolean) == true)
             return (if (versioned) 5 else 2).coerceAtMost(values.size)
         }
+        fun toSavedPresentation(state: PlayerPresentationState): SavedPlayerPresentation =
+            SavedPlayerPresentation(
+                desktopTab = state.desktopTab.name,
+                desktopQueueEditing = state.desktopQueueEditing,
+                backStackModes = state.backStack.map { it.name },
+                chromeCollapsedModes = state.chromeByMode.filterValues { it }.keys.mapTo(LinkedHashSet()) { it.name },
+                lyricsSources = state.lyricsSources,
+            )
+
+        fun fromSavedPresentation(saved: SavedPlayerPresentation): PlayerPresentationState =
+            PlayerPresentationState().apply {
+                desktopTab = parseDesktopTab(saved.desktopTab) ?: DesktopPlayerTab.Queue
+                desktopQueueEditing = saved.desktopQueueEditing
+                backStack.clear()
+                saved.backStackModes.mapNotNull(::parseMode).forEach(backStack::add)
+                if (backStack.isEmpty()) backStack.add(PlayerPresentationMode.Cover)
+                saved.chromeCollapsedModes.mapNotNull(::parseMode).forEach { mode ->
+                    chromeByMode[mode] = true
+                }
+                saved.lyricsSources.forEach { [id, idx] ->
+                    selectLyricsSource(id, idx)
+                }
+            }
     }
 }
 
@@ -222,5 +250,17 @@ val LocalPlayerPresentation = staticCompositionLocalOf<PlayerPresentationState> 
 }
 
 @Composable
-fun rememberPlayerPresentationState() =
-    rememberSaveable(saver = PlayerPresentationState.Saver) { PlayerPresentationState() }
+fun rememberPlayerPresentationState(): PlayerPresentationState {
+    val store = LocalUiSessionStore.current
+    val state = rememberSaveable(saver = PlayerPresentationState.Saver) {
+        store?.playerPresentation?.let(PlayerPresentationState::fromSavedPresentation)
+            ?: PlayerPresentationState()
+    }
+    LaunchedEffect(store, state) {
+        if (store == null) return@LaunchedEffect
+        snapshotFlow { PlayerPresentationState.toSavedPresentation(state) }
+            .distinctUntilChanged()
+            .collect(store::updatePlayerPresentation)
+    }
+    return state
+}

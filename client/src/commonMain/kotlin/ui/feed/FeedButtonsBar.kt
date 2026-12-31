@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme.colorScheme
 import androidx.compose.material3.MaterialTheme.motionScheme
@@ -82,6 +83,8 @@ internal fun FeedButtonsBar(
     canPlayTracks: Boolean,
     onPlayAll: () -> Unit,
     onShuffleAll: () -> Unit,
+    isStartingPlay: Boolean = false,
+    isStartingShuffle: Boolean = false,
     onToggleSearch: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSubmitSearch: () -> Unit,
@@ -138,7 +141,7 @@ internal fun FeedButtonsBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = FeedButtonsEdgePadding),
+            .padding(top = FeedButtonsEdgePadding, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (showActionRow) {
@@ -155,6 +158,8 @@ internal fun FeedButtonsBar(
                     activeFilterSortCount = state.activeFilterAndSortCount,
                     onPlayAll = onPlayAll,
                     onShuffleAll = onShuffleAll,
+                    isStartingPlay = isStartingPlay,
+                    isStartingShuffle = isStartingShuffle,
                     onOpenSearch = { onToggleSearch(true) },
                     onCloseSearch = closeSearch,
                     onSearchQueryChange = onSearchQueryChange,
@@ -213,6 +218,8 @@ private fun FeedButtonsActionRow(
     activeFilterSortCount: Int,
     onPlayAll: () -> Unit,
     onShuffleAll: () -> Unit,
+    isStartingPlay: Boolean = false,
+    isStartingShuffle: Boolean = false,
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -248,8 +255,8 @@ private fun FeedButtonsActionRow(
         modifier = Modifier.fillMaxWidth().clipToBounds(),
         measurePolicy = measurePolicy,
         contents = listOf(
-            { if (showPlayRow) FeedShuffleActionButton(onShuffleAll) },
-            { if (showPlayRow) FeedPlayActionButton(minControlSize, onPlayAll) },
+            { if (showPlayRow) FeedShuffleActionButton(isLoading = isStartingShuffle, onShuffleAll = onShuffleAll) },
+            { if (showPlayRow) FeedPlayActionButton(minControlSize, isLoading = isStartingPlay, onPlayAll = onPlayAll) },
             {
                 if (showSearch) {
                     FeedExpandingSearchPill(
@@ -281,35 +288,55 @@ private fun FeedButtonsActionRow(
 }
 
 @Composable
-private fun FeedShuffleActionButton(onShuffleAll: () -> Unit) {
+private fun FeedShuffleActionButton(
+    isLoading: Boolean,
+    onShuffleAll: () -> Unit,
+) {
     FilledTonalIconButton(
         onClick = onShuffleAll,
+        enabled = !isLoading,
         shapes = IconButtonDefaults.shapes(),
         modifier = Modifier.fillMaxSize(),
     ) {
-        Icon(
-            painter = painterResource(Res.drawable.ic_shuffle),
-            contentDescription = "Shuffle",
-        )
+        if (isLoading) {
+            LoadingIndicator(
+                modifier = Modifier.size(18.dp),
+                color = LocalContentColor.current,
+            )
+        } else {
+            Icon(
+                painter = painterResource(Res.drawable.ic_shuffle),
+                contentDescription = "Shuffle",
+            )
+        }
     }
 }
 
 @Composable
 private fun FeedPlayActionButton(
     minControlSize: Dp,
+    isLoading: Boolean,
     onPlayAll: () -> Unit,
 ) {
     Button(
         onClick = onPlayAll,
+        enabled = !isLoading,
         shapes = ButtonDefaults.shapes(),
         contentPadding = PaddingValues(start = 16.dp, end = 22.dp, top = 10.dp, bottom = 10.dp),
         modifier = Modifier.heightIn(min = minControlSize),
     ) {
-        Icon(
-            painter = painterResource(Res.drawable.ic_play_arrow),
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-        )
+        if (isLoading) {
+            LoadingIndicator(
+                modifier = Modifier.size(18.dp),
+                color = LocalContentColor.current,
+            )
+        } else {
+            Icon(
+                painter = painterResource(Res.drawable.ic_play_arrow),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         Spacer(Modifier.width(6.dp))
         Text("Play")
     }

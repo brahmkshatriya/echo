@@ -7,7 +7,6 @@ import dev.brahmkshatriya.echo.offline.audio.EchoOriginMetadata
 import dev.brahmkshatriya.echo.offline.scanner.OfflineMetadataNormalizer
 import kotlinx.serialization.Serializable
 
-const val OFFLINE_EXTENSION_ID: String = "echo-offline"
 const val LIKED_PLAYLIST_ID: String = "offline-liked"
 
 @Serializable
@@ -20,6 +19,7 @@ data class OfflineSettings(
     val artistExclusions: String = "",
     val cleanTitles: Boolean = true,
     val fetchArtistImages: Boolean = true,
+    val fetchAlbumTrackCovers: Boolean = true,
     val preferAlbumArtist: Boolean = true,
     val preferEmbeddedCover: Boolean = true,
     val readSidecarLyrics: Boolean = true,
@@ -35,17 +35,22 @@ data class MusicRoot(
     val needsPermission: Boolean = false,
     val addedAtMs: Long = 0L,
     val lastScannedAtMs: Long = 0L,
+    val persistentToken: String? = null,
 )
 
 data class OfflineScanState(
     val isScanning: Boolean = false,
+    val discoveredFiles: Int = 0,
     val scannedFiles: Int = 0,
     val totalFiles: Int = 0,
+    val indexedTracks: Int = 0,
     val currentRootLabel: String? = null,
+    val currentFileName: String? = null,
     val lastCompletedAtMs: Long = 0L,
     val lastError: String? = null,
 )
 
+@Serializable
 data class IndexedTrack(
     val id: String,
     val rootId: String,
@@ -82,6 +87,7 @@ data class IndexedTrack(
     val origin: EchoOriginMetadata?,
     val addedAtMs: Long,
     val searchText: String,
+    val parserVersion: Int = 0,
 )
 
 @Serializable
@@ -90,6 +96,7 @@ data class IndexedArtistRef(
     val name: String,
 )
 
+@Serializable
 data class IndexedAlbum(
     val id: String,
     val title: String,
@@ -106,6 +113,7 @@ data class IndexedAlbum(
     val coverRootId: String? = null,
 )
 
+@Serializable
 data class IndexedArtist(
     val id: String,
     val name: String,
@@ -118,6 +126,7 @@ data class IndexedArtist(
     val coverRootId: String? = null,
 )
 
+@Serializable
 data class CachedArtistImage(
     val artistId: String,
     val artistName: String,
@@ -126,6 +135,15 @@ data class CachedArtistImage(
     val fetchedAtMs: Long,
 )
 
+@Serializable
+data class CachedOnlineCover(
+    val targetKey: String,
+    val imageUrl: String?,
+    val coverKey: String?,
+    val fetchedAtMs: Long,
+)
+
+@Serializable
 data class IndexedPlaylist(
     val id: String,
     val title: String,

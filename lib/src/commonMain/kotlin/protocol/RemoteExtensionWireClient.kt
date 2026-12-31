@@ -5,6 +5,7 @@ import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.ByteChunkReader
 import dev.brahmkshatriya.echo.models.Capability
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.Lyrics
@@ -12,7 +13,6 @@ import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.RemoteExtensionInfo
 import dev.brahmkshatriya.echo.models.SeekableByteStream
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Tab
@@ -57,9 +57,9 @@ public class RemoteExtensionWireClient(
     private suspend fun call(request: EchoWireRequest): ByteArray =
         callEnvelope(encodeWireRequest(request))
 
-    override suspend fun search(query: String, tab: Tab?, cursor: String?): FeedPage<StandardFeedItem> =
+    override suspend fun search(query: String, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         call(EchoWireRequest.SearchResults(query, tab, cursor))
-            .decodeEnvelope<WireFeedPage<StandardFeedItem>>()
+            .decodeEnvelope<WireFeedPage<FeedItem>>()
             .toModel()
 
     override suspend fun quickSearch(query: String): List<QuickSearchItem> =
@@ -101,9 +101,9 @@ public class RemoteExtensionWireClient(
         call(EchoWireRequest.LyricsLoad(lyrics))
             .decodeEnvelope<Lyrics>()
 
-    override suspend fun loadFeed(ref: FeedRef, tab: Tab?, cursor: String?): FeedPage<StandardFeedItem> =
+    override suspend fun loadFeed(ref: FeedRef, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         call(EchoWireRequest.LoadFeed(ref, tab, cursor))
-            .decodeEnvelope<WireFeedPage<StandardFeedItem>>()
+            .decodeEnvelope<WireFeedPage<FeedItem>>()
             .toModel()
 }
 

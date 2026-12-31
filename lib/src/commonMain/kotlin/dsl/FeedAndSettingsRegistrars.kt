@@ -2,6 +2,8 @@ package dev.brahmkshatriya.echo.dsl
 
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.ChoiceOption
+import dev.brahmkshatriya.echo.models.EchoUiActionResponse
+import dev.brahmkshatriya.echo.models.EchoUiSurfaceId
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
@@ -48,6 +50,9 @@ internal class RegisteredSettingEntry<T>(
     @Volatile
     private var listeners: List<suspend (T) -> Unit> = emptyList()
 
+    val hasListeners: Boolean
+        get() = listeners.isNotEmpty()
+
     override val value: T
         get() = snapshot[key]?.let(decode) ?: default
 
@@ -68,25 +73,50 @@ internal class RegisteredSettingEntry<T>(
         notifyChanged(decoded)
     }
 
+    suspend fun notifyResetToDefault() {
+        notifyChanged(default)
+    }
+
     private suspend fun notifyChanged(decoded: T) {
         for (listener in listeners) listener(decoded)
     }
 }
 
+private class CustomSettingRegistrar(
+    private val settingsState: SettingStateScope,
+) : CustomSettingScope, SettingStateScope by settingsState {
+    var renderBlock: (suspend EchoUiRenderScope.() -> Unit)? = null
+    var actionHandler: (suspend (String, String?, Map<String, String>) -> EchoUiActionResponse)? = null
+
+    override fun render(block: suspend EchoUiRenderScope.() -> Unit) {
+        renderBlock = block
+    }
+
+    override fun onAction(
+        handler: suspend (actionId: String, payload: String?, values: Map<String, String>) -> EchoUiActionResponse,
+    ) {
+        actionHandler = handler
+    }
+}
+
 internal class SettingsRegistrar(
+    private val services: EchoServices,
     private val snapshot: SettingsSnapshotStore,
     private val entries: MutableMap<String, RegisteredSettingEntry<*>>,
     private val actions: MutableMap<String, suspend () -> Unit>,
-    private val allKeys: MutableSet<String>,
+    private val valueKeys: MutableSet<String>,
+    private val containerKeys: MutableSet<String>,
     private val onAnyChange: MutableList<suspend (String, String?) -> Unit>,
     private val writeSetting: suspend (String, String) -> Unit,
     private val schemaTarget: MutableList<SettingSchemaItem>,
+    private val uiRegistrar: DeclarativeUiRegistrar,
     private val dslErrors: MutableList<String>,
-) : SettingsScope {
+) : SettingsScope, EchoServices by services {
     private val onAnyChangeSnapshot: () -> List<suspend (String, String?) -> Unit> = { onAnyChange.toList() }
 
     private fun validateUniqueKey(
         key: String,
+        targetKeys: MutableSet<String>,
         blankMessage: String,
         duplicateMessage: String,
     ): Boolean {
@@ -94,7 +124,7 @@ internal class SettingsRegistrar(
             dslErrors += blankMessage
             return false
         }
-        if (!allKeys.add(key)) {
+        if (!targetKeys.add(key)) {
             dslErrors += duplicateMessage
             return false
         }
@@ -103,23 +133,94 @@ internal class SettingsRegistrar(
 
     private fun <T> register(
         key: String,
-        schema: SettingSchemaItem,
+        schema: SettingSchemaItem?,
         default: T,
         encode: (T) -> String,
         decode: (String) -> T?,
     ): ReadOnlyProperty<Any?, SettingProperty<T>> {
         val validKey = validateUniqueKey(
             key = key,
+            targetKeys = valueKeys,
             blankMessage = "settings: setting key must not be blank",
-            duplicateMessage = "settings: duplicate setting/action/category key '$key'",
+            duplicateMessage = "settings: duplicate setting/action key '$key'",
         )
-        schemaTarget += schema
+        if (schema != null) {
+            schemaTarget += schema
+        }
         val prop = RegisteredSettingEntry(key, default, encode, decode, snapshot, writeSetting, onAnyChangeSnapshot)
         if (validKey) {
             entries[key] = prop
         }
         return ReadOnlyProperty { _, _ -> prop }
     }
+
+    override fun state(
+        key: String,
+        default: String,
+    ): ReadOnlyProperty<Any?, SettingProperty<String>> = register(
+        key = key,
+        schema = null,
+        default = default,
+        encode = EchoSettingCodec::encodeString,
+        decode = EchoSettingCodec::decodeString,
+    )
+
+    override fun state(
+        key: String,
+        default: Boolean,
+    ): ReadOnlyProperty<Any?, SettingProperty<Boolean>> = register(
+        key = key,
+        schema = null,
+        default = default,
+        encode = EchoSettingCodec::encodeBoolean,
+        decode = EchoSettingCodec::decodeBoolean,
+    )
+
+    override fun state(
+        key: String,
+        default: Int,
+    ): ReadOnlyProperty<Any?, SettingProperty<Int>> = register(
+        key = key,
+        schema = null,
+        default = default,
+        encode = EchoSettingCodec::encodeInt,
+        decode = EchoSettingCodec::decodeInt,
+    )
+
+    override fun state(
+        key: String,
+        default: Long,
+    ): ReadOnlyProperty<Any?, SettingProperty<Long>> = register(
+        key = key,
+        schema = null,
+        default = default,
+        encode = EchoSettingCodec::encodeLong,
+        decode = EchoSettingCodec::decodeLong,
+    )
+
+    override fun state(
+        key: String,
+        default: Set<String>,
+    ): ReadOnlyProperty<Any?, SettingProperty<Set<String>>> = register(
+        key = key,
+        schema = null,
+        default = default,
+        encode = EchoSettingCodec::encodeStringSet,
+        decode = EchoSettingCodec::decodeStringSet,
+    )
+
+    override fun <T> state(
+        key: String,
+        default: T,
+        encode: (T) -> String,
+        decode: (String) -> T?,
+    ): ReadOnlyProperty<Any?, SettingProperty<T>> = register(
+        key = key,
+        schema = null,
+        default = default,
+        encode = encode,
+        decode = decode,
+    )
 
     override fun switch(
         key: String,
@@ -178,6 +279,7 @@ internal class SettingsRegistrar(
         options: List<ChoiceOption>,
         default: String,
         summary: String?,
+        searchBar: Boolean?,
     ): ReadOnlyProperty<Any?, SettingProperty<String>> {
         if (options.isEmpty()) {
             dslErrors += "settings.choice('$key'): must declare at least one option"
@@ -186,7 +288,7 @@ internal class SettingsRegistrar(
         }
         return register(
             key = key,
-            schema = SettingSchemaItem.Choice(key, title, options, default, summary),
+            schema = SettingSchemaItem.Choice(key, title, options, default, summary, searchBar),
             default = default,
             encode = EchoSettingCodec::encodeString,
             decode = EchoSettingCodec::decodeString,
@@ -199,9 +301,10 @@ internal class SettingsRegistrar(
         options: List<ChoiceOption>,
         default: Set<String>,
         summary: String?,
+        searchBar: Boolean?,
     ): ReadOnlyProperty<Any?, SettingProperty<Set<String>>> = register(
         key = key,
-        schema = SettingSchemaItem.MultiChoice(key, title, options, default, summary),
+        schema = SettingSchemaItem.MultiChoice(key, title, options, default, summary, searchBar),
         default = default,
         encode = EchoSettingCodec::encodeStringSet,
         decode = EchoSettingCodec::decodeStringSet,
@@ -234,8 +337,9 @@ internal class SettingsRegistrar(
     override fun action(key: String, title: String, summary: String?, onClick: suspend () -> Unit) {
         val validKey = validateUniqueKey(
             key = key,
+            targetKeys = valueKeys,
             blankMessage = "settings.action: key must not be blank",
-            duplicateMessage = "settings: duplicate setting/action/category key '$key'",
+            duplicateMessage = "settings: duplicate setting/action key '$key'",
         )
         schemaTarget += SettingSchemaItem.Action(key, title, summary)
         if (validKey) {
@@ -251,12 +355,92 @@ internal class SettingsRegistrar(
     ): T {
         validateUniqueKey(
             key = key,
+            targetKeys = containerKeys,
             blankMessage = "settings.category: key must not be blank",
-            duplicateMessage = "settings: duplicate setting/action/category key '$key'",
+            duplicateMessage = "settings: duplicate category/page key '$key'",
         )
         val children = mutableListOf<SettingSchemaItem>()
-        val result = SettingsRegistrar(snapshot, entries, actions, allKeys, onAnyChange, writeSetting, children, dslErrors).block()
+        val childRegistrar = SettingsRegistrar(
+            services = services,
+            snapshot = snapshot,
+            entries = entries,
+            actions = actions,
+            valueKeys = valueKeys,
+            containerKeys = containerKeys,
+            onAnyChange = onAnyChange,
+            writeSetting = writeSetting,
+            schemaTarget = children,
+            uiRegistrar = uiRegistrar,
+            dslErrors = dslErrors,
+        )
+        val result = childRegistrar.block()
         schemaTarget += SettingSchemaItem.Category(key, title, summary, children.toList())
+        return result
+    }
+
+    override fun <T> custom(
+        key: String,
+        title: String,
+        summary: String?,
+        block: CustomSettingScope.() -> T,
+    ): T {
+        val validKey = validateUniqueKey(
+            key = key,
+            targetKeys = valueKeys,
+            blankMessage = "settings.custom: key must not be blank",
+            duplicateMessage = "settings: duplicate setting/action key '$key'",
+        )
+        val reg = CustomSettingRegistrar(this)
+        val result = reg.block()
+        val renderBlock = requireDeclared(
+            value = reg.renderBlock,
+            dslErrors = dslErrors,
+            errorMessage = "settings.custom('$key') { ... } requires `render { ... }`",
+        )
+        schemaTarget += SettingSchemaItem.Custom(key, title, summary)
+        if (validKey && renderBlock != null) {
+            uiRegistrar.registerSurface(
+                surfaceId = EchoUiSurfaceId.setting(key),
+                title = title.takeIf { it.isNotBlank() },
+                render = renderBlock,
+                onAction = reg.actionHandler,
+            )
+        }
+        return result
+    }
+
+    override fun <T> page(
+        key: String,
+        title: String,
+        summary: String?,
+        searchBar: Boolean,
+        block: SettingsScope.() -> T,
+    ): T {
+        validateUniqueKey(
+            key = key,
+            targetKeys = containerKeys,
+            blankMessage = "settings.page: key must not be blank",
+            duplicateMessage = "settings: duplicate category/page key '$key'",
+        )
+        if (title.isBlank()) {
+            dslErrors += "settings.page('$key'): title must not be blank"
+        }
+        val childItems = mutableListOf<SettingSchemaItem>()
+        val childRegistrar = SettingsRegistrar(
+            services = services,
+            snapshot = snapshot,
+            entries = entries,
+            actions = actions,
+            valueKeys = valueKeys,
+            containerKeys = containerKeys,
+            onAnyChange = onAnyChange,
+            writeSetting = writeSetting,
+            schemaTarget = childItems,
+            uiRegistrar = uiRegistrar,
+            dslErrors = dslErrors,
+        )
+        val result = childRegistrar.block()
+        schemaTarget += SettingSchemaItem.Page(key, title, summary, childItems.toList(), searchBar = searchBar)
         return result
     }
 
@@ -268,9 +452,11 @@ internal class SettingsRegistrar(
 internal fun missingPageError(ownerLabel: String): String =
     "$ownerLabel { feed { ... } } requires `page { tab, cursor -> ... }`"
 
-internal class FeedRegistrar<F : FeedItem> : FeedScope<F> {
+internal class FeedRegistrar(
+    private val services: EchoServices,
+) : FeedScope, EchoServices by services {
     var tabsLoader: (suspend () -> List<Tab>)? = null
-    var pageLoader: (suspend (tab: Tab?, cursor: String?) -> FeedPage<F>)? = null
+    var pageLoader: (suspend (tab: Tab?, cursor: String?) -> FeedPage<FeedItem>)? = null
 
     override fun tabs(vararg pairs: Pair<String, String>) {
         val staticTabs = pairs.map { [id, title] -> Tab(id, title) }
@@ -286,63 +472,84 @@ internal class FeedRegistrar<F : FeedItem> : FeedScope<F> {
         tabsLoader = loader
     }
 
-    override fun page(loader: suspend (tab: Tab?, cursor: String?) -> FeedPage<F>) {
+    override fun page(loader: suspend (tab: Tab?, cursor: String?) -> FeedPage<FeedItem>) {
         pageLoader = loader
     }
 }
 
-internal class EagerFeedBinding<F : FeedItem>(
+internal class EagerFeedBinding(
     private val tabsLoader: (suspend () -> List<Tab>)?,
-    private val pageLoader: suspend (tab: Tab?, cursor: String?) -> FeedPage<F>,
-) : BoundFeed<Unit, F> {
+    private val pageLoader: suspend (tab: Tab?, cursor: String?) -> FeedPage<FeedItem>,
+) : BoundFeed<Unit> {
     override suspend fun tabs(arg: Unit): List<Tab> =
         tabsLoader?.invoke() ?: emptyList()
 
-    override suspend fun page(arg: Unit, tab: Tab?, cursor: String?): FeedPage<F> =
+    override suspend fun page(arg: Unit, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         pageLoader(tab, cursor)
 }
 
-internal class FeedBinding<A, F : FeedItem>(
+internal class FeedBinding<A>(
+    private val services: EchoServices,
     private val extensionId: String,
     private val ownerLabel: String,
-    private val configure: FeedScope<F>.(A) -> Unit,
-) : BoundFeed<A, F> {
-    @Volatile
-    private var lastConfigured: Pair<A, FeedRegistrar<F>>? = null
+    private val configure: FeedScope.(A) -> Unit,
+) : BoundFeed<A> {
+    private val cacheLock = Mutex()
+    private val cache = linkedMapOf<A, FeedRegistrar>()
 
-    private fun resolveRegistrar(arg: A): FeedRegistrar<F> {
-        val cached = lastConfigured
-        if (cached != null && cached.first == arg) {
-            return cached.second
+    private suspend fun resolveRegistrar(arg: A): FeedRegistrar {
+        cacheLock.withLock {
+            val existing = cache.remove(arg)
+            if (existing != null) {
+                cache[arg] = existing
+                return existing
+            }
         }
-        val created = FeedRegistrar<F>().apply { configure(arg) }
-        lastConfigured = arg to created
-        return created
+        val created = FeedRegistrar(services).apply { configure(arg) }
+        return cacheLock.withLock {
+            val raced = cache.remove(arg)
+            if (raced != null) {
+                cache[arg] = raced
+                raced
+            } else {
+                cache[arg] = created
+                while (cache.size > MAX_CACHED_FEED_REGISTRARS) {
+                    val eldest = cache.keys.firstOrNull() ?: break
+                    cache.remove(eldest)
+                }
+                created
+            }
+        }
     }
 
     override suspend fun tabs(arg: A): List<Tab> =
         resolveRegistrar(arg).tabsLoader?.invoke() ?: emptyList()
 
-    override suspend fun page(arg: A, tab: Tab?, cursor: String?): FeedPage<F> {
+    override suspend fun page(arg: A, tab: Tab?, cursor: String?): FeedPage<FeedItem> {
         val reg = resolveRegistrar(arg)
         val loader = reg.pageLoader
             ?: throw EchoDslException(extensionId, listOf(missingPageError(ownerLabel)))
         return loader(tab, cursor)
     }
+
+    private companion object {
+        const val MAX_CACHED_FEED_REGISTRARS: Int = 16
+    }
 }
 
-internal class FeedFeatureRegistrar<F : FeedItem>(
+internal class FeedFeatureRegistrar(
+    private val services: EchoServices,
     private val ownerLabel: String,
-) : FeedFeatureScope<F> {
+) : FeedFeatureScope, EchoServices by services {
     private var feedDeclared: Boolean = false
-    private var feedRegistrar: FeedRegistrar<F>? = null
+    private var feedRegistrar: FeedRegistrar? = null
 
-    override fun feed(block: FeedScope<F>.() -> Unit) {
+    override fun feed(block: FeedScope.() -> Unit) {
         feedDeclared = true
-        feedRegistrar = FeedRegistrar<F>().apply(block)
+        feedRegistrar = FeedRegistrar(services).apply(block)
     }
 
-    fun build(dslErrors: MutableList<String>): BoundFeed<Unit, F>? {
+    fun build(dslErrors: MutableList<String>): BoundFeed<Unit>? {
         val reg = feedRegistrar
         if (!feedDeclared || reg == null) {
             dslErrors += "$ownerLabel { ... } requires `feed { page { tab, cursor -> ... } }`"
@@ -357,16 +564,17 @@ internal class FeedFeatureRegistrar<F : FeedItem>(
     }
 }
 
-internal class DynamicFeedsRegistrar<F : FeedItem>(
+internal class DynamicFeedsRegistrar(
+    private val services: EchoServices,
     private val extensionId: String,
-) : DynamicFeedsScope<F> {
-    var feedBinding: FeedBinding<FeedRef, F>? = null
+) : DynamicFeedsScope, EchoServices by services {
+    var feedBinding: FeedBinding<FeedRef>? = null
 
-    override fun feed(block: FeedScope<F>.(ref: FeedRef) -> Unit) {
-        feedBinding = FeedBinding(extensionId, "feeds", block)
+    override fun feed(block: FeedScope.(ref: FeedRef) -> Unit) {
+        feedBinding = FeedBinding(services, extensionId, "feeds", block)
     }
 
-    fun build(dslErrors: MutableList<String>): BoundFeed<FeedRef, F>? {
+    fun build(dslErrors: MutableList<String>): BoundFeed<FeedRef>? {
         val binding = feedBinding
         if (binding == null) {
             dslErrors += "feeds { ... } requires `feed { ref -> page { tab, cursor -> ... } }`"
@@ -376,7 +584,9 @@ internal class DynamicFeedsRegistrar<F : FeedItem>(
     }
 }
 
-private class SearchSuggestionsRegistrar : SearchSuggestionsScope {
+private class SearchSuggestionsRegistrar(
+    private val services: EchoServices,
+) : SearchSuggestionsScope, EchoServices by services {
     var loadHandler: (suspend (String) -> List<QuickSearchItem>)? = null
     var deleteHandler: (suspend (QuickSearchItem) -> Unit)? = null
 
@@ -389,22 +599,23 @@ private class SearchSuggestionsRegistrar : SearchSuggestionsScope {
     }
 }
 
-internal class SearchBinding<out F : FeedItem>(
+internal class SearchBinding(
     val suggestionsLoader: (suspend (String) -> List<QuickSearchItem>)?,
     val deleteSuggestionHandler: (suspend (QuickSearchItem) -> Unit)?,
-    val feed: BoundFeed<String, F>,
+    val feed: BoundFeed<String>,
 )
 
-internal class SearchRegistrar<F : FeedItem>(
+internal class SearchRegistrar(
+    private val services: EchoServices,
     private val extensionId: String,
     private val dslErrors: MutableList<String>,
     var suggestionsLoader: (suspend (String) -> List<QuickSearchItem>)? = null,
     var deleteSuggestionHandler: (suspend (QuickSearchItem) -> Unit)? = null,
-) : SearchFeatureScope<F> {
-    var feedBinding: FeedBinding<String, F>? = null
+) : SearchFeatureScope, EchoServices by services {
+    var feedBinding: FeedBinding<String>? = null
 
     override fun suggestions(block: SearchSuggestionsScope.() -> Unit) {
-        val reg = SearchSuggestionsRegistrar().apply(block)
+        val reg = SearchSuggestionsRegistrar(services).apply(block)
         if (reg.loadHandler == null) {
             dslErrors += "search { suggestions { ... } } requires `load { query -> ... }`"
         }
@@ -412,11 +623,11 @@ internal class SearchRegistrar<F : FeedItem>(
         deleteSuggestionHandler = reg.deleteHandler
     }
 
-    override fun feed(block: FeedScope<F>.(query: String) -> Unit) {
-        feedBinding = FeedBinding(extensionId, "search", block)
+    override fun feed(block: FeedScope.(query: String) -> Unit) {
+        feedBinding = FeedBinding(services, extensionId, "search", block)
     }
 
-    fun build(): SearchBinding<F>? {
+    fun build(): SearchBinding? {
         val binding = feedBinding
         if (binding == null) {
             dslErrors += "search { ... } requires `feed { query -> page { tab, cursor -> ... } }`"

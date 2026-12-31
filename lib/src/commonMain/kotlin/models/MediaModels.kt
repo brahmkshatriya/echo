@@ -1,8 +1,10 @@
 package dev.brahmkshatriya.echo.models
 
-import dev.brahmkshatriya.echo.EchoDsl
+import dev.brahmkshatriya.echo.EchoModelDsl
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonClassDiscriminator
 
 /**
  * Declares whether a [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] is AI-generated.
@@ -39,6 +41,8 @@ public enum class AiGenerated {
  * `albums { load { ... } }`, `artists { load { ... } }`, `playlists { load { ... } }`), where [extras][dev.brahmkshatriya.echo.models.MediaItem.extras] can carry provider
  * tokens or cursor state needed to fetch full metadata without redundant lookups.
  */
+@OptIn(ExperimentalSerializationApi::class)
+@JsonClassDiscriminator("#class")
 @Serializable
 public sealed interface MediaItem : Actionable {
     /** Unique identifier within the extension. */
@@ -105,50 +109,35 @@ public sealed interface MediaList : MediaItem {
 /**
  * Playable audio or video track in Echo.
  *
- * When `tracks { stream { ... } }` is configured, populate [streamables][dev.brahmkshatriya.echo.models.Track.streamables] inside `tracks { load { ... } }`
- * with at least one [Streamable][dev.brahmkshatriya.echo.models.Streamable] entry for playable tracks so Echo can pass the selected
- * [Streamable][dev.brahmkshatriya.echo.models.Streamable] to `tracks { stream { ... } }` during playback. Metadata-only extensions without
- * `stream { ... }` may leave [streamables][dev.brahmkshatriya.echo.models.Track.streamables] empty.
- *
- * Prefer the [track][dev.brahmkshatriya.echo.models.track] builder DSL for concise construction:
- *
- * ```kotlin
- * val song = track("tr-1", "Midnight") {
- *     durationMs = 215_000L
- *     artist("ar-1", "Example Artist")
- *     cover = "https://cdn.example.com/cover.jpg".toImageSource()
- *     streamable(id = "mp3", quality = 320, label = "MP3 320k")
- *     actions(ItemAction.Play, ItemAction.Like, ItemAction.Share)
- * }
- * ```
+ * Prefer the [track] builder DSL (see [track] for an example). When `tracks { stream { ... } }` is
+ * configured, populate [streamables] inside `tracks { load { ... } }` with at least one
+ * [Streamable] for playable tracks.
  *
  * @property id Unique track identifier within the extension.
  * @property title Track title.
- * @property type Media presentation kind (defaults to [Type.Song][dev.brahmkshatriya.echo.models.Track.Type.Song]; also [Type.Podcast][dev.brahmkshatriya.echo.models.Track.Type.Podcast], [Type.VideoSong][dev.brahmkshatriya.echo.models.Track.Type.VideoSong],
- * [Type.Video][dev.brahmkshatriya.echo.models.Track.Type.Video], or [Type.HorizontalVideo][dev.brahmkshatriya.echo.models.Track.Type.HorizontalVideo]).
+ * @property type Presentation kind ([Type.Song] by default).
  * @property subtitle Optional short subtitle displayed under the title in lists.
  * @property description Optional track description or show notes.
  * @property cover Track cover artwork.
  * @property background Optional backdrop artwork displayed in full-screen player views.
  * @property artists Credited performing artists.
- * @property album Optional parent [Album][dev.brahmkshatriya.echo.models.Album] metadata.
+ * @property album Optional parent [Album] metadata.
  * @property durationMs Total track duration in milliseconds, if known.
- * @property playedDurationMs Optional resume/progress offset in milliseconds (useful for podcasts).
- * @property startMs Optional start playback position in milliseconds (for example timestamped track links, intros, or subtracks). When `> 0`, Echo starts fresh playback and restarts at this offset while still allowing free seeking anywhere in the track.
- * @property plays Optional stream/view count displayed in metadata views.
- * @property releaseDate Optional track release date.
+ * @property playedDurationMs Optional resume/start offset in milliseconds (when `> 0`, fresh playback starts here and cards show progress).
+ * @property plays Optional stream/view count.
+ * @property releaseDate Optional release date.
  * @property genres Genre tags associated with the track.
  * @property isrc Optional International Standard Recording Code (used by lyrics/tracker matching).
- * @property albumDiscNumber Optional 1-based disc number within [album][dev.brahmkshatriya.echo.models.Track.album].
- * @property albumOrderNumber Optional 1-based track index within [album][dev.brahmkshatriya.echo.models.Track.album] (or within [albumDiscNumber][dev.brahmkshatriya.echo.models.Track.albumDiscNumber]).
- * @property playlistAddedDate Optional date when this track was added to the enclosing [Playlist][dev.brahmkshatriya.echo.models.Playlist].
- * @property playability Availability status controlling whether playback can start and why (defaults to [Playability.Playable][dev.brahmkshatriya.echo.models.Playability.Playable]). Checked by Echo both before calling `tracks { load { ... } }` and again on the returned [Track][dev.brahmkshatriya.echo.models.Track].
- * @property streamables Unloaded audio, video, subtitle, or background-video streams attached to this track.
+ * @property albumDiscNumber Optional 1-based disc number within [album].
+ * @property albumOrderNumber Optional 1-based track index within [album] (or [albumDiscNumber]).
+ * @property playlistAddedDate Optional date when added to the enclosing [Playlist].
+ * @property playability Availability status ([Playability.Playable] by default). When `tracks { load { ... } }` is registered, Echo calls `load` first and then validates [playability] on the returned [Track].
+ * @property streamables Unloaded audio, video, subtitle, or background-video [Streamable] descriptors.
  * @property isExplicit Whether the track contains explicit content.
  * @property isPrivate Whether the track is private to the user's account.
- * @property actions Enabled [ItemAction][dev.brahmkshatriya.echo.models.ItemAction] flags for this track.
+ * @property actions Enabled [ItemAction] flags for this track.
  * @property extras Arbitrary key-value state preserved across extension calls.
- * @property aiGenerated Whether the track is AI-generated (defaults to [AiGenerated.No][dev.brahmkshatriya.echo.models.AiGenerated.No]).
+ * @property aiGenerated Whether the track is AI-generated ([AiGenerated.No] by default).
  * @see track
  * @see Streamable
  * @see dev.brahmkshatriya.echo.dsl.TrackFeatureScope
@@ -180,7 +169,6 @@ public data class Track(
     override val actions: Set<ItemAction> = emptySet(),
     override val extras: Map<String, String> = emptyMap(),
     override val aiGenerated: AiGenerated = AiGenerated.No,
-    public val startMs: Long? = null,
 ) : MediaItem {
     /** Classification controlling how Echo presents and plays a [Track][dev.brahmkshatriya.echo.models.Track]. */
     @Serializable
@@ -195,27 +183,20 @@ public data class Track(
         Video,
         /** Landscape video oriented horizontally. */
         HorizontalVideo,
+        /** Feature-length film or movie (video; may use [playedDurationMs][dev.brahmkshatriya.echo.models.Track.playedDurationMs] resume positions and chapters). */
+        Movie,
+        /** Episodic show or series episode (video; may use [playedDurationMs][dev.brahmkshatriya.echo.models.Track.playedDurationMs] resume positions and chapters). */
+        Episode,
     }
 }
 
 /**
- * Album, EP, single, show, or audiobook release containing tracks loaded via `albums { ... }`.
- *
- * Prefer the [album][dev.brahmkshatriya.echo.models.album] builder DSL for concise construction:
- *
- * ```kotlin
- * val release = album("al-1", "Night Drive") {
- *     type = Album.Type.Ep
- *     artist("ar-1", "Example Artist")
- *     cover = "https://cdn.example.com/album.jpg".toImageSource()
- *     releaseDate = PartialDate(year = 2026, month = 5)
- *     trackCount = 5L
- * }
- * ```
+ * Album, EP, single, show, or audiobook release loaded via `albums { ... }`.
+ * Prefer the [album] builder DSL (see [album] for an example).
  *
  * @property id Unique album identifier within the extension.
  * @property title Album title.
- * @property type Release classification (defaults to [Type.Album][dev.brahmkshatriya.echo.models.Album.Type.Album]).
+ * @property type Release classification ([Type.Album] by default).
  * @property subtitle Optional short subtitle displayed under the title.
  * @property description Optional editorial description or liner notes.
  * @property cover Album cover artwork.
@@ -223,13 +204,13 @@ public data class Track(
  * @property artists Credited album artists.
  * @property trackCount Expected number of tracks, if known.
  * @property durationMs Total album duration in milliseconds, if known.
- * @property releaseDate Optional release date (exposed via [MediaList.date][dev.brahmkshatriya.echo.models.MediaList.date]).
+ * @property releaseDate Optional release date (exposed via [MediaList.date]).
  * @property label Optional record label or publisher.
  * @property isExplicit Whether the album is marked explicit.
  * @property isPrivate Whether the album is private.
- * @property actions Enabled [ItemAction][dev.brahmkshatriya.echo.models.ItemAction] flags for this album.
+ * @property actions Enabled [ItemAction] flags for this album.
  * @property extras Arbitrary provider metadata preserved across calls.
- * @property aiGenerated Whether the album is AI-generated (defaults to [AiGenerated.No][dev.brahmkshatriya.echo.models.AiGenerated.No]).
+ * @property aiGenerated Whether the album is AI-generated ([AiGenerated.No] by default).
  * @see album
  * @see dev.brahmkshatriya.echo.dsl.AlbumFeatureScope
  */
@@ -282,30 +263,20 @@ public data class Album(
 
 /**
  * Artist, creator, or channel profile loaded via `artists { ... }`.
- *
- * Prefer the [artist][dev.brahmkshatriya.echo.models.artist] builder DSL for concise construction:
- *
- * ```kotlin
- * val creator = artist("ar-1", "Example Artist") {
- *     subtitle = "1.2M followers"
- *     bio = "Electronic producer from Tokyo."
- *     cover = "https://cdn.example.com/avatar.jpg".toImageSource()
- *     actions(ItemAction.Follow, ItemAction.Share)
- * }
- * ```
+ * Prefer the [artist] builder DSL (see [artist] for an example).
  *
  * @property id Unique artist identifier within the extension.
- * @property name Artist display name (exposed as [MediaItem.title][dev.brahmkshatriya.echo.models.MediaItem.title]).
- * @property subtitle Optional short caption (for example monthly listeners or follower count).
- * @property bio Optional artist biography (exposed as [MediaItem.description][dev.brahmkshatriya.echo.models.MediaItem.description]).
+ * @property name Artist display name (exposed as [MediaItem.title]).
+ * @property subtitle Optional short caption (e.g., follower count).
+ * @property bio Optional artist biography (exposed as [MediaItem.description]).
  * @property cover Artist avatar/portrait artwork.
  * @property background Optional backdrop image.
  * @property banners Additional wide banner images shown in artist header galleries.
- * @property isExplicit Whether the artist profile is flagged explicit.
+ * @property isExplicit Whether the profile is flagged explicit.
  * @property isPrivate Whether the profile is private.
- * @property actions Enabled [ItemAction][dev.brahmkshatriya.echo.models.ItemAction] flags (such as [ItemAction.Follow][dev.brahmkshatriya.echo.models.ItemAction.Follow]).
+ * @property actions Enabled [ItemAction] flags (such as [ItemAction.Follow]).
  * @property extras Arbitrary provider metadata preserved across calls.
- * @property aiGenerated Whether the artist is AI-generated (defaults to [AiGenerated.No][dev.brahmkshatriya.echo.models.AiGenerated.No]).
+ * @property aiGenerated Whether the artist is AI-generated ([AiGenerated.No] by default).
  * @see artist
  * @see dev.brahmkshatriya.echo.dsl.ArtistFeatureScope
  */
@@ -333,36 +304,25 @@ public data class Artist(
 
 /**
  * Curated or user-owned playlist loaded and optionally edited via `playlists { ... }`.
- *
- * Prefer the [playlist][dev.brahmkshatriya.echo.models.playlist] builder DSL for concise construction:
- *
- * ```kotlin
- * val mix = playlist("pl-1", "Late Night Coding") {
- *     description = "Chill instrumentals"
- *     author("ar-1", "Echo Curator")
- *     cover = "https://cdn.example.com/playlist.jpg".toImageSource()
- *     isEditable = true
- *     trackCount = 24L
- * }
- * ```
+ * Prefer the [playlist] builder DSL (see [playlist] for an example).
  *
  * @property id Unique playlist identifier within the extension.
  * @property title Playlist title.
- * @property subtitle Optional short caption (for example owner name or track count).
+ * @property subtitle Optional short caption (e.g., owner name or track count).
  * @property description Optional playlist description.
  * @property cover Playlist cover artwork.
  * @property background Optional backdrop image.
- * @property artists Curators or authors of the playlist (also readable via [authors][dev.brahmkshatriya.echo.models.Playlist.authors]; use `artists = ...` in [copy][dev.brahmkshatriya.echo.models.Playlist.copy] and `authors`/`author(...)` inside [PlaylistBuilder][dev.brahmkshatriya.echo.models.PlaylistBuilder]).
+ * @property artists Curators or authors (also readable via [authors]; use `author(...)` inside [PlaylistBuilder]).
  * @property isEditable Whether the current user can modify this playlist through `playlists { editing { ... } }`.
  * @property isPrivate Whether the playlist is private to its owner.
  * @property trackCount Expected track count, if known.
  * @property durationMs Total playlist duration in milliseconds, if known.
- * @property creationDate Optional creation date (exposed via [MediaList.date][dev.brahmkshatriya.echo.models.MediaList.date]).
+ * @property creationDate Optional creation date (exposed via [MediaList.date]).
  * @property label Optional curator/editorial label.
  * @property isExplicit Whether the playlist contains explicit metadata.
- * @property actions Enabled [ItemAction][dev.brahmkshatriya.echo.models.ItemAction] flags for this playlist.
+ * @property actions Enabled [ItemAction] flags for this playlist.
  * @property extras Arbitrary provider metadata preserved across calls.
- * @property aiGenerated Whether the playlist is AI-generated (defaults to [AiGenerated.No][dev.brahmkshatriya.echo.models.AiGenerated.No]).
+ * @property aiGenerated Whether the playlist is AI-generated ([AiGenerated.No] by default).
  * @see playlist
  * @see dev.brahmkshatriya.echo.dsl.PlaylistFeatureScope
  */
@@ -396,16 +356,7 @@ public data class Playlist(
 
 /**
  * Dynamic radio or algorithmic station created via `radio { ... }`.
- *
- * Prefer the [radio][dev.brahmkshatriya.echo.models.radio] builder DSL for concise construction:
- *
- * ```kotlin
- * val station = radio("radio:tr-1", "Midnight Radio") {
- *     subtitle = "Based on Midnight"
- *     cover = "https://cdn.example.com/cover.jpg".toImageSource()
- *     extra("seedTrackId", "tr-1")
- * }
- * ```
+ * Prefer the [radio] builder DSL (see [radio] for an example).
  *
  * @property id Unique radio identifier within the extension.
  * @property title Radio station title.
@@ -413,18 +364,18 @@ public data class Playlist(
  * @property description Optional longer description.
  * @property cover Station artwork.
  * @property background Optional backdrop image.
- * @property artists Seed or featured artists associated with the radio (also readable via [authors][dev.brahmkshatriya.echo.models.Radio.authors]; use `artists = ...` in [copy][dev.brahmkshatriya.echo.models.Radio.copy] and `authors`/`author(...)` inside [RadioBuilder][dev.brahmkshatriya.echo.models.RadioBuilder]).
+ * @property artists Seed or featured artists (also readable via [authors]; use `author(...)` inside [RadioBuilder]).
  * @property trackCount Optional expected track count if bounded.
  * @property durationMs Optional total duration in milliseconds.
  * @property date Optional station generation/update date.
  * @property label Optional attribution label.
  * @property isExplicit Whether the station contains explicit metadata.
  * @property isPrivate Whether the station is private.
- * @property actions Enabled [ItemAction][dev.brahmkshatriya.echo.models.ItemAction] flags for this radio.
+ * @property actions Enabled [ItemAction] flags for this radio.
  * @property extras Arbitrary provider metadata preserved across `radio { tracks { ... } }`.
- * @property aiGenerated Whether the radio is AI-generated (defaults to [AiGenerated.No][dev.brahmkshatriya.echo.models.AiGenerated.No]).
+ * @property aiGenerated Whether the radio is AI-generated ([AiGenerated.No] by default).
  * @see radio
- * @see dev.brahmkshatriya.echo.dsl.EchoScope.radio
+ * @see dev.brahmkshatriya.echo.dsl.RadioFeatureScope
  */
 @Serializable
 public data class Radio(
@@ -453,7 +404,7 @@ public data class Radio(
 /**
  * Shared DSL builder base for all [MediaItem][dev.brahmkshatriya.echo.models.MediaItem] builders.
  */
-@EchoDsl
+@EchoModelDsl
 public abstract class MediaItemBuilder {
     /** Short secondary caption ([MediaItem.subtitle][dev.brahmkshatriya.echo.models.MediaItem.subtitle]). */
     public var subtitle: String? = null
@@ -505,7 +456,7 @@ public abstract class MediaItemBuilder {
  * Shared DSL builder base for container [MediaList][dev.brahmkshatriya.echo.models.MediaList] builders
  * ([AlbumBuilder], [PlaylistBuilder], and [RadioBuilder]).
  */
-@EchoDsl
+@EchoModelDsl
 public abstract class MediaListBuilder : MediaItemBuilder() {
     private val artistList = mutableListOf<Artist>()
 
@@ -540,7 +491,7 @@ public abstract class MediaListBuilder : MediaItemBuilder() {
 /**
  * Type-safe DSL builder backing [track][dev.brahmkshatriya.echo.models.track].
  */
-@EchoDsl
+@EchoModelDsl
 public class TrackBuilder(
     private val id: String,
     private val title: String,
@@ -563,10 +514,8 @@ public class TrackBuilder(
     public var album: Album? = null
     /** Duration in milliseconds ([Track.durationMs][dev.brahmkshatriya.echo.models.Track.durationMs]). */
     public var durationMs: Long? = null
-    /** Playback progress offset in milliseconds ([Track.playedDurationMs][dev.brahmkshatriya.echo.models.Track.playedDurationMs]). */
+    /** Playback progress / start offset in milliseconds ([Track.playedDurationMs][dev.brahmkshatriya.echo.models.Track.playedDurationMs]). */
     public var playedDurationMs: Long? = null
-    /** Optional start playback position in milliseconds ([Track.startMs][dev.brahmkshatriya.echo.models.Track.startMs]). */
-    public var startMs: Long? = null
     /** Play/view count ([Track.plays][dev.brahmkshatriya.echo.models.Track.plays]). */
     public var plays: Long? = null
     /** Release date ([Track.releaseDate][dev.brahmkshatriya.echo.models.Track.releaseDate]). */
@@ -634,14 +583,13 @@ public class TrackBuilder(
         actions = buildActions(),
         extras = buildExtras(),
         aiGenerated = aiGenerated,
-        startMs = startMs,
     )
 }
 
 /**
  * Type-safe DSL builder backing [album][dev.brahmkshatriya.echo.models.album].
  */
-@EchoDsl
+@EchoModelDsl
 public class AlbumBuilder(
     private val id: String,
     private val title: String,
@@ -675,7 +623,7 @@ public class AlbumBuilder(
 /**
  * Type-safe DSL builder backing [artist][dev.brahmkshatriya.echo.models.artist].
  */
-@EchoDsl
+@EchoModelDsl
 public class ArtistBuilder(
     private val id: String,
     private val name: String,
@@ -704,7 +652,7 @@ public class ArtistBuilder(
 /**
  * Type-safe DSL builder backing [playlist][dev.brahmkshatriya.echo.models.playlist].
  */
-@EchoDsl
+@EchoModelDsl
 public class PlaylistBuilder(
     private val id: String,
     private val title: String,
@@ -749,7 +697,7 @@ public class PlaylistBuilder(
 /**
  * Type-safe DSL builder backing [radio][dev.brahmkshatriya.echo.models.radio].
  */
-@EchoDsl
+@EchoModelDsl
 public class RadioBuilder(
     private val id: String,
     private val title: String,

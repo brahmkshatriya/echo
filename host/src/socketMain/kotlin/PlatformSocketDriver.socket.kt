@@ -1,12 +1,12 @@
 package dev.brahmkshatriya.echo.host
 
-import dev.brahmkshatriya.wasmtime.WasmtimeReceiveResult
-import dev.brahmkshatriya.wasmtime.WasmtimeSocketAddress
-import dev.brahmkshatriya.wasmtime.WasmtimeTcpServerSocket
-import dev.brahmkshatriya.wasmtime.WasmtimeTcpSocket
-import dev.brahmkshatriya.wasmtime.WasmtimeTimeoutException
-import dev.brahmkshatriya.wasmtime.WasmtimeUdpDatagram
-import dev.brahmkshatriya.wasmtime.WasmtimeUdpSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmReceiveResult
+import dev.brahmkshatriya.nanowasm.NanoWasmSocketAddress
+import dev.brahmkshatriya.nanowasm.NanoWasmTcpServerSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmTcpSocket
+import dev.brahmkshatriya.nanowasm.NanoWasmTimeoutException
+import dev.brahmkshatriya.nanowasm.NanoWasmUdpDatagram
+import dev.brahmkshatriya.nanowasm.NanoWasmUdpSocket
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.ABoundSocket
 import io.ktor.network.sockets.ASocket
@@ -49,8 +49,8 @@ private const val TCP_PUMP_BUFFER_BYTES: Int = 16_384
 private const val TCP_INCOMING_CAPACITY: Int = 32
 private const val TCP_ACCEPT_CAPACITY: Int = 16
 
-internal fun SocketAddress.toWasmtimeAddress(): WasmtimeSocketAddress? = when (this) {
-    is InetSocketAddress -> WasmtimeSocketAddress(host = hostname, port = port)
+internal fun SocketAddress.toNanoWasmAddress(): NanoWasmSocketAddress? = when (this) {
+    is InetSocketAddress -> NanoWasmSocketAddress(host = hostname, port = port)
     else -> null
 }
 
@@ -86,7 +86,7 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
         timeoutMs: Long?,
         noDelay: Boolean,
         keepAlive: Boolean?,
-    ): WasmtimeTcpSocket {
+    ): NanoWasmTcpSocket {
         require(host.isNotBlank()) { "TCP host must not be blank" }
         require(port in 1..65535) { "TCP port must be in 1..65535 (got $port)" }
         val sel = ensureSelector()
@@ -100,9 +100,9 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
         } else {
             connectTcpWithTimeout(sel, host, port, timeoutMs, noDelay, keepAlive)
         }
-        return KtorWasmtimeTcpSocket(
+        return KtorNanoWasmTcpSocket(
             rawSocket = rawSocket,
-            fallbackRemote = WasmtimeSocketAddress(host, port),
+            fallbackRemote = NanoWasmSocketAddress(host, port),
             scope = scope,
         )
     }
@@ -152,9 +152,9 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
             abandonConnect(connectJob, handoffLock, markAbandoned = { abandoned = true }, takeOpened = {
                 opened.also { opened = null }
             })
-            throw WasmtimeTimeoutException("TCP connect $host:$port timed out after ${timeoutMs}ms")
+            throw NanoWasmTimeoutException("TCP connect $host:$port timed out after ${timeoutMs}ms")
         } catch (t: Throwable) {
-            if (t !is WasmtimeTimeoutException) {
+            if (t !is NanoWasmTimeoutException) {
                 abandonConnect(connectJob, handoffLock, markAbandoned = { abandoned = true }, takeOpened = {
                     opened.also { opened = null }
                 })
@@ -187,7 +187,7 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
         localPort: Int,
         backlog: Int,
         reuseAddress: Boolean,
-    ): WasmtimeTcpServerSocket {
+    ): NanoWasmTcpServerSocket {
         require(localHost.isNotBlank()) { "TCP localHost must not be blank" }
         require(localPort in 0..65535) { "TCP localPort must be in 0..65535 (got $localPort)" }
         require(backlog > 0) { "TCP backlog must be positive (got $backlog)" }
@@ -196,9 +196,9 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
             this.backlogSize = backlog
             this.reuseAddress = reuseAddress
         }
-        return KtorWasmtimeTcpServerSocket(
+        return KtorNanoWasmTcpServerSocket(
             serverSocket = server,
-            fallbackLocal = WasmtimeSocketAddress(localHost, localPort),
+            fallbackLocal = NanoWasmSocketAddress(localHost, localPort),
             scope = scope,
         )
     }
@@ -208,7 +208,7 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
         localPort: Int,
         broadcast: Boolean,
         reuseAddress: Boolean,
-    ): WasmtimeUdpSocket {
+    ): NanoWasmUdpSocket {
         require(localHost.isNotBlank()) { "UDP localHost must not be blank" }
         require(localPort in 0..65535) { "UDP localPort must be in 0..65535 (got $localPort)" }
         val sel = ensureSelector()
@@ -216,9 +216,9 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
             this.broadcast = broadcast
             this.reuseAddress = reuseAddress
         }
-        val localAddress = bound.localAddress.toWasmtimeAddress()
-            ?: WasmtimeSocketAddress(localHost, localPort)
-        return KtorWasmtimeUdpSocket(
+        val localAddress = bound.localAddress.toNanoWasmAddress()
+            ?: NanoWasmSocketAddress(localHost, localPort)
+        return KtorNanoWasmUdpSocket(
             socket = bound,
             channel = bound,
             localAddress = localAddress,
@@ -233,7 +233,7 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
         localPort: Int,
         broadcast: Boolean,
         reuseAddress: Boolean,
-    ): WasmtimeUdpSocket {
+    ): NanoWasmUdpSocket {
         require(host.isNotBlank()) { "UDP host must not be blank" }
         require(port in 1..65535) { "UDP port must be in 1..65535 (got $port)" }
         require(localPort in 0..65535) { "UDP localPort must be in 0..65535 (got $localPort)" }
@@ -247,13 +247,13 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
             this.broadcast = broadcast
             this.reuseAddress = reuseAddress
         }
-        val localAddr = (connected as ABoundSocket).localAddress.toWasmtimeAddress()
-            ?: WasmtimeSocketAddress(localHost ?: "0.0.0.0", localPort)
-        return KtorWasmtimeUdpSocket(
+        val localAddr = (connected as ABoundSocket).localAddress.toNanoWasmAddress()
+            ?: NanoWasmSocketAddress(localHost ?: "0.0.0.0", localPort)
+        return KtorNanoWasmUdpSocket(
             socket = connected,
             channel = connected,
             localAddress = localAddr,
-            remoteAddress = WasmtimeSocketAddress(host, port),
+            remoteAddress = NanoWasmSocketAddress(host, port),
         )
     }
 
@@ -269,11 +269,11 @@ private class KtorPlatformSocketDriver : PlatformSocketDriver {
     }
 }
 
-private class KtorWasmtimeTcpSocket(
+private class KtorNanoWasmTcpSocket(
     private val rawSocket: Socket,
-    fallbackRemote: WasmtimeSocketAddress,
+    fallbackRemote: NanoWasmSocketAddress,
     scope: CoroutineScope,
-) : WasmtimeTcpSocket {
+) : NanoWasmTcpSocket {
     private val readChannel: ByteReadChannel = rawSocket.openReadChannel()
     private val writeChannel: ByteWriteChannel = rawSocket.openWriteChannel(autoFlush = false)
     private val undelivered = Channel<ByteArray>(capacity = Channel.UNLIMITED)
@@ -294,14 +294,14 @@ private class KtorWasmtimeTcpSocket(
     @Volatile
     private var closed = false
 
-    override val localAddress: WasmtimeSocketAddress = try {
-        rawSocket.localAddress.toWasmtimeAddress() ?: WasmtimeSocketAddress("0.0.0.0", 0)
+    override val localAddress: NanoWasmSocketAddress = try {
+        rawSocket.localAddress.toNanoWasmAddress() ?: NanoWasmSocketAddress("0.0.0.0", 0)
     } catch (_: Throwable) {
-        WasmtimeSocketAddress("0.0.0.0", 0)
+        NanoWasmSocketAddress("0.0.0.0", 0)
     }
 
-    override val remoteAddress: WasmtimeSocketAddress = try {
-        rawSocket.remoteAddress.toWasmtimeAddress() ?: fallbackRemote
+    override val remoteAddress: NanoWasmSocketAddress = try {
+        rawSocket.remoteAddress.toNanoWasmAddress() ?: fallbackRemote
     } catch (_: Throwable) {
         fallbackRemote
     }
@@ -331,12 +331,12 @@ private class KtorWasmtimeTcpSocket(
         }
     }
 
-    override suspend fun read(maxBytes: Int, timeoutMs: Long): WasmtimeReceiveResult<ByteArray> {
+    override suspend fun read(maxBytes: Int, timeoutMs: Long): NanoWasmReceiveResult<ByteArray> {
         require(maxBytes in 1..MAX_TCP_READ_BYTES) {
             "maxBytes must be in 1..$MAX_TCP_READ_BYTES (got $maxBytes)"
         }
         return readLock.withLock {
-            if (closed) return@withLock WasmtimeReceiveResult.Closed
+            if (closed) return@withLock NanoWasmReceiveResult.Closed
             pendingChunk?.let { buffered ->
                 val remaining = buffered.size - pendingOffset
                 val take = minOf(maxBytes, remaining)
@@ -347,39 +347,39 @@ private class KtorWasmtimeTcpSocket(
                 } else {
                     pendingOffset += take
                 }
-                return@withLock WasmtimeReceiveResult.Value(slice)
+                return@withLock NanoWasmReceiveResult.Value(slice)
             }
 
             val firstUndelivered = undelivered.tryReceive()
             if (firstUndelivered.isSuccess) {
                 val chunk = firstUndelivered.getOrThrow()
                 return@withLock if (chunk.size <= maxBytes) {
-                    WasmtimeReceiveResult.Value(chunk)
+                    NanoWasmReceiveResult.Value(chunk)
                 } else {
                     pendingChunk = chunk
                     pendingOffset = maxBytes
-                    WasmtimeReceiveResult.Value(chunk.copyOfRange(0, maxBytes))
+                    NanoWasmReceiveResult.Value(chunk.copyOfRange(0, maxBytes))
                 }
             }
 
             val result = incoming.receiveWithTimeout(timeoutMs)
-                ?: return@withLock WasmtimeReceiveResult.Timeout
+                ?: return@withLock NanoWasmReceiveResult.Timeout
 
             if (result.isClosed) {
                 val cause = result.exceptionOrNull()
                 if (cause != null && !closed) {
                     throw cause
                 }
-                return@withLock WasmtimeReceiveResult.Closed
+                return@withLock NanoWasmReceiveResult.Closed
             }
 
             val chunk = result.getOrThrow()
             if (chunk.size <= maxBytes) {
-                WasmtimeReceiveResult.Value(chunk)
+                NanoWasmReceiveResult.Value(chunk)
             } else {
                 pendingChunk = chunk
                 pendingOffset = maxBytes
-                WasmtimeReceiveResult.Value(chunk.copyOfRange(0, maxBytes))
+                NanoWasmReceiveResult.Value(chunk.copyOfRange(0, maxBytes))
             }
         }
     }
@@ -437,11 +437,11 @@ private class KtorWasmtimeTcpSocket(
     }
 }
 
-private class KtorWasmtimeTcpServerSocket(
+private class KtorNanoWasmTcpServerSocket(
     private val serverSocket: ServerSocket,
-    fallbackLocal: WasmtimeSocketAddress,
+    fallbackLocal: NanoWasmSocketAddress,
     private val scope: CoroutineScope,
-) : WasmtimeTcpServerSocket {
+) : NanoWasmTcpServerSocket {
     private val incoming = Channel<Socket>(
         capacity = TCP_ACCEPT_CAPACITY,
         onUndeliveredElement = { sock ->
@@ -456,8 +456,8 @@ private class KtorWasmtimeTcpServerSocket(
     @Volatile
     private var closed = false
 
-    override val localAddress: WasmtimeSocketAddress = try {
-        serverSocket.localAddress.toWasmtimeAddress() ?: fallbackLocal
+    override val localAddress: NanoWasmSocketAddress = try {
+        serverSocket.localAddress.toNanoWasmAddress() ?: fallbackLocal
     } catch (_: Throwable) {
         fallbackLocal
     }
@@ -480,24 +480,24 @@ private class KtorWasmtimeTcpServerSocket(
         }
     }
 
-    override suspend fun accept(timeoutMs: Long): WasmtimeReceiveResult<WasmtimeTcpSocket> =
+    override suspend fun accept(timeoutMs: Long): NanoWasmReceiveResult<NanoWasmTcpSocket> =
         acceptLock.withLock {
-            if (closed) return@withLock WasmtimeReceiveResult.Closed
+            if (closed) return@withLock NanoWasmReceiveResult.Closed
 
             val result = incoming.receiveWithTimeout(timeoutMs)
-                ?: return@withLock WasmtimeReceiveResult.Timeout
+                ?: return@withLock NanoWasmReceiveResult.Timeout
             if (result.isClosed) {
                 val cause = result.exceptionOrNull()
                 if (cause != null && !closed) {
                     throw cause
                 }
-                return@withLock WasmtimeReceiveResult.Closed
+                return@withLock NanoWasmReceiveResult.Closed
             }
             val accepted = result.getOrThrow()
-            WasmtimeReceiveResult.Value(
-                KtorWasmtimeTcpSocket(
+            NanoWasmReceiveResult.Value(
+                KtorNanoWasmTcpSocket(
                     rawSocket = accepted,
-                    fallbackRemote = WasmtimeSocketAddress("0.0.0.0", 0),
+                    fallbackRemote = NanoWasmSocketAddress("0.0.0.0", 0),
                     scope = scope,
                 ),
             )
@@ -519,12 +519,12 @@ private class KtorWasmtimeTcpServerSocket(
     }
 }
 
-private class KtorWasmtimeUdpSocket(
+private class KtorNanoWasmUdpSocket(
     private val socket: ASocket,
     private val channel: DatagramReadWriteChannel,
-    override val localAddress: WasmtimeSocketAddress,
-    override val remoteAddress: WasmtimeSocketAddress?,
-) : WasmtimeUdpSocket {
+    override val localAddress: NanoWasmSocketAddress,
+    override val remoteAddress: NanoWasmSocketAddress?,
+) : NanoWasmUdpSocket {
     private val sendLock = Mutex()
     private val receiveLock = Mutex()
 
@@ -544,24 +544,24 @@ private class KtorWasmtimeUdpSocket(
         }
     }
 
-    override suspend fun receive(timeoutMs: Long): WasmtimeReceiveResult<WasmtimeUdpDatagram> =
+    override suspend fun receive(timeoutMs: Long): NanoWasmReceiveResult<NanoWasmUdpDatagram> =
         receiveLock.withLock {
-            if (closed) return@withLock WasmtimeReceiveResult.Closed
+            if (closed) return@withLock NanoWasmReceiveResult.Closed
 
             val result = channel.incoming.receiveWithTimeout(timeoutMs)
-                ?: return@withLock WasmtimeReceiveResult.Timeout
+                ?: return@withLock NanoWasmReceiveResult.Timeout
             if (result.isClosed) {
                 val cause = result.exceptionOrNull()
                 if (cause != null && !closed) {
                     throw cause
                 }
-                return@withLock WasmtimeReceiveResult.Closed
+                return@withLock NanoWasmReceiveResult.Closed
             }
             val datagram = result.getOrThrow()
             val rawBytes = datagram.packet.readByteArray()
-            val sender = datagram.address.toWasmtimeAddress()
-            WasmtimeReceiveResult.Value(
-                WasmtimeUdpDatagram(
+            val sender = datagram.address.toNanoWasmAddress()
+            NanoWasmReceiveResult.Value(
+                NanoWasmUdpDatagram(
                     host = sender?.host ?: remoteAddress?.host.orEmpty(),
                     port = sender?.port ?: remoteAddress?.port ?: 0,
                     data = rawBytes,

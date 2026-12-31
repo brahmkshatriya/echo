@@ -17,7 +17,7 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 import java.io.File
 
-@DisableCachingByDefault(because = "Generates Kotlin EchoBundle and optional Wasm bridge sources from source scan")
+@DisableCachingByDefault(because = "Generates Kotlin EchoBundle and Wasm bridge sources from source scan")
 abstract class GenerateEchoBundleTask : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -29,20 +29,12 @@ abstract class GenerateEchoBundleTask : DefaultTask() {
     @get:Input
     abstract val generateWasmBridge: Property<Boolean>
 
-    @get:Input
-    @get:Optional
-    abstract val generateNativeEntry: Property<Boolean>
-
     @get:OutputDirectory
     abstract val outputCommonDirectory: DirectoryProperty
 
     @get:OutputDirectory
     @get:Optional
     abstract val outputWasmDirectory: DirectoryProperty
-
-    @get:OutputDirectory
-    @get:Optional
-    abstract val outputNativeDirectory: DirectoryProperty
 
     @get:OutputFile
     abstract val outputReportFile: RegularFileProperty
@@ -60,35 +52,29 @@ abstract class GenerateEchoBundleTask : DefaultTask() {
 
         val pkg = "dev.brahmkshatriya.echo.gradle.generated"
         val commonPkgDir = File(commonDir, pkg.replace('.', '/')).apply { mkdirs() }
-        val isNative = generateNativeEntry.getOrElse(false)
-
         val idSetLiteral = scanned.joinToString(", ") { quote(it.id) }
-        if (isNative) {
-            writeNativeBundleSources(commonDir, commonPkgDir, pkg, idSetLiteral, scanned)
-        } else {
-            val branches = scanned.joinToString("\n") { decl ->
-                "        ${quote(decl.id)} -> ${decl.referenceExpression}"
-            }
-            File(commonPkgDir, "GeneratedEchoBundle.kt").writeText(
-                """
-                package $pkg
-
-                import dev.brahmkshatriya.echo.dsl.EchoBundle
-                import dev.brahmkshatriya.echo.dsl.ExtensionDefinition
-
-                public object GeneratedEchoBundle : EchoBundle {
-                    private val ids: Set<String> = setOf($idSetLiteral)
-
-                    override fun registeredIds(): Set<String> = ids
-
-                    override fun create(id: String): ExtensionDefinition? = when (id) {
-                $branches
-                        else -> null
-                    }
-                }
-                """.trimIndent() + "\n",
-            )
+        val branches = scanned.joinToString("\n") { decl ->
+            "        ${quote(decl.id)} -> ${decl.referenceExpression}"
         }
+        File(commonPkgDir, "GeneratedEchoBundle.kt").writeText(
+            """
+            package $pkg
+
+            import dev.brahmkshatriya.echo.dsl.EchoBundle
+            import dev.brahmkshatriya.echo.dsl.ExtensionDefinition
+
+            public object GeneratedEchoBundle : EchoBundle {
+                private val ids: Set<String> = setOf($idSetLiteral)
+
+                override fun registeredIds(): Set<String> = ids
+
+                override fun create(id: String): ExtensionDefinition? = when (id) {
+            $branches
+                    else -> null
+                }
+            }
+            """.trimIndent() + "\n",
+        )
 
         val wasmDir = outputWasmDirectory.orNull?.asFile
         if (generateWasmBridge.get()) {
@@ -113,90 +99,12 @@ abstract class GenerateEchoBundleTask : DefaultTask() {
             wasmDir?.deleteRecursively()
         }
 
-        val nativeDir = outputNativeDirectory.orNull?.asFile
-        if (isNative && nativeDir != null) {
-            nativeDir.deleteRecursively()
-            nativeDir.mkdirs()
-            val entryDir = File(nativeDir, "dev/brahmkshatriya/runtimeloader/generated").apply { mkdirs() }
-            File(entryDir, "RuntimeLoaderNativeEntry.kt").writeText(
-                """
-                @file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
-
-                package dev.brahmkshatriya.runtimeloader.generated
-
-                import kotlinx.cinterop.COpaquePointer
-                import kotlinx.cinterop.StableRef
-
-                public fun runtimeExtensionCreate(): COpaquePointer =
-                    StableRef.create(RuntimeLoaderGeneratedEntry()).asCPointer()
-                """.trimIndent() + "\n",
-            )
-        } else {
-            nativeDir?.deleteRecursively()
-        }
-
         val reportFile = outputReportFile.get().asFile
         reportFile.parentFile.mkdirs()
         reportFile.writeText(
             scanned.joinToString("\n", postfix = if (scanned.isEmpty()) "" else "\n") {
                 "${it.id}\t${it.referenceExpression}"
             },
-        )
-    }
-
-    private fun writeNativeBundleSources(
-        commonDir: File,
-        commonPkgDir: File,
-        pkg: String,
-        idSetLiteral: String,
-        scanned: List<ScannedExtensionDeclaration>,
-    ) {
-        val createBranches = scanned.joinToString("\n") { decl ->
-            "        ${quote(decl.id)} -> echoBundleDefinition(${decl.referenceExpression})"
-        }
-        val runtimeBranches = scanned.joinToString("\n") { decl ->
-            "        ${quote(decl.id)} -> echoBundleInstantiate(${decl.referenceExpression}, services)"
-        }
-        File(commonPkgDir, "GeneratedEchoBundle.kt").writeText(
-            """
-            package $pkg
-
-            import dev.brahmkshatriya.echo.dsl.EchoBundle
-            import dev.brahmkshatriya.echo.dsl.EchoHostServices
-            import dev.brahmkshatriya.echo.dsl.EchoRuntimeInstance
-            import dev.brahmkshatriya.echo.dsl.ExtensionDefinition
-            import dev.brahmkshatriya.echo.dsl.echoBundleDefinition
-            import dev.brahmkshatriya.echo.dsl.echoBundleInstantiate
-            import dev.brahmkshatriya.echo.models.FeedItem
-
-            public class GeneratedEchoBundle : EchoBundle {
-                private val ids: Set<String> = setOf($idSetLiteral)
-
-                override fun registeredIds(): Set<String> = ids
-
-                override fun create(id: String): ExtensionDefinition? = when (id) {
-            $createBranches
-                    else -> null
-                }
-
-                override fun createRuntime(id: String, services: EchoHostServices): EchoRuntimeInstance<FeedItem>? = when (id) {
-            $runtimeBranches
-                    else -> null
-                }
-            }
-            """.trimIndent() + "\n",
-        )
-
-        val entryDir = File(commonDir, "dev/brahmkshatriya/runtimeloader/generated").apply { mkdirs() }
-        File(entryDir, "RuntimeLoaderGeneratedEntry.kt").writeText(
-            """
-            package dev.brahmkshatriya.runtimeloader.generated
-
-            import dev.brahmkshatriya.echo.dsl.EchoBundle
-            import $pkg.GeneratedEchoBundle
-
-            public class RuntimeLoaderGeneratedEntry : EchoBundle by GeneratedEchoBundle()
-            """.trimIndent() + "\n",
         )
     }
 

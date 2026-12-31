@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme.motionScheme
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme.typography
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +68,7 @@ import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSkipNavigator
+import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerVisualsActive
 import dev.brahmkshatriya.echo.app.ui.player.PlayerTrackMoreButton
 import dev.brahmkshatriya.echo.app.ui.player.artwork.PlayerArtwork
 import dev.brahmkshatriya.echo.app.ui.player.components.Controller
@@ -79,6 +82,7 @@ import dev.brahmkshatriya.echo.app.ui.player.components.PlayerSlider
 import dev.brahmkshatriya.echo.app.ui.player.components.PreviousButton
 import dev.brahmkshatriya.echo.app.ui.player.components.TimelineElapsedLabel
 import dev.brahmkshatriya.echo.app.ui.player.components.TimelineEndLabel
+import dev.brahmkshatriya.echo.app.ui.player.components.timelineTimestampMinWidth
 import dev.brahmkshatriya.echo.app.ui.player.components.VolumeAdjuster
 import dev.brahmkshatriya.echo.app.ui.player.components.rememberTimelineLabels
 import dev.brahmkshatriya.echo.models.Artist
@@ -102,6 +106,8 @@ fun ExpandedTimeline(
     desktopChromeVisible: Boolean = true,
     desktopChromeProgress: State<Float>? = null,
     onAudioSettingsVisibilityChanged: (Boolean) -> Unit = {},
+    chaptersState: TrackChaptersState? = null,
+    subtitlesState: TrackSubtitlesState? = null,
 ) {
     val navigator = LocalPlayerSkipNavigator.current
     val song = session.mediaFor(i) ?: return
@@ -192,6 +198,8 @@ fun ExpandedTimeline(
                         onNext = onNext,
                         onToggleRemainingTime = { showRemainingTime = !showRemainingTime },
                         onAudioSettingsVisibilityChanged = onAudioSettingsVisibilityChanged,
+                        chaptersState = chaptersState,
+                        subtitlesState = subtitlesState,
                     )
                 }
             },
@@ -368,41 +376,66 @@ private fun TimelineChromeContent(
     onNext: () -> Unit,
     onToggleRemainingTime: () -> Unit,
     onAudioSettingsVisibilityChanged: (Boolean) -> Unit,
+    chaptersState: TrackChaptersState?,
+    subtitlesState: TrackSubtitlesState?,
 ) {
+    val sheet = LocalPlayerSheet.current
+    val visualsActive = LocalPlayerVisualsActive.current
+    val expandedSliderVisible by remember(sheet) {
+        derivedStateOf { (sheet?.progressState?.value ?: 1f) > 0.01f }
+    }
+    val segmentGaps = remember(chaptersState?.chapters, timelineState.durationMs) {
+        chaptersState?.segmentGaps(timelineState.durationMs).orEmpty()
+    }
     val slider: @Composable (Modifier) -> Unit = { modifier ->
         PlayerSlider(
             modifier = modifier,
             timelineState = timelineState,
-            isPlaying = session.isPlaying,
+            isPlaying = session.isPlaying && expandedSliderVisible && visualsActive,
             onSeekPreview = { session.previewSeek(entryId, it) },
             onSeekCommit = { session.commitSeek(entryId) },
             onSeekCancel = { session.cancelScrub(entryId) },
+            segmentGaps = segmentGaps,
         )
     }
-    val endTimestamp: @Composable () -> Unit = {
+    val timestampMinWidth = timelineTimestampMinWidth(timelineState.durationMs)
+    val endTimestamp: @Composable (Modifier) -> Unit = { modifier ->
         TimelineEndLabel(
             timeLabels = timeLabels,
             style = timeStyle,
             showLiveIndicator = timelineState.showLiveIndicator,
             onClick = onToggleRemainingTime,
+            modifier = modifier,
             centerLabel = desktop,
         )
     }
     val audioSettings: @Composable (Modifier) -> Unit = { modifier ->
-        PlayerAudioSettings(
-            entryId = entryId,
-            media = song,
-            quality = quality,
-            liveAudioInfo = session.audioInfoFor(entryId),
-            isAutoQualityActive = session.isAutoQualityActiveFor(entryId),
-            autoQualityStatus = session.autoQualityStatusLabel,
-            outputs = session.audioOutputs,
-            onQualitySelected = { session.selectQuality(entryId, it) },
-            onAutoQualitySelected = { session.selectAutoQuality(entryId) },
-            onOutputSelected = session::selectAudioOutput,
+        Row(
             modifier = modifier,
-            onSheetVisibilityChanged = onAudioSettingsVisibilityChanged,
-        )
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlayerAudioSettings(
+                entryId = entryId,
+                media = song,
+                quality = quality,
+                liveAudioInfo = session.audioInfoFor(entryId),
+                isAutoQualityActive = session.isAutoQualityActiveFor(entryId),
+                autoQualityStatus = session.autoQualityStatusLabel,
+                outputs = session.audioOutputs,
+                onQualitySelected = { session.selectQuality(entryId, it) },
+                onAutoQualitySelected = { session.selectAutoQuality(entryId) },
+                onOutputSelected = session::selectAudioOutput,
+                onSheetVisibilityChanged = onAudioSettingsVisibilityChanged,
+            )
+            TrackExtrasPillButtons(
+                chaptersState = chaptersState,
+                subtitlesState = subtitlesState,
+                timelineState = timelineState,
+                onSeek = { session.seekTo(it, entryId) },
+                onSheetVisibilityChanged = onAudioSettingsVisibilityChanged,
+            )
+        }
     }
     val controller: @Composable () -> Unit = {
         Controller(
@@ -434,6 +467,7 @@ private fun TimelineChromeContent(
             session = session,
             extensionId = song.extensionId,
             sideGutter = sideGutter,
+            timestampMinWidth = timestampMinWidth,
             timeLabels = timeLabels,
             timeStyle = timeStyle,
             slider = slider,
@@ -462,7 +496,7 @@ private fun MobileTimelineControls(
     timeLabels: State<Pair<String, String>>,
     timeStyle: TextStyle,
     slider: @Composable (Modifier) -> Unit,
-    endTimestamp: @Composable () -> Unit,
+    endTimestamp: @Composable (Modifier) -> Unit,
     controller: @Composable () -> Unit,
     audioSettings: @Composable (Modifier) -> Unit,
 ) {
@@ -480,7 +514,7 @@ private fun MobileTimelineControls(
                         style = timeStyle,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
-                    endTimestamp()
+                    endTimestamp(Modifier)
                 }
                 audioSettings(
                     Modifier
@@ -534,10 +568,11 @@ private fun DesktopTimelineControls(
     session: PlayerSession,
     extensionId: String?,
     sideGutter: Dp,
+    timestampMinWidth: Dp,
     timeLabels: State<Pair<String, String>>,
     timeStyle: TextStyle,
     slider: @Composable (Modifier) -> Unit,
-    endTimestamp: @Composable () -> Unit,
+    endTimestamp: @Composable (Modifier) -> Unit,
     controller: @Composable () -> Unit,
     audioSettings: @Composable (Modifier) -> Unit,
 ) {
@@ -550,10 +585,12 @@ private fun DesktopTimelineControls(
             TimelineElapsedLabel(
                 timeLabels = timeLabels,
                 style = timeStyle,
-                modifier = Modifier.padding(horizontal = EndTimestampHorizontalPadding, vertical = 4.dp),
+                modifier = Modifier
+                    .widthIn(min = timestampMinWidth)
+                    .padding(horizontal = EndTimestampHorizontalPadding, vertical = 4.dp),
             )
             slider(Modifier.weight(1f).height(48.dp))
-            endTimestamp()
+            endTimestamp(Modifier.widthIn(min = timestampMinWidth))
         }
         controller()
         DesktopUtilityRow(
@@ -643,13 +680,21 @@ internal fun SongMetadataRow(
     content: @Composable () -> Unit = { Spacer(Modifier.width(16.dp)) },
 ) {
     val song = session.mediaFor(entryId) ?: return
+    val sheet = LocalPlayerSheet.current
+    val visualsActive = LocalPlayerVisualsActive.current
+    val marqueeActive by remember(sheet, visualsActive) {
+        derivedStateOf { visualsActive && (sheet?.progressState?.value ?: 1f) > 0.01f }
+    }
     Row(
         modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         content()
-        Column(Modifier.weight(1f)) {
-            FadedMarqueeBox {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            FadedMarqueeBox(active = marqueeActive, resetKey = song.title) {
                 Text(
                     text = song.title,
                     maxLines = 1,
@@ -660,6 +705,7 @@ internal fun SongMetadataRow(
                 artistLabel = song.artist,
                 artists = song.sourceTrack?.artists.orEmpty(),
                 extensionId = song.extensionId,
+                marqueeActive = marqueeActive,
             )
         }
         Spacer(Modifier.width(4.dp))
@@ -694,7 +740,11 @@ private fun SongMetadataArtistText(
     artistLabel: String,
     artists: List<Artist>,
     extensionId: String?,
+    marqueeActive: Boolean,
 ) {
+    val displayArtists = remember(artists) { artists.filter { it.name.isNotBlank() } }
+    val fallbackLabel = artistLabel.trim()
+    if (fallbackLabel.isEmpty() && (extensionId == null || displayArtists.isEmpty())) return
     val backStack = LocalMainBackStack.current
     val playerSheet = LocalPlayerSheet.current
     val artistColor = playerItemContentColor.copy(0.66f)
@@ -708,10 +758,10 @@ private fun SongMetadataArtistText(
             )
         }
     }
-    if (extensionId == null || artists.isEmpty()) {
-        FadedMarqueeBox {
+    if (extensionId == null || displayArtists.isEmpty()) {
+        FadedMarqueeBox(active = marqueeActive, resetKey = fallbackLabel) {
             Text(
-                text = artistLabel,
+                text = fallbackLabel,
                 color = artistColor,
                 maxLines = 1,
                 softWrap = false,
@@ -719,13 +769,16 @@ private fun SongMetadataArtistText(
         }
         return
     }
-    if (artists.size == 1) {
-        val singleArtist = artists.first()
+    if (displayArtists.size == 1) {
+        val singleArtist = displayArtists.first()
+        val label = fallbackLabel.ifEmpty { singleArtist.name.trim() }
         FadedMarqueeBox(
+            active = marqueeActive,
+            resetKey = label,
             modifier = Modifier.clickable { openArtist(singleArtist) },
         ) {
             Text(
-                text = artistLabel.ifBlank { singleArtist.name },
+                text = label,
                 color = artistColor,
                 maxLines = 1,
                 softWrap = false,
@@ -733,20 +786,20 @@ private fun SongMetadataArtistText(
         }
         return
     }
-    val annotated = remember(artists, artistColor, extensionId) {
+    val annotated = remember(displayArtists, artistColor, extensionId) {
         buildAnnotatedString {
-            artists.forEachIndexed { idx, artist ->
+            displayArtists.forEachIndexed { idx, artist ->
                 if (idx > 0) append(", ")
                 val link = LinkAnnotation.Clickable(
                     tag = "player-artist:${artist.id}:$idx",
                     styles = TextLinkStyles(style = SpanStyle(color = artistColor)),
                     linkInteractionListener = { openArtist(artist) },
                 )
-                withLink(link) { append(artist.name) }
+                withLink(link) { append(artist.name.trim()) }
             }
         }
     }
-    FadedMarqueeBox {
+    FadedMarqueeBox(active = marqueeActive, resetKey = fallbackLabel.ifEmpty { annotated.text }) {
         Text(
             text = annotated,
             color = artistColor,

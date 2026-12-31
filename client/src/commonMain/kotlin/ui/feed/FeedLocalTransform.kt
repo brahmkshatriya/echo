@@ -18,7 +18,6 @@ import dev.brahmkshatriya.echo.models.PartialDate
 import dev.brahmkshatriya.echo.models.Playability
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Track
 
 internal const val LOCAL_FILTER_TYPE_ID = "local:type"
@@ -426,10 +425,14 @@ internal fun normalizedFilterMap(raw: Map<String, List<String>>): Map<String, Li
 private fun flattenMediaItems(items: List<FeedItem>): List<MediaItem> = buildList {
     for (entry in items) {
         when (entry) {
-            is StandardFeedItem.Media -> add(entry.item)
-            is StandardFeedItem.TrackList -> addAll(entry.tracks)
-            is StandardFeedItem.Section -> addAll(entry.items)
-            else -> Unit
+            is FeedItem.Media -> add(entry.item)
+            is FeedItem.TrackList -> addAll(entry.tracks)
+            is FeedItem.Section -> addAll(entry.items)
+            is FeedItem.Categories,
+            is FeedItem.Category,
+            is FeedItem.Header,
+            is FeedItem.Custom,
+            -> Unit
         }
     }
 }
@@ -437,10 +440,14 @@ private fun flattenMediaItems(items: List<FeedItem>): List<MediaItem> = buildLis
 internal fun countFlattenedMedia(items: List<FeedItem>): Int =
     items.sumOf { entry ->
         when (entry) {
-            is StandardFeedItem.TrackList -> entry.tracks.size
-            is StandardFeedItem.Section -> entry.items.size
-            is StandardFeedItem.Categories -> entry.categories.size
-            else -> 1
+            is FeedItem.TrackList -> entry.tracks.size
+            is FeedItem.Section -> entry.items.size
+            is FeedItem.Categories -> entry.categories.size
+            is FeedItem.Media,
+            is FeedItem.Category,
+            is FeedItem.Header,
+            is FeedItem.Custom,
+            -> 1
         }
     }
 
@@ -572,7 +579,7 @@ internal fun transformFeedItems(
     if (localReverse) {
         media = media.reversed()
     }
-    return media.map { StandardFeedItem.Media(it) }
+    return media.map { FeedItem.Media(it) }
 }
 
 private fun matchesLocalFilters(

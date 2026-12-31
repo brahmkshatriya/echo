@@ -37,11 +37,11 @@ import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.ui.components.ExpandableMarkdownText
 import dev.brahmkshatriya.echo.app.ui.components.materialGroup
 import dev.brahmkshatriya.echo.models.Artist
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.MediaList
 import dev.brahmkshatriya.echo.models.Playability
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Track
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_chevron_right
@@ -485,7 +485,7 @@ private fun MutableList<SheetMetadataEntry>.appendMediaMetadata(
 }
 
 private fun MutableList<SheetMetadataEntry>.appendCategoryMetadata(
-    category: StandardFeedItem.Category,
+    category: FeedItem.Category,
 ) {
     add(SheetMetadataEntry("Type", "Category"))
     category.subtitle?.takeIf { it.isNotBlank() }?.let { add(SheetMetadataEntry("Details", it)) }

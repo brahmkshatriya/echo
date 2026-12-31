@@ -11,9 +11,12 @@ import dev.brahmkshatriya.echo.models.AuthResult
 import dev.brahmkshatriya.echo.models.Chapter
 import dev.brahmkshatriya.echo.models.CustomActionSpec
 import dev.brahmkshatriya.echo.models.DeepLinkTarget
-import dev.brahmkshatriya.echo.models.FeedItem
+import dev.brahmkshatriya.echo.models.EchoUiActionResponse
+import dev.brahmkshatriya.echo.models.EchoUiNode
+import dev.brahmkshatriya.echo.models.EchoUiSurface
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FormField
+import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
@@ -35,20 +38,21 @@ internal fun <T : Any> requireDeclared(
     return value
 }
 
-internal class TrackBinding<out F : FeedItem>(
+internal class TrackBinding(
     val loadHandler: suspend (Track) -> Track,
     val streamHandler: (suspend (Track, Streamable) -> StreamMedia)?,
     val chaptersHandler: (suspend (Track) -> List<Chapter>)?,
-    val feed: BoundFeed<Track, F>?,
+    val feed: BoundFeed<Track>?,
 )
 
-internal class TrackRegistrar<F : FeedItem>(
+internal class TrackRegistrar(
+    private val services: EchoServices,
     private val extensionId: String,
-) : TrackFeatureScope<F> {
+) : TrackFeatureScope, EchoServices by services {
     var loadHandler: (suspend (Track) -> Track)? = null
     var streamHandler: (suspend (Track, Streamable) -> StreamMedia)? = null
     var chaptersHandler: (suspend (Track) -> List<Chapter>)? = null
-    var feedBinding: FeedBinding<Track, F>? = null
+    var feedBinding: FeedBinding<Track>? = null
 
     override fun load(loader: suspend (Track) -> Track) {
         loadHandler = loader
@@ -62,29 +66,30 @@ internal class TrackRegistrar<F : FeedItem>(
         chaptersHandler = loader
     }
 
-    override fun feed(block: FeedScope<F>.(track: Track) -> Unit) {
-        feedBinding = FeedBinding(extensionId, "tracks", block)
+    override fun feed(block: FeedScope.(track: Track) -> Unit) {
+        feedBinding = FeedBinding(services, extensionId, "tracks", block)
     }
 
-    fun build(dslErrors: MutableList<String>): TrackBinding<F>? {
+    fun build(dslErrors: MutableList<String>): TrackBinding? {
         val load = requireDeclared(loadHandler, dslErrors, "tracks { ... } requires `load { track -> ... }`")
             ?: return null
         return TrackBinding(load, streamHandler, chaptersHandler, feedBinding)
     }
 }
 
-internal class AlbumBinding<out F : FeedItem>(
+internal class AlbumBinding(
     val loadHandler: suspend (Album) -> Album,
     val tracksHandler: suspend (Album, String?) -> FeedPage<Track>,
-    val feed: BoundFeed<Album, F>?,
+    val feed: BoundFeed<Album>?,
 )
 
-internal class AlbumRegistrar<F : FeedItem>(
+internal class AlbumRegistrar(
+    private val services: EchoServices,
     private val extensionId: String,
-) : AlbumFeatureScope<F> {
+) : AlbumFeatureScope, EchoServices by services {
     var loadHandler: (suspend (Album) -> Album)? = null
     var tracksHandler: (suspend (Album, String?) -> FeedPage<Track>)? = null
-    var feedBinding: FeedBinding<Album, F>? = null
+    var feedBinding: FeedBinding<Album>? = null
 
     override fun load(loader: suspend (Album) -> Album) {
         loadHandler = loader
@@ -94,11 +99,11 @@ internal class AlbumRegistrar<F : FeedItem>(
         tracksHandler = loader
     }
 
-    override fun feed(block: FeedScope<F>.(album: Album) -> Unit) {
-        feedBinding = FeedBinding(extensionId, "albums", block)
+    override fun feed(block: FeedScope.(album: Album) -> Unit) {
+        feedBinding = FeedBinding(services, extensionId, "albums", block)
     }
 
-    fun build(dslErrors: MutableList<String>): AlbumBinding<F>? {
+    fun build(dslErrors: MutableList<String>): AlbumBinding? {
         val load = requireDeclared(loadHandler, dslErrors, "albums { ... } requires `load { album -> ... }`")
         val tracks = requireDeclared(tracksHandler, dslErrors, "albums { ... } requires `tracks { album, cursor -> ... }`")
         if (load == null || tracks == null) return null
@@ -106,26 +111,27 @@ internal class AlbumRegistrar<F : FeedItem>(
     }
 }
 
-internal class ArtistBinding<out F : FeedItem>(
+internal class ArtistBinding(
     val loadHandler: suspend (Artist) -> Artist,
-    val feed: BoundFeed<Artist, F>,
+    val feed: BoundFeed<Artist>,
 )
 
-internal class ArtistRegistrar<F : FeedItem>(
+internal class ArtistRegistrar(
+    private val services: EchoServices,
     private val extensionId: String,
-) : ArtistFeatureScope<F> {
+) : ArtistFeatureScope, EchoServices by services {
     var loadHandler: (suspend (Artist) -> Artist)? = null
-    var feedBinding: FeedBinding<Artist, F>? = null
+    var feedBinding: FeedBinding<Artist>? = null
 
     override fun load(loader: suspend (Artist) -> Artist) {
         loadHandler = loader
     }
 
-    override fun feed(block: FeedScope<F>.(artist: Artist) -> Unit) {
-        feedBinding = FeedBinding(extensionId, "artists", block)
+    override fun feed(block: FeedScope.(artist: Artist) -> Unit) {
+        feedBinding = FeedBinding(services, extensionId, "artists", block)
     }
 
-    fun build(dslErrors: MutableList<String>): ArtistBinding<F>? {
+    fun build(dslErrors: MutableList<String>): ArtistBinding? {
         val load = requireDeclared(loadHandler, dslErrors, "artists { ... } requires `load { artist -> ... }`")
         val feed = requireDeclared(
             feedBinding,
@@ -137,7 +143,9 @@ internal class ArtistRegistrar<F : FeedItem>(
     }
 }
 
-internal class PlaylistEditRegistrar : PlaylistEditScope {
+internal class PlaylistEditRegistrar(
+    private val services: EchoServices,
+) : PlaylistEditScope, EchoServices by services {
     var editablePlaylistsHandler: (suspend (Track?) -> List<Pair<Playlist, Boolean>>)? = null
     var createHandler: (suspend (String, String?) -> Playlist)? = null
     var deleteHandler: (suspend (Playlist) -> Unit)? = null
@@ -201,19 +209,20 @@ internal class PlaylistEditRegistrar : PlaylistEditScope {
     }
 }
 
-internal class PlaylistBinding<out F : FeedItem>(
+internal class PlaylistBinding(
     val loadHandler: suspend (Playlist) -> Playlist,
     val tracksHandler: suspend (Playlist, String?) -> FeedPage<Track>,
-    val feed: BoundFeed<Playlist, F>?,
+    val feed: BoundFeed<Playlist>?,
     val editRegistrar: PlaylistEditRegistrar?,
 )
 
-internal class PlaylistRegistrar<F : FeedItem>(
+internal class PlaylistRegistrar(
+    private val services: EchoServices,
     private val extensionId: String,
-) : PlaylistFeatureScope<F> {
+) : PlaylistFeatureScope, EchoServices by services {
     var loadHandler: (suspend (Playlist) -> Playlist)? = null
     var tracksHandler: (suspend (Playlist, String?) -> FeedPage<Track>)? = null
-    var feedBinding: FeedBinding<Playlist, F>? = null
+    var feedBinding: FeedBinding<Playlist>? = null
     var editRegistrar: PlaylistEditRegistrar? = null
 
     override fun load(loader: suspend (Playlist) -> Playlist) {
@@ -224,16 +233,16 @@ internal class PlaylistRegistrar<F : FeedItem>(
         tracksHandler = loader
     }
 
-    override fun feed(block: FeedScope<F>.(playlist: Playlist) -> Unit) {
-        feedBinding = FeedBinding(extensionId, "playlists", block)
+    override fun feed(block: FeedScope.(playlist: Playlist) -> Unit) {
+        feedBinding = FeedBinding(services, extensionId, "playlists", block)
     }
 
     override fun editing(block: PlaylistEditScope.() -> Unit) {
-        val target = editRegistrar ?: PlaylistEditRegistrar().also { editRegistrar = it }
+        val target = editRegistrar ?: PlaylistEditRegistrar(services).also { editRegistrar = it }
         target.apply(block)
     }
 
-    fun build(dslErrors: MutableList<String>): PlaylistBinding<F>? {
+    fun build(dslErrors: MutableList<String>): PlaylistBinding? {
         val load = requireDeclared(loadHandler, dslErrors, "playlists { ... } requires `load { playlist -> ... }`")
         val tracks = requireDeclared(tracksHandler, dslErrors, "playlists { ... } requires `tracks { playlist, cursor -> ... }`")
         if (load == null || tracks == null) return null
@@ -246,7 +255,9 @@ internal class RadioBinding(
     val tracksHandler: suspend (Radio, String?) -> FeedPage<Track>,
 )
 
-internal class RadioRegistrar : RadioFeatureScope {
+internal class RadioRegistrar(
+    private val services: EchoServices,
+) : RadioFeatureScope, EchoServices by services {
     var fromHandler: (suspend (Actionable, Actionable?) -> Radio)? = null
     var tracksHandler: (suspend (Radio, String?) -> FeedPage<Track>)? = null
 
@@ -266,7 +277,9 @@ internal class RadioRegistrar : RadioFeatureScope {
     }
 }
 
-internal open class ToggleActionRegistrar : ToggleActionScope {
+internal open class ToggleActionRegistrar(
+    private val services: EchoServices,
+) : ToggleActionScope, EchoServices by services {
     var checkHandler: (suspend (Actionable) -> Boolean)? = null
     var setHandler: (suspend (Actionable, Boolean) -> Unit)? = null
 
@@ -279,7 +292,9 @@ internal open class ToggleActionRegistrar : ToggleActionScope {
     }
 }
 
-internal class FollowActionRegistrar : ToggleActionRegistrar(), FollowActionScope {
+internal class FollowActionRegistrar(
+    services: EchoServices,
+) : ToggleActionRegistrar(services), FollowActionScope {
     var countHandler: (suspend (Actionable) -> Long?)? = null
 
     override fun count(resolver: suspend (Actionable) -> Long?) {
@@ -288,8 +303,9 @@ internal class FollowActionRegistrar : ToggleActionRegistrar(), FollowActionScop
 }
 
 internal class ActionsRegistrar(
+    private val services: EchoServices,
     private val dslErrors: MutableList<String>,
-) : ActionsFeatureScope {
+) : ActionsFeatureScope, EchoServices by services {
     var like: ToggleActionRegistrar? = null
     var save: ToggleActionRegistrar? = null
     var follow: FollowActionRegistrar? = null
@@ -314,19 +330,19 @@ internal class ActionsRegistrar(
     }
 
     override fun like(block: ToggleActionScope.() -> Unit) {
-        like = registerToggle("like", "liked", ToggleActionRegistrar(), block)
+        like = registerToggle("like", "liked", ToggleActionRegistrar(services), block)
     }
 
     override fun save(block: ToggleActionScope.() -> Unit) {
-        save = registerToggle("save", "saved", ToggleActionRegistrar(), block)
+        save = registerToggle("save", "saved", ToggleActionRegistrar(services), block)
     }
 
     override fun follow(block: FollowActionScope.() -> Unit) {
-        follow = registerToggle("follow", "following", FollowActionRegistrar(), block)
+        follow = registerToggle("follow", "following", FollowActionRegistrar(services), block)
     }
 
     override fun hide(block: ToggleActionScope.() -> Unit) {
-        hide = registerToggle("hide", "hidden", ToggleActionRegistrar(), block)
+        hide = registerToggle("hide", "hidden", ToggleActionRegistrar(services), block)
     }
 
     override fun share(resolver: suspend (Actionable) -> String) {
@@ -348,7 +364,9 @@ internal class ActionsRegistrar(
     }
 }
 
-private class WebLoginRegistrar : WebLoginScope {
+private class WebLoginRegistrar(
+    private val services: EchoServices,
+) : WebLoginScope, EchoServices by services {
     override var headers: Map<String, String> = emptyMap()
     override var userAgent: String? = null
     override var profile: WebProfile = WebProfile.Ephemeral
@@ -364,7 +382,9 @@ private class WebLoginRegistrar : WebLoginScope {
     }
 }
 
-private class FormLoginRegistrar : FormLoginScope {
+private class FormLoginRegistrar(
+    private val services: EchoServices,
+) : FormLoginScope, EchoServices by services {
     private val mutableFields = mutableListOf<FormField>()
     override var fields: List<FormField>
         get() = mutableFields.toList()
@@ -390,13 +410,69 @@ private class FormLoginRegistrar : FormLoginScope {
     }
 }
 
-private class OAuthLoginRegistrar : OAuthLoginScope {
-    override var scopes: List<String> = emptyList()
-    override var pkce: Boolean = true
-    var callbackHandler: (suspend (callbackUrl: String, code: String?) -> AuthResult)? = null
+private class CustomLoginStepRegistrar(
+    private val services: EchoServices,
+) : CustomLoginStepScope, EchoServices by services {
+    var renderBlock: (suspend EchoUiRenderScope.() -> Unit)? = null
+    var actionHandler: (suspend (String, String?, Map<String, String>) -> EchoUiActionResponse)? = null
 
-    override fun onCallback(handler: suspend (callbackUrl: String, code: String?) -> AuthResult) {
-        callbackHandler = handler
+    override fun render(block: suspend EchoUiRenderScope.() -> Unit) {
+        renderBlock = block
+    }
+
+    override fun onAction(
+        handler: suspend (actionId: String, payload: String?, values: Map<String, String>) -> EchoUiActionResponse,
+    ) {
+        actionHandler = handler
+    }
+}
+
+internal class RegisteredAuthStep(
+    val render: suspend EchoUiRenderScope.() -> Unit,
+    val actionHandler: (suspend (String, String?, Map<String, String>) -> EchoUiActionResponse)?,
+)
+
+private class CustomLoginRegistrar(
+    private val services: EchoServices,
+    private val methodId: String,
+    private val dslErrors: MutableList<String>,
+) : CustomLoginScope, EchoServices by services {
+    var renderBlock: (suspend EchoUiRenderScope.() -> Unit)? = null
+    var actionHandler: (suspend (String, String?, Map<String, String>) -> EchoUiActionResponse)? = null
+    var stepActionHandler: (suspend (String?, String, String?, Map<String, String>) -> EchoUiActionResponse)? = null
+    val steps = linkedMapOf<String, RegisteredAuthStep>()
+
+    override fun render(block: suspend EchoUiRenderScope.() -> Unit) {
+        renderBlock = block
+    }
+
+    override fun onAction(
+        handler: suspend (actionId: String, payload: String?, values: Map<String, String>) -> EchoUiActionResponse,
+    ) {
+        actionHandler = handler
+        stepActionHandler = null
+    }
+
+    override fun onAction(
+        handler: suspend (step: String?, actionId: String, payload: String?, values: Map<String, String>) -> EchoUiActionResponse,
+    ) {
+        stepActionHandler = handler
+        actionHandler = null
+    }
+
+    override fun step(id: String, block: CustomLoginStepScope.() -> Unit) {
+        val clean = id.trim()
+        if (clean.isEmpty()) {
+            dslErrors += "auth { customLogin(\"$methodId\") { step(...) } } requires a non-blank `id`"
+            return
+        }
+        val stepReg = CustomLoginStepRegistrar(services).apply(block)
+        val stepRender = requireDeclared(
+            value = stepReg.renderBlock,
+            dslErrors = dslErrors,
+            errorMessage = "auth { customLogin(\"$methodId\") { step(\"$clean\") { ... } } } requires `render { ... }`",
+        ) ?: return
+        steps[clean] = RegisteredAuthStep(stepRender, stepReg.actionHandler)
     }
 }
 
@@ -413,16 +489,53 @@ internal sealed interface RegisteredAuthMethod {
         val handler: suspend (Map<String, String>) -> AuthResult,
     ) : RegisteredAuthMethod
 
-    class OAuth(
-        override val spec: AuthMethodSpec.OAuthLogin,
-        val handler: suspend (String, String?) -> AuthResult,
-    ) : RegisteredAuthMethod
+    class Custom(
+        override val spec: AuthMethodSpec.Custom,
+        private val services: EchoServices,
+        val render: suspend EchoUiRenderScope.() -> Unit,
+        val actionHandler: (suspend (String, String?, Map<String, String>) -> EchoUiActionResponse)?,
+        val stepActionHandler: (suspend (String?, String, String?, Map<String, String>) -> EchoUiActionResponse)?,
+        val steps: Map<String, RegisteredAuthStep>,
+    ) : RegisteredAuthMethod {
+        suspend fun renderSurface(
+            surfaceId: String,
+            step: String?,
+            payload: String?,
+        ): EchoUiSurface? {
+            val block = if (step != null) steps[step]?.render ?: render else render
+            val scope = EchoUiRenderScope(services = services, step = step, payload = payload)
+            scope.apply { block(this) }
+            val children = scope.buildChildren()
+            if (children.isEmpty()) return null
+            val root = if (children.size == 1) children.single() else EchoUiNode.Column(children)
+            return EchoUiSurface(
+                surfaceId = surfaceId,
+                title = spec.label,
+                root = root,
+            )
+        }
+
+        suspend fun invokeAction(
+            step: String?,
+            actionId: String,
+            payload: String?,
+            values: Map<String, String>,
+        ): EchoUiActionResponse {
+            if (step != null) {
+                steps[step]?.actionHandler?.let { return it(actionId, payload, values) }
+            }
+            stepActionHandler?.let { return it(step, actionId, payload, values) }
+            actionHandler?.let { return it(actionId, payload, values) }
+            return EchoUiActionResponse(refresh = false)
+        }
+    }
 }
 
 internal class AuthRegistrar(
+    private val services: EchoServices,
     private val dslErrors: MutableList<String>,
-) : AuthFeatureScope {
-    val accountChangedListeners = mutableListOf<suspend (Account?) -> Unit>()
+) : AuthFeatureScope, EchoServices by services {
+    val accountChangedListeners = mutableListOf<suspend (Account?, Map<String, String>) -> Unit>()
     val methods = linkedMapOf<String, RegisteredAuthMethod>()
 
     private fun requireNonBlank(methodName: String, id: String, paramName: String, value: String) {
@@ -431,7 +544,7 @@ internal class AuthRegistrar(
         }
     }
 
-    override fun onAccountChanged(listener: suspend (Account?) -> Unit) {
+    override fun onAccountChanged(listener: suspend (account: Account?, secrets: Map<String, String>) -> Unit) {
         accountChangedListeners += listener
     }
 
@@ -444,7 +557,7 @@ internal class AuthRegistrar(
         requireNonBlank("webLogin", id, "id", id)
         requireNonBlank("webLogin", id, "label", label)
         requireNonBlank("webLogin", id, "initialUrl", initialUrl)
-        val reg = WebLoginRegistrar().apply(block)
+        val reg = WebLoginRegistrar(services).apply(block)
         val handler = requireDeclared(
             value = reg.completeHandler,
             dslErrors = dslErrors,
@@ -477,7 +590,7 @@ internal class AuthRegistrar(
     ) {
         requireNonBlank("formLogin", id, "id", id)
         requireNonBlank("formLogin", id, "label", label)
-        val reg = FormLoginRegistrar().apply(block)
+        val reg = FormLoginRegistrar(services).apply(block)
         val handler = requireDeclared(
             value = reg.submitHandler,
             dslErrors = dslErrors,
@@ -488,42 +601,36 @@ internal class AuthRegistrar(
         methods[id] = RegisteredAuthMethod.Form(spec, handler)
     }
 
-    override fun oauthLogin(
+    override fun customLogin(
         id: String,
         label: String,
-        authorizeUrl: String,
-        redirectUri: String,
-        clientId: String,
-        block: OAuthLoginScope.() -> Unit,
+        block: CustomLoginScope.() -> Unit,
     ) {
-        requireNonBlank("oauthLogin", id, "id", id)
-        requireNonBlank("oauthLogin", id, "label", label)
-        requireNonBlank("oauthLogin", id, "authorizeUrl", authorizeUrl)
-        requireNonBlank("oauthLogin", id, "redirectUri", redirectUri)
-        requireNonBlank("oauthLogin", id, "clientId", clientId)
-        val reg = OAuthLoginRegistrar().apply(block)
-        val handler = requireDeclared(
-            value = reg.callbackHandler,
+        requireNonBlank("customLogin", id, "id", id)
+        requireNonBlank("customLogin", id, "label", label)
+        val reg = CustomLoginRegistrar(services, id, dslErrors).apply(block)
+        val render = requireDeclared(
+            value = reg.renderBlock,
             dslErrors = dslErrors,
-            errorMessage = "auth { oauthLogin(\"$id\") { ... } } requires `onCallback { callbackUrl, code -> ... }`",
-        ) ?: return
-        if (id.isBlank() || label.isBlank()) return
-        val spec = AuthMethodSpec.OAuthLogin(
-            id = id,
-            label = label,
-            authorizeUrl = authorizeUrl,
-            redirectUri = redirectUri,
-            clientId = clientId,
-            scopes = reg.scopes,
-            pkce = reg.pkce,
+            errorMessage = "auth { customLogin(\"$id\") { ... } } requires `render { ... }`",
         )
-        methods[id] = RegisteredAuthMethod.OAuth(spec, handler)
+        if (render == null || id.isBlank() || label.isBlank()) return
+        val spec = AuthMethodSpec.Custom(id = id, label = label)
+        methods[id] = RegisteredAuthMethod.Custom(
+            spec = spec,
+            services = services,
+            render = render,
+            actionHandler = reg.actionHandler,
+            stepActionHandler = reg.stepActionHandler,
+            steps = reg.steps.toMap(),
+        )
     }
 }
 
 internal class LyricsRegistrar(
+    private val services: EchoServices,
     private val dslErrors: MutableList<String>,
-) : LyricsFeatureScope {
+) : LyricsFeatureScope, EchoServices by services {
     var forTrackHandler: (suspend (Track, String?) -> FeedPage<Lyrics>)? = null
     var searchHandler: (suspend (String, String?) -> FeedPage<Lyrics>)? = null
     var loadHandler: (suspend (Lyrics) -> Lyrics)? = null
@@ -547,7 +654,9 @@ internal class LyricsRegistrar(
     }
 }
 
-private class TrackerMarkRegistrar : TrackerMarkScope {
+private class TrackerMarkRegistrar(
+    private val services: EchoServices,
+) : TrackerMarkScope, EchoServices by services {
     var thresholdHandler: (suspend (TrackPlaybackDetails) -> Long)? = null
     var markHandler: (suspend (TrackPlaybackDetails) -> Unit)? = null
 
@@ -561,8 +670,9 @@ private class TrackerMarkRegistrar : TrackerMarkScope {
 }
 
 internal class TrackerRegistrar(
+    private val services: EchoServices,
     private val dslErrors: MutableList<String>,
-) : TrackerFeatureScope {
+) : TrackerFeatureScope, EchoServices by services {
     override var scope: TrackerScope = TrackerScope.OwnExtension
     var trackChangedHandler: (suspend (TrackPlaybackDetails?) -> Unit)? = null
     var playingChangedHandler: (suspend (TrackPlaybackDetails?, Boolean) -> Unit)? = null
@@ -604,7 +714,7 @@ internal class TrackerRegistrar(
 
     override fun mark(block: TrackerMarkScope.() -> Unit) {
         markDeclared = true
-        val reg = TrackerMarkRegistrar().apply(block)
+        val reg = TrackerMarkRegistrar(services).apply(block)
         if (reg.thresholdHandler == null) {
             dslErrors += "tracker { mark { ... } } requires `thresholdMs { details -> ... }`"
         }
@@ -623,8 +733,9 @@ internal class TrackerRegistrar(
 }
 
 internal class LinksRegistrar(
+    private val services: EchoServices,
     private val dslErrors: MutableList<String>,
-) : LinksFeatureScope {
+) : LinksFeatureScope, EchoServices by services {
     var resolver: (suspend (String) -> DeepLinkTarget?)? = null
 
     override fun resolve(resolver: suspend (url: String) -> DeepLinkTarget?) {
@@ -634,6 +745,23 @@ internal class LinksRegistrar(
     fun validate() {
         if (resolver == null) {
             dslErrors += "links { ... } requires `resolve { url -> ... }`"
+        }
+    }
+}
+
+internal class ImagesRegistrar(
+    private val services: EchoServices,
+    private val dslErrors: MutableList<String>,
+) : ImagesFeatureScope, EchoServices by services {
+    var loader: (suspend (String) -> ImageSource?)? = null
+
+    override fun load(loader: suspend (id: String) -> ImageSource?) {
+        this.loader = loader
+    }
+
+    fun validate() {
+        if (loader == null) {
+            dslErrors += "images { ... } requires `load { id -> ... }`"
         }
     }
 }

@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -104,13 +103,6 @@ val LocalPaneTransitionTargetWidthPx = compositionLocalOf { 0 }
  * Provided as a lambda so animating chrome padding does not recompose the navigation host.
  */
 val LocalMultiPaneSettledWidthDeltaPx = compositionLocalOf { { 0 } }
-
-/** Non-snapshot flag so ambient shaders can pause during multi-pane transitions without recomposing. */
-internal class MultiPaneAnimationTracker {
-    var isAnimating: Boolean = false
-}
-
-internal val LocalMultiPaneAnimationTracker = staticCompositionLocalOf<MultiPaneAnimationTracker?> { null }
 
 /**
  * Filters a [WindowInsets] to only the edges exposed on the screen perimeter for [paneInfo].

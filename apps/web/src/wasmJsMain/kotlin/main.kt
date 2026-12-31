@@ -15,11 +15,11 @@ import dev.brahmkshatriya.echo.app.platform.WindowAttentionRequester
 import dev.brahmkshatriya.echo.app.platform.createPlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.installFatalCrashHandler
 import dev.brahmkshatriya.echo.app.ui.App
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
+import dev.brahmkshatriya.echo.app.ui.LocalAppActivityStatus
 import dev.brahmkshatriya.echo.app.ui.LocalPlaybackComponent
 import dev.brahmkshatriya.echo.app.ui.shortcuts.EchoShortcutController
 import dev.brahmkshatriya.echo.app.ui.shortcuts.LocalEchoShortcutController
-import dev.brahmkshatriya.echo.extensions.kmplayer.kmplayerBuiltInExtension
-import dev.brahmkshatriya.echo.offline.offlineBuiltInExtension
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,18 +62,16 @@ fun main() {
     installFatalCrashHandler()
     val runtime = EchoAppRuntime.create(
         playback = createPlaybackComponent(),
-        builtInExtensions = listOf(
-            kmplayerBuiltInExtension(),
-            offlineBuiltInExtension(),
-        ),
         dispatcher = Dispatchers.Main.immediate,
         uiDispatcher = Dispatchers.Main.immediate,
     )
+    val activityStatus = AppActivityStatusController()
     registerWebLaunchQueueConsumer(
         scope = runtime.playback.session.scope,
         extensions = runtime.extensions,
         playbackBridge = runtime.playbackBridge,
         session = runtime.playback.session,
+        activityStatus = activityStatus,
     )
     ComposeViewport {
         val shortcutController = remember {
@@ -117,6 +115,7 @@ fun main() {
             LocalWindowFullscreenControl provides rememberBrowserFullscreenControl(),
             LocalWindowAttentionRequester provides attentionRequester,
             LocalEchoShortcutController provides shortcutController,
+            LocalAppActivityStatus provides activityStatus,
         ) {
             App()
         }

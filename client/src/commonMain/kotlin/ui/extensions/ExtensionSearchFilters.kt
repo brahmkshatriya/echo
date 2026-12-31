@@ -11,7 +11,6 @@ import dev.brahmkshatriya.echo.app.extensions.hasPlayerCapabilities
 import dev.brahmkshatriya.echo.app.extensions.hasTrackerCapabilities
 import dev.brahmkshatriya.echo.host.EchoAvailableUpdate
 import dev.brahmkshatriya.echo.manifest.EchoAdultContent
-import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import dev.brahmkshatriya.echo.models.Capability
 
 enum class ExtensionFilterCategory(
@@ -29,10 +28,10 @@ enum class ExtensionFilterCategory(
         syntaxPrefix = "is:",
         description = "Where the extension package was loaded from",
     ),
-    RuntimeAndType(
-        title = "Runtime & type",
+    Type(
+        title = "Type",
         syntaxPrefix = "is:",
-        description = "Execution tier and primary extension role",
+        description = "Primary extension role",
     ),
     Status(
         title = "Status",
@@ -81,12 +80,6 @@ enum class ExtensionSortOption(
         queryKey = "source",
         defaultAscending = true,
     ),
-    Runtime(
-        label = "Runtime",
-        description = "Grouped by Wasm and Native",
-        queryKey = "runtime",
-        defaultAscending = true,
-    ),
     Status(
         label = "Status",
         description = "Loaded extensions first",
@@ -106,7 +99,6 @@ enum class ExtensionSortOption(
         Name -> if (ascending) "A → Z" else "Z → A"
         Updates -> if (ascending) "Updates first" else "Up to date first"
         Source -> if (ascending) "Built-in → File" else "File → Built-in"
-        Runtime -> if (ascending) "Wasm → Native" else "Native → Wasm"
         Status -> if (ascending) "Loaded first" else "Errors first"
         Capabilities -> if (ascending) "Fewest first" else "Most first"
     }
@@ -212,14 +204,6 @@ private val ActionCapabilitySet = setOf(
     Capability.CustomActions,
 )
 
-private val CustomUiCapabilitySet = setOf(
-    Capability.ComposeFeed,
-    Capability.CustomScreens,
-    Capability.CustomSettingsUi,
-    Capability.CustomAuthUi,
-    Capability.PlayerUiOverlay,
-)
-
 private val CapabilityByNormalizedName: Map<String, Capability> =
     Capability.entries.associateBy { normalizeFilterKey(it.name) }
 
@@ -228,7 +212,6 @@ private val KnownFilterPrefixes = setOf(
     "has",
     "source",
     "type",
-    "runtime",
     "status",
     "tag",
     "author",
@@ -333,7 +316,7 @@ object ExtensionFilterCatalog {
             key = "is",
             value = "file",
             label = "File",
-            description = "Imported from a package archive (.ewasm, .eapk, .eso, etc.)",
+            description = "Imported from a .ewasm package archive",
             category = ExtensionFilterCategory.InstallSource,
             exclusiveGroup = "source",
             quickChip = true,
@@ -342,38 +325,13 @@ object ExtensionFilterCatalog {
             predicate = { _, ext -> ext.source == ExtensionInstallSource.File },
         ),
 
-        // Runtime & type
-        ExtensionFilterSpec(
-            key = "is",
-            value = "wasm",
-            label = "Wasm",
-            description = "Sandboxed cross-platform Kotlin/Wasm extension (.ewasm)",
-            category = ExtensionFilterCategory.RuntimeAndType,
-            exclusiveGroup = "runtime",
-            quickChip = true,
-            acceptedPrefixes = setOf("is", "type", "runtime"),
-            aliases = setOf("ewasm", "sandboxed"),
-            predicate = { _, ext -> ext.runtime == EchoRuntimeKind.Wasm },
-            availablePredicate = { _, ext -> ext.runtime == EchoRuntimeKind.Wasm },
-        ),
-        ExtensionFilterSpec(
-            key = "is",
-            value = "native",
-            label = "Native",
-            description = "Platform-native extension compiled for this host",
-            category = ExtensionFilterCategory.RuntimeAndType,
-            exclusiveGroup = "runtime",
-            quickChip = true,
-            acceptedPrefixes = setOf("is", "type", "runtime"),
-            predicate = { _, ext -> ext.runtime == EchoRuntimeKind.Native },
-            availablePredicate = { _, ext -> ext.runtime == EchoRuntimeKind.Native },
-        ),
+        // Type
         ExtensionFilterSpec(
             key = "is",
             value = "content",
             label = "Content",
             description = "Music or catalog source (Home, Library, Search, or Tracks)",
-            category = ExtensionFilterCategory.RuntimeAndType,
+            category = ExtensionFilterCategory.Type,
             quickChip = true,
             acceptedPrefixes = setOf("is", "type"),
             aliases = setOf("music", "catalog", "source"),
@@ -385,7 +343,7 @@ object ExtensionFilterCatalog {
             value = "lyrics",
             label = "Lyrics",
             description = "Supplies track lyrics or lyrics search",
-            category = ExtensionFilterCategory.RuntimeAndType,
+            category = ExtensionFilterCategory.Type,
             quickChip = true,
             acceptedPrefixes = setOf("is", "type"),
             predicate = { _, ext -> ext.capabilities.hasLyricsCapabilities() },
@@ -396,7 +354,7 @@ object ExtensionFilterCatalog {
             value = "tracker",
             label = "Tracker",
             description = "Tracks playback activity or scrobbles plays",
-            category = ExtensionFilterCategory.RuntimeAndType,
+            category = ExtensionFilterCategory.Type,
             quickChip = true,
             acceptedPrefixes = setOf("is", "type"),
             aliases = setOf("scrobbler"),
@@ -407,8 +365,8 @@ object ExtensionFilterCatalog {
             key = "is",
             value = "player",
             label = "Player",
-            description = "Provides a playback engine or custom player overlay",
-            category = ExtensionFilterCategory.RuntimeAndType,
+            description = "Provides a playback engine",
+            category = ExtensionFilterCategory.Type,
             quickChip = true,
             acceptedPrefixes = setOf("is", "type"),
             aliases = setOf("engine"),
@@ -454,7 +412,7 @@ object ExtensionFilterCatalog {
             key = "is",
             value = "error",
             label = "Error",
-            description = "Failed to load or ABI incompatible",
+            description = "Failed to load",
             category = ExtensionFilterCategory.Status,
             exclusiveGroup = "load-state",
             quickChip = true,
@@ -700,7 +658,7 @@ object ExtensionFilterCatalog {
             key = "has",
             value = "auth",
             label = "Auth / Login",
-            description = "Supports account sign-in (WebView, OAuth, or form)",
+            description = "Supports account sign-in (WebView, form, or interactive UI)",
             category = ExtensionFilterCategory.Capabilities,
             quickChip = true,
             aliases = setOf("login", "account", "accounts"),
@@ -714,12 +672,8 @@ object ExtensionFilterCatalog {
             description = "Exposes configurable preferences",
             category = ExtensionFilterCategory.Capabilities,
             quickChip = false,
-            aliases = setOf("custom-settings", "customsettingsui"),
-            predicate = { _, ext ->
-                ext.settingsSchema.isNotEmpty() ||
-                    Capability.CustomSettingsUi in ext.capabilities
-            },
-            availablePredicate = { _, ext -> Capability.CustomSettingsUi in ext.capabilities },
+            aliases = setOf("declarative-settings", "custom-settings"),
+            predicate = { _, ext -> ext.settingsSchema.isNotEmpty() },
         ),
         ExtensionFilterSpec(
             key = "has",
@@ -738,35 +692,24 @@ object ExtensionFilterCatalog {
         ExtensionFilterSpec(
             key = "has",
             value = "events",
-            label = "Event stream",
-            description = "Emits real-time extension events",
+            label = "Background events",
+            description = "Keeps extension active in background for live events",
             category = ExtensionFilterCategory.Capabilities,
             quickChip = false,
-            aliases = setOf("event-stream", "eventstream"),
-            predicate = { _, ext -> Capability.EventStream in ext.capabilities },
-            availablePredicate = { _, ext -> Capability.EventStream in ext.capabilities },
+            aliases = setOf("background-events", "backgroundevents", "event-stream", "eventstream"),
+            predicate = { _, ext -> Capability.BackgroundEvents in ext.capabilities },
+            availablePredicate = { _, ext -> Capability.BackgroundEvents in ext.capabilities },
         ),
         ExtensionFilterSpec(
             key = "has",
             value = "player",
             label = "Player engine",
-            description = "Provides a native audio player engine",
+            description = "Provides a playback engine",
             category = ExtensionFilterCategory.Capabilities,
             quickChip = false,
             aliases = setOf("player-engine", "playerengine"),
             predicate = { _, ext -> Capability.PlayerEngine in ext.capabilities },
             availablePredicate = { _, ext -> Capability.PlayerEngine in ext.capabilities },
-        ),
-        ExtensionFilterSpec(
-            key = "has",
-            value = "custom-ui",
-            label = "Custom UI",
-            description = "Provides native Compose feeds, screens, or overlays",
-            category = ExtensionFilterCategory.Capabilities,
-            quickChip = false,
-            aliases = setOf("customui", "compose", "compose-feed", "custom-screens"),
-            predicate = { _, ext -> ext.capabilities.any { it in CustomUiCapabilitySet } },
-            availablePredicate = { _, ext -> ext.capabilities.any { it in CustomUiCapabilitySet } },
         ),
     )
 
@@ -847,7 +790,6 @@ private fun parseSortValue(rawValue: String): Pair<ExtensionSortOption, Boolean>
         "name", "alpha", "alphabetical", "title" -> ExtensionSortOption.Name
         "update", "updates", "outdated" -> ExtensionSortOption.Updates
         "source", "origin" -> ExtensionSortOption.Source
-        "runtime", "type" -> ExtensionSortOption.Runtime
         "status", "state" -> ExtensionSortOption.Status
         "cap", "caps", "capability", "capabilities" -> ExtensionSortOption.Capabilities
         else -> return null
@@ -1137,20 +1079,17 @@ fun matchesAvailableExtensionQuery(
 sealed interface ExtensionSearchResult {
     val key: String
     val name: String
-    val runtime: EchoRuntimeKind
     val capabilities: Set<Capability>
 
     data class Installed(val extension: ManagedExtension) : ExtensionSearchResult {
         override val key: String get() = "search-ext-installed-${extension.id}"
         override val name: String get() = extension.name
-        override val runtime: EchoRuntimeKind get() = extension.runtime
         override val capabilities: Set<Capability> get() = extension.capabilities
     }
 
     data class NotInstalled(val extension: AvailableExtension) : ExtensionSearchResult {
         override val key: String get() = "search-ext-available-${extension.id}"
         override val name: String get() = extension.name
-        override val runtime: EchoRuntimeKind get() = extension.runtime
         override val capabilities: Set<Capability> get() = extension.capabilities
     }
 }
@@ -1209,7 +1148,6 @@ fun filterAndSortSearchResults(
                     0
                 }
             }
-            ExtensionSortOption.Runtime -> a.runtime.ordinal.compareTo(b.runtime.ordinal)
             ExtensionSortOption.Status -> {
                 fun statusRank(result: ExtensionSearchResult): Int = when (result) {
                     is ExtensionSearchResult.Installed -> extensionStatusRank(result.extension)

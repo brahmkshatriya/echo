@@ -400,6 +400,11 @@ private data class Role(
 
 // Tuning points for the three artwork-derived color roles. Contrast targets
 // guide candidate selection; the tertiary foreground minimum is mandatory.
+private const val DARK_PRIMARY_CONTAINER_MAX_CHROMA = 0.095
+private const val DARK_PRIMARY_MIN_CONTRAST = 4.0
+private const val DARK_PRIMARY_MAX_TONE = 0.93
+private const val DARK_AUX_CONTAINER_MAX_TONE = 0.40
+private const val LIGHT_AUX_CONTAINER_MIN_TONE = 0.72
 private const val LIGHT_PRIMARY_CONTAINER_MAX_CHROMA = 0.105
 private const val LIGHT_PRIMARY_TARGET_CONTRAST = 5.2
 private const val LIGHT_PRIMARY_MIN_CONTRAST = 4.5
@@ -432,37 +437,118 @@ private fun primaryContainerForeground(container: Color, hue: Lab, dark: Boolean
         chromaScale = PRIMARY_CONTAINER_FOREGROUND_CHROMA_SCALE,
     )
 
-internal fun ColorScheme.withPlayerPrimaryContainer(dark: Boolean): ColorScheme {
-    val hue = primaryContainer.toLab()
-    val container =
-        if (dark) hue.tone(primaryContainerTone(true)).toColor()
-        else {
-            val capped =
-                if (hue.chroma < 0.012) hue
-                else hue.withHueOffset(0.0, hue.chroma.coerceAtMost(LIGHT_PRIMARY_CONTAINER_MAX_CHROMA))
-            capped.tone(primaryContainerTone(false)).toColor()
+private fun Lab.cappedContainerChroma(dark: Boolean): Lab {
+    if (chroma < 0.012) return this
+    val limit = if (dark) DARK_PRIMARY_CONTAINER_MAX_CHROMA else LIGHT_PRIMARY_CONTAINER_MAX_CHROMA
+    return withHueOffset(0.0, chroma.coerceAtMost(limit))
+}
+
+private fun darkPrimaryDistinctFromContainer(
+    source: Lab,
+    container: Color,
+): Color {
+    // Brighten the dark-mode primary and push it further from the container.
+    val vivid = source.withHueOffset(0.0, source.chroma * 1.18)
+    var best = vivid.tone(0.84).toColor()
+    var bestScore = Double.MAX_VALUE
+    for (step in 0..76) {
+        val tone = 0.60 + step * 0.005
+        val candidate = vivid.tone(tone).toColor()
+        val contrast = candidate.contrastWith(container)
+        val penalty =
+            when {
+                contrast < 3.0 -> (3.0 - contrast) * 8.0
+                contrast > 7.0 -> (contrast - 7.0) * 5.0
+                else -> 0.0
+            }
+        val score = abs(contrast - 6.0) + abs(tone - 0.84) * 0.40 + penalty
+        if (score < bestScore) {
+            bestScore = score
+            best = candidate
         }
+    }
+    return best
+}
+
+private fun normalizeAuxPlayerContainer(
+    container: Color,
+    onContainer: Color,
+    fallbackHue: Lab,
+    dark: Boolean,
+): Pair<Color, Color> {
+    val lab = container.toLab()
+    val chromaLimit = if (dark) DARK_PRIMARY_CONTAINER_MAX_CHROMA else LIGHT_PRIMARY_CONTAINER_MAX_CHROMA
+    val needsToneNormalization = if (dark) lab.l > DARK_AUX_CONTAINER_MAX_TONE else lab.l < LIGHT_AUX_CONTAINER_MIN_TONE
+    val needsChromaNormalization = lab.chroma > chromaLimit
+    if (!needsToneNormalization && !needsChromaNormalization) {
+        return container to onContainer
+    }
+    val hue = if (lab.chroma >= 0.012) lab else fallbackHue
+    val normalizedContainer = hue.cappedContainerChroma(dark)
+        .tone(if (dark) 0.30 else 0.88)
+        .toColor()
+    val normalizedOnContainer = if (
+        (onContainer.luminance() > normalizedContainer.luminance()) == dark &&
+        onContainer.contrastWith(normalizedContainer) >= 5.0
+    ) {
+        onContainer
+    } else {
+        tintedForeground(normalizedContainer, hue, preferDark = !dark, minimumContrast = 5.0)
+    }
+    return normalizedContainer to normalizedOnContainer
+}
+
+internal fun ColorScheme.withPlayerPrimaryContainer(dark: Boolean): ColorScheme {
+    val rawContainer = primaryContainer.toLab()
+    val hue = if (rawContainer.chroma >= 0.012) rawContainer else primary.toLab()
+    val container = hue.cappedContainerChroma(dark).tone(primaryContainerTone(dark)).toColor()
     val foreground = if (
         (onPrimaryContainer.luminance() > container.luminance()) == dark &&
         onPrimaryContainer.contrastWith(container) >= 5.0
     ) onPrimaryContainer else primaryContainerForeground(container, hue, dark)
-    if (!dark && primary.contrastWith(container) < LIGHT_PRIMARY_MIN_CONTRAST) {
-        val primaryHue = primary.toLab().let { if (it.chroma >= 0.02) it else hue }
-        val adjustedPrimary = primaryDistinctFromContainer(primaryHue, container)
-        val adjustedOnPrimary = tintedForeground(
+
+    val primaryLab = primary.toLab()
+    val primaryHue = if (primaryLab.chroma >= 0.02) primaryLab else hue
+    val primaryNeedsAdjustment = if (dark) {
+        primary.luminance() <= container.luminance() ||
+            primary.contrastWith(container) < DARK_PRIMARY_MIN_CONTRAST ||
+            (primaryLab.chroma >= 0.012 && primaryLab.l > DARK_PRIMARY_MAX_TONE)
+    } else {
+        primary.contrastWith(container) < LIGHT_PRIMARY_MIN_CONTRAST
+    }
+    val adjustedPrimary = if (!primaryNeedsAdjustment) {
+        primary
+    } else if (dark) {
+        darkPrimaryDistinctFromContainer(primaryHue, container)
+    } else {
+        primaryDistinctFromContainer(primaryHue, container)
+    }
+    val adjustedOnPrimary = if (!primaryNeedsAdjustment && onPrimary.contrastWith(adjustedPrimary) >= 4.5) {
+        onPrimary
+    } else {
+        tintedForeground(
             adjustedPrimary,
             primaryHue,
-            preferDark = false,
-            preferredTone = LIGHT_FOREGROUND_START_TONE,
-        )
-        return copy(
-            primary = adjustedPrimary,
-            onPrimary = adjustedOnPrimary,
-            primaryContainer = container,
-            onPrimaryContainer = foreground,
+            preferDark = if (dark) null else false,
+            preferredTone = if (dark) null else LIGHT_FOREGROUND_START_TONE,
         )
     }
-    return copy(primaryContainer = container, onPrimaryContainer = foreground)
+
+    val [normalizedSecondaryContainer, normalizedOnSecondaryContainer] =
+        normalizeAuxPlayerContainer(secondaryContainer, onSecondaryContainer, hue, dark)
+    val [normalizedTertiaryContainer, normalizedOnTertiaryContainer] =
+        normalizeAuxPlayerContainer(tertiaryContainer, onTertiaryContainer, hue, dark)
+
+    return copy(
+        primary = adjustedPrimary,
+        onPrimary = adjustedOnPrimary,
+        primaryContainer = container,
+        onPrimaryContainer = foreground,
+        secondaryContainer = normalizedSecondaryContainer,
+        onSecondaryContainer = normalizedOnSecondaryContainer,
+        tertiaryContainer = normalizedTertiaryContainer,
+        onTertiaryContainer = normalizedOnTertiaryContainer,
+    )
 }
 
 internal fun Color.fluidPrimaryColor(dark: Boolean): Color {
@@ -591,29 +677,7 @@ private fun primaryRole(
 ): Role {
     val chosen =
         if (!dark) primaryDistinctFromContainer(source, container)
-        else {
-            // Brighten the dark-mode primary and push it further from the container.
-            val vivid = source.withHueOffset(0.0, source.chroma * 1.18)
-            var best = vivid.tone(0.84).toColor()
-            var bestScore = Double.MAX_VALUE
-            for (step in 0..76) {
-                val tone = 0.60 + step * 0.005
-                val candidate = vivid.tone(tone).toColor()
-                val contrast = candidate.contrastWith(container)
-                val penalty =
-                    when {
-                        contrast < 3.0 -> (3.0 - contrast) * 8.0
-                        contrast > 7.0 -> (contrast - 7.0) * 5.0
-                        else -> 0.0
-                    }
-                val score = abs(contrast - 6.0) + abs(tone - 0.84) * 0.40 + penalty
-                if (score < bestScore) {
-                    bestScore = score
-                    best = candidate
-                }
-            }
-            best
-        }
+        else darkPrimaryDistinctFromContainer(source, container)
     return Role(
         chosen,
         tintedForeground(

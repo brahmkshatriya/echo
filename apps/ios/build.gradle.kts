@@ -16,9 +16,14 @@ kotlin {
     sourceSets {
         iosArm64Main.dependencies {
             implementation(projects.client)
-            implementation(projects.exts.kmplayer)
-            implementation(projects.exts.offline)
+            implementation(projects.exts.kmplayerDriver)
             implementation(libs.ui)
         }
     }
+}
+
+compose.resources {
+    publicResClass = true
+    packageOfResClass = "echo.ios.generated.resources"
+    generateResClass = always
 }

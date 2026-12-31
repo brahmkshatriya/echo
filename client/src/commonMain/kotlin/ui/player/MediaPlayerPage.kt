@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
+import dev.brahmkshatriya.echo.app.extensions.RenderPlayerVideoSurface
 import dev.brahmkshatriya.echo.app.playback.*
 import dev.brahmkshatriya.echo.app.ui.errors.playerTickerAnchor
 import dev.brahmkshatriya.echo.app.ui.player.artwork.*
@@ -23,6 +24,8 @@ import dev.brahmkshatriya.echo.app.ui.player.song.MAX_DESKTOP_SONG_COVER_SIZE
 import dev.brahmkshatriya.echo.app.ui.player.song.rememberSongPlayerPagerState
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSongItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.SyncWindowBackgroundColor
+import dev.brahmkshatriya.echo.app.ui.theme.WINDOW_BACKGROUND_PRIORITY_PLAYER
 
 internal fun Density.isDesktopPlayerLayout(viewport: IntSize): Boolean =
     viewport.width > viewport.height &&
@@ -54,6 +57,13 @@ fun MediaPlayerPage(
                     songPager.layoutInfo.visiblePagesInfo.any { it.key == i }
         }
     }
+    val skipNavigator = LocalPlayerSkipNavigator.current
+    val playerSheet = LocalPlayerSheet.current
+    val isExpandedCurrentPage by remember(playerSheet, session, i) {
+        derivedStateOf {
+            session.currentEntryId == i && playerSheet?.isExpandedState?.value == true
+        }
+    }
     PlayerArtworkHost(
         media.artworkUri,
         (if (desktop) MAX_DESKTOP_SONG_COVER_SIZE else MAX_PLAYER_ARTWORK_SIZE).dp,
@@ -62,29 +72,37 @@ fun MediaPlayerPage(
         listScrollProgress = { if (landscape) 0f else verticalPager.visualProgress },
         queueOriginProgress = if (desktop) 0f else verticalPager.queueOriginProgress,
         backgroundActive = pageVisible,
-        backgroundTransitionActive = artworkGeometry::artworkInMotion,
     ) {
-        PrecomposedPlayerContent(
-            viewport = viewport,
-            compactContent = { CollapsedPlayer(session, i, showCover = true) },
-            expandedContent = {
-                when (media.kind) {
-                    MediaKind.Audio ->
-                        SongPlayerItem(
-                            session,
-                            i,
-                            viewport,
-                            landscape = landscape && !desktop,
-                            desktop = desktop,
-                            verticalPagerState = verticalPager,
-                            artworkGeometry = artworkGeometry,
-                            onScrolledToTopChanged = onScrolledToTopChanged,
-                        )
+        val playerWindowBg = if (isExpandedCurrentPage) {
+            if (themeMode == SongItemTheme.Colorful) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surface.copy(alpha = 1f)
+        } else {
+            null
+        }
+        SyncWindowBackgroundColor(playerWindowBg, priority = WINDOW_BACKGROUND_PRIORITY_PLAYER)
+        Box(Modifier.fillMaxSize().animatedSkipEntrance(skipNavigator, i)) {
+            PrecomposedPlayerContent(
+                viewport = viewport,
+                compactContent = { CollapsedPlayer(session, i, showCover = true) },
+                expandedContent = {
+                    when (media.kind) {
+                        MediaKind.Audio ->
+                            SongPlayerItem(
+                                session,
+                                i,
+                                viewport,
+                                landscape = landscape && !desktop,
+                                desktop = desktop,
+                                verticalPagerState = verticalPager,
+                                artworkGeometry = artworkGeometry,
+                                onScrolledToTopChanged = onScrolledToTopChanged,
+                            )
 
-                    MediaKind.Video -> VideoPlayerItem(session, i)
-                }
-            },
-        )
+                        MediaKind.Video -> VideoPlayerItem(session, i)
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -138,15 +156,20 @@ private fun VideoPlayerItem(
                 Modifier.fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    val artistText = media.displayArtistOrNull()
                     Text(
                         media.title,
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (media.artist.isNotEmpty())
-                        Text(media.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (artistText != null) {
+                        Text(artistText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 LikeToggle(session.isFavourite(entryId)) { session.setFavourite(entryId, it) }
                 TextButton(onClick = { sheet?.collapse() }) { Text("Collapse") }
@@ -157,13 +180,17 @@ private fun VideoPlayerItem(
                     val activeEngine = session.activePlayerEngine
                     val activeDeck = session.activeDeck
                     if (activeEngine != null && activeDeck != null) {
-                        activeEngine.VideoSurface(activeDeck, VideoScale.Fit, Modifier.fillMaxSize())
+                        RenderPlayerVideoSurface(activeEngine, activeDeck, VideoScale.Fit, Modifier.fillMaxSize())
                     }
                 }
             }
+            val visualsActive = LocalPlayerVisualsActive.current
+            val videoSliderVisible by remember(sheet) {
+                derivedStateOf { (sheet?.progressState?.value ?: 1f) > 0.01f }
+            }
             TimelineWithVolume(
                 timelineState = timelineState,
-                isPlaying = session.isPlaying,
+                isPlaying = session.isPlaying && videoSliderVisible && visualsActive,
                 volume = session.volume,
                 lastAudibleVolume = session.lastAudibleVolume,
                 onVolumeChange = session::setVolume,

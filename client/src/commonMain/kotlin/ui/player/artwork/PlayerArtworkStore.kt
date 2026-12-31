@@ -22,9 +22,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 private const val THUMBNAIL_MAX_PX = 256
-private const val MAX_FULL_RES_BITMAPS = 12
-private const val MAX_THUMBNAIL_BITMAPS = 32
-private const val MAX_CACHE_ENTRIES = 64
+private const val MAX_FULL_RES_BITMAPS = 4
+private const val MAX_THUMBNAIL_BITMAPS = 16
+private const val MAX_CACHE_ENTRIES = 32
 private const val MAX_THEMES_PER_ENTRY = 4
 
 data class PreparedPlayerArtwork(
@@ -235,6 +235,21 @@ class PlayerArtworkStore(
                     entries[model] = entry.copy(bitmap = null, fluidBitmap = null, lightFluidBitmap = null)
                     fullResBitmapCount--
                 }
+            }
+        }
+    }
+
+    /** Evicts cached bitmaps for entries not currently retained by any mounted UI. */
+    fun trimBackgroundMemory() {
+        for (model in recency.toList()) {
+            if (model in retained) continue
+            val entry = entries[model] ?: continue
+            if (entry.bitmap != null || entry.fluidBitmap != null || entry.lightFluidBitmap != null) {
+                entries[model] = entry.copy(
+                    bitmap = null,
+                    fluidBitmap = null,
+                    lightFluidBitmap = null,
+                )
             }
         }
     }

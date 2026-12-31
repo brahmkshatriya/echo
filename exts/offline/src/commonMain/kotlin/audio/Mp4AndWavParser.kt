@@ -8,8 +8,9 @@ import dev.brahmkshatriya.echo.models.Chapter
 internal object Mp4AndWavParser {
     private const val MAX_ATOM_READ_BYTES = 1024 * 1024
     private const val MAX_BOX_DEPTH = 10
+    private const val MAX_BOX_ITERATIONS = 4096
 
-    private data class BoxFrame(
+    private class BoxFrame(
         val start: Long,
         val end: Long,
         val depth: Int,
@@ -23,10 +24,11 @@ internal object Mp4AndWavParser {
         stack.addLast(BoxFrame(0L, fileEnd, 0))
 
         var mdatBytes = 0L
-        while (stack.isNotEmpty()) {
+        var boxIterations = 0
+        while (stack.isNotEmpty() && boxIterations < MAX_BOX_ITERATIONS) {
             val frame = stack.removeLast()
             var pos = frame.start
-            while (pos + 8L <= frame.end) {
+            while (pos + 8L <= frame.end && boxIterations++ < MAX_BOX_ITERATIONS) {
                 val head = source.readAt(pos, 16)
                 if (head.size < 8) break
                 val rawSize = head.u32BE(0)
@@ -222,7 +224,8 @@ internal object Mp4AndWavParser {
         out: MutableAudioMetadata,
     ) {
         var pos = start
-        while (pos + 8L <= end) {
+        var iterations = 0
+        while (pos + 8L <= end && iterations++ < MAX_BOX_ITERATIONS) {
             val head = source.readAt(pos, 8)
             if (head.size < 8) break
             val itemSize = head.u32BE(0)
@@ -398,8 +401,9 @@ internal object Mp4AndWavParser {
         var pos = 12L // skip RIFF + size + WAVE
         var byteRate = 0L
         var dataSize = 0L
+        var chunksRead = 0
 
-        while (pos + 8L <= fileEnd) {
+        while (pos + 8L <= fileEnd && chunksRead++ < MAX_BOX_ITERATIONS) {
             val head = source.readAt(pos, 8)
             if (head.size < 8) break
             val chunkId = head.ascii(0, 4)
@@ -428,7 +432,9 @@ internal object Mp4AndWavParser {
                 "id3 ", "ID3 " -> Id3Parser.parseId3v2Chunk(source, chunkStart, out)
             }
             val padded = if ((chunkSize and 1L) == 1L) chunkSize + 1L else chunkSize
-            pos = chunkStart + padded
+            val nextPos = chunkStart + padded
+            if (nextPos <= pos) break
+            pos = nextPos
         }
         if (byteRate > 0L && dataSize > 0L && out.durationMs == null) {
             out.durationMs = (dataSize * 1000L) / byteRate
@@ -437,7 +443,8 @@ internal object Mp4AndWavParser {
 
     private fun parseRiffInfo(buf: ByteArray, out: MutableAudioMetadata) {
         var pos = 4
-        while (pos <= buf.size - 8) {
+        var iterations = 0
+        while (pos <= buf.size - 8 && iterations++ < MAX_BOX_ITERATIONS) {
             val id = buf.ascii(pos, 4)
             val sizeLong = buf.u32LE(pos + 4)
             val start = pos + 8

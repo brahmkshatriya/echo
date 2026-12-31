@@ -2,7 +2,6 @@
 
 package dev.brahmkshatriya.echo.testing
 
-import dev.brahmkshatriya.echo.dsl.ECHO_CREDENTIAL_HEADER
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
 import dev.brahmkshatriya.echo.sandbox.executeForwardedHttpRequest
 import io.ktor.client.HttpClient
@@ -11,6 +10,7 @@ import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineCapability
 import io.ktor.client.engine.HttpClientEngineConfig
 import io.ktor.client.engine.callContext
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.websocket.WebSocketCapability
 import io.ktor.client.request.HttpRequestData
@@ -35,8 +35,6 @@ import kotlin.concurrent.Volatile
 internal class EchoTestHttpTransport(
     private val extensionId: String,
     private val permissions: EchoExtensionPermissions?,
-    private val credentials: EchoTestCredentials,
-    private val packageCredentials: EchoTestCredentials,
     private val recordRequest: suspend (EchoTestHttpRequest) -> Unit,
     private val customHttpHandler: (suspend (EchoTestHttpRequest) -> EchoTestHttpResponse)?,
     private val httpInterceptor: (
@@ -67,6 +65,7 @@ internal class EchoTestHttpTransport(
             liveClient ?: HttpClient {
                 expectSuccess = false
                 followRedirects = false
+                install(HttpTimeout)
             }.also { created ->
                 liveClient = created
                 if (closed) {
@@ -78,7 +77,12 @@ internal class EchoTestHttpTransport(
         }
     }
 
-    private suspend fun executeLiveHttp(request: EchoTestHttpRequest): EchoTestHttpResponse {
+    private suspend fun executeLiveHttp(
+        request: EchoTestHttpRequest,
+        connectTimeoutMs: Long? = null,
+        socketTimeoutMs: Long? = null,
+        requestTimeoutMs: Long? = null,
+    ): EchoTestHttpResponse {
         val activeClient = ensureLiveClient()
         val response = executeForwardedHttpRequest(
             client = activeClient,
@@ -87,6 +91,9 @@ internal class EchoTestHttpTransport(
             headers = request.headers.entries.map { it.key to it.value },
             body = request.body,
             explicitContentType = request.contentType,
+            connectTimeoutMs = connectTimeoutMs,
+            socketTimeoutMs = socketTimeoutMs,
+            requestTimeoutMs = requestTimeoutMs,
         )
         val responseHeaders = linkedMapOf<String, List<String>>()
         response.headers.entries().forEach { [name, values] ->
@@ -98,13 +105,6 @@ internal class EchoTestHttpTransport(
             body = response.bodyAsBytes(),
         )
     }
-
-    internal suspend fun resolveCredentialBinding(bindingName: String, url: String): Pair<String, String> =
-        if (bindingName.startsWith("package:")) {
-            packageCredentials.resolveHttpHeader(bindingName.removePrefix("package:"), url)
-        } else {
-            credentials.resolveHttpHeader(bindingName, url)
-        }
 
     private inner class EchoTestHttpEngine : HttpClientEngineBase("echo-test") {
         override val config: HttpClientEngineConfig = HttpClientEngineConfig()
@@ -122,18 +122,9 @@ internal class EchoTestHttpTransport(
 
         private suspend fun executeUpgradeRequest(data: HttpRequestData, urlString: String): HttpResponseData {
             permissions?.let { EchoTestPermissions.checkWebSocketUrl(extensionId, it, urlString) }
-            val credentialName = data.headers[ECHO_CREDENTIAL_HEADER]
-                ?: data.body.headers[ECHO_CREDENTIAL_HEADER]
-            val injectedHeader = credentialName?.let { resolveCredentialBinding(it, urlString) }
             val effectiveHeaders = Headers.build {
                 data.headers.entries().forEach { [name, values] ->
-                    if (!name.equals(ECHO_CREDENTIAL_HEADER, ignoreCase = true)) {
-                        appendAll(name, values)
-                    }
-                }
-                if (injectedHeader != null) {
-                    remove(injectedHeader.first)
-                    append(injectedHeader.first, injectedHeader.second)
+                    appendAll(name, values)
                 }
             }
             val recordedHeaders = linkedMapOf<String, String>()
@@ -167,19 +158,13 @@ internal class EchoTestHttpTransport(
         private suspend fun executeStandardRequest(data: HttpRequestData, urlString: String): HttpResponseData {
             permissions?.let { EchoTestPermissions.checkHttpUrl(extensionId, it, urlString) }
 
-            val credentialName = data.headers[ECHO_CREDENTIAL_HEADER]
-                ?: data.body.headers[ECHO_CREDENTIAL_HEADER]
-            val injectedHeader = credentialName?.let { resolveCredentialBinding(it, urlString) }
-
             val effectiveHeaders = linkedMapOf<String, String>()
             data.headers.entries().forEach { [name, values] ->
-                if (!name.equals(ECHO_CREDENTIAL_HEADER, ignoreCase = true)) {
-                    effectiveHeaders[name] = values.joinToString(", ")
-                }
+                effectiveHeaders[name] = values.joinToString(", ")
             }
             data.body.headers.entries().forEach { [name, values] ->
                 val alreadyPresent = effectiveHeaders.keys.any { it.equals(name, ignoreCase = true) }
-                if (!name.equals(ECHO_CREDENTIAL_HEADER, ignoreCase = true) && !alreadyPresent) {
+                if (!alreadyPresent) {
                     effectiveHeaders[name] = values.joinToString(", ")
                 }
             }
@@ -187,11 +172,6 @@ internal class EchoTestHttpTransport(
                 ?: effectiveHeaders.entries
                     .firstOrNull { it.key.equals(HttpHeaders.ContentType, ignoreCase = true) }
                     ?.value
-            if (injectedHeader != null) {
-                effectiveHeaders.keys.firstOrNull { it.equals(injectedHeader.first, ignoreCase = true) }
-                    ?.let(effectiveHeaders::remove)
-                effectiveHeaders[injectedHeader.first] = injectedHeader.second
-            }
 
             val bodyBytes = readOutgoingContent(data.body)
             val testRequest = EchoTestHttpRequest(
@@ -203,8 +183,16 @@ internal class EchoTestHttpTransport(
             )
             recordRequest(testRequest)
 
+            val timeout = data.getCapabilityOrNull(HttpTimeoutCapability)
             val baseExecutor: suspend (EchoTestHttpRequest) -> EchoTestHttpResponse =
-                customHttpHandler ?: ::executeLiveHttp
+                customHttpHandler ?: { req ->
+                    executeLiveHttp(
+                        request = req,
+                        connectTimeoutMs = timeout?.connectTimeoutMillis,
+                        socketTimeoutMs = timeout?.socketTimeoutMillis,
+                        requestTimeoutMs = timeout?.requestTimeoutMillis,
+                    )
+                }
             val requestTime = GMTDate()
             val response = httpInterceptor?.invoke(testRequest, baseExecutor)
                 ?: baseExecutor(testRequest)

@@ -10,7 +10,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.window.NativeDesktopProcess
+import androidx.compose.ui.window.WindowPosition
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.alloc
@@ -18,112 +22,41 @@ import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
-import okio.FileSystem
-import okio.Path.Companion.toPath
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import sdl3.SDL_CursorVisible
-import sdl3.SDL_DateTime
 import sdl3.SDL_DisableScreenSaver
 import sdl3.SDL_EnableScreenSaver
 import sdl3.SDL_FlashOperation
 import sdl3.SDL_FlashWindow
-import sdl3.SDL_GetCurrentTime
+import sdl3.SDL_GL_GetCurrentContext
+import sdl3.SDL_GetDisplayBounds
+import sdl3.SDL_GetDisplayUsableBounds
+import sdl3.SDL_GetDisplays
 import sdl3.SDL_GetTouchDeviceType
 import sdl3.SDL_GetTouchDevices
 import sdl3.SDL_GetWindowFlags
 import sdl3.SDL_GetWindows
 import sdl3.SDL_HideCursor
+import sdl3.SDL_Rect
 import sdl3.SDL_ScreenSaverEnabled
 import sdl3.SDL_SetClipboardText
 import sdl3.SDL_ShowCursor
 import sdl3.SDL_TOUCH_DEVICE_DIRECT
-import sdl3.SDL_TimeToDateTime
-import sdl3.SDL_TimeVar
+import cnames.structs.SDL_Window
 import sdl3.SDL_WINDOW_HIDDEN
 import sdl3.SDL_WINDOW_INPUT_FOCUS
 import sdl3.SDL_free
+import kotlin.math.roundToInt
 import kotlin.experimental.ExperimentalNativeApi
-import kotlin.native.CpuArchitecture
 import kotlin.native.OsFamily
 import kotlin.native.Platform as NativePlatform
-
-private val GENERIC_DMI_VALUES = setOf(
-    "default string",
-    "none",
-    "not applicable",
-    "not specified",
-    "oem",
-    "system manufacturer",
-    "system product name",
-    "to be filled by o.e.m.",
-    "unknown",
-)
-
-class DesktopNativePlatform : Platform {
-    @OptIn(ExperimentalNativeApi::class)
-    @Suppress("UnnecessaryOptInAnnotation")
-    override val name: String = buildDesktopPlatformName()
-
-    @OptIn(ExperimentalNativeApi::class)
-    @Suppress("UnnecessaryOptInAnnotation")
-    override val deviceName: String = buildDesktopDeviceName()
-}
-
-@OptIn(ExperimentalNativeApi::class)
-@Suppress("UnnecessaryOptInAnnotation")
-private fun buildDesktopPlatformName(): String {
-    val os = when (NativePlatform.osFamily) {
-        OsFamily.LINUX -> "Linux"
-        OsFamily.MACOSX -> "macOS"
-        OsFamily.WINDOWS -> "Windows"
-        else -> NativePlatform.osFamily.name
-    }
-    val arch = when (NativePlatform.cpuArchitecture) {
-        CpuArchitecture.X64 -> "x64"
-        CpuArchitecture.ARM64 -> "arm64"
-        else -> NativePlatform.cpuArchitecture.name.lowercase()
-    }
-    return "$os ($arch)"
-}
-
-@OptIn(ExperimentalNativeApi::class)
-@Suppress("UnnecessaryOptInAnnotation")
-private fun buildDesktopDeviceName(): String {
-    if (NativePlatform.osFamily == OsFamily.LINUX) {
-        readLinuxDmiDeviceName()?.let { return it }
-    }
-    val arch = when (NativePlatform.cpuArchitecture) {
-        CpuArchitecture.X64 -> "x64"
-        CpuArchitecture.ARM64 -> "arm64"
-        else -> NativePlatform.cpuArchitecture.name.lowercase()
-    }
-    return when (NativePlatform.osFamily) {
-        OsFamily.MACOSX -> if (arch == "arm64") "Apple Silicon Mac" else "Mac ($arch)"
-        OsFamily.WINDOWS -> "Windows PC ($arch)"
-        OsFamily.LINUX -> "Linux PC ($arch)"
-        else -> "${NativePlatform.osFamily.name} ($arch)"
-    }
-}
-
-private fun readLinuxDmiDeviceName(): String? {
-    val vendor = readDmiValue("/sys/devices/virtual/dmi/id/sys_vendor")
-        ?: readDmiValue("/sys/devices/virtual/dmi/id/board_vendor")
-    val product = readDmiValue("/sys/devices/virtual/dmi/id/product_name")
-        ?: readDmiValue("/sys/devices/virtual/dmi/id/board_name")
-    return when {
-        product == null -> vendor
-        vendor == null -> product
-        product.startsWith(vendor, ignoreCase = true) -> product
-        else -> "$vendor $product"
-    }
-}
-
-private fun readDmiValue(path: String): String? = runCatching {
-    FileSystem.SYSTEM.read(path.toPath()) { readUtf8() }
-}.getOrNull()
-    ?.trim()
-    ?.takeIf { it.isNotEmpty() && it.lowercase() !in GENERIC_DMI_VALUES }
-
-actual fun getPlatform(): Platform = DesktopNativePlatform()
+import kotlin.native.runtime.GC
+import kotlin.native.runtime.NativeRuntimeApi
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
+import org.jetbrains.skia.Graphics
 
 @get:Composable
 actual val hasTouchInput: State<Boolean>
@@ -197,24 +130,6 @@ actual suspend fun Clipboard.setPlainText(text: String) {
     SDL_SetClipboardText(text)
 }
 
-@OptIn(ExperimentalForeignApi::class)
-actual fun currentLocalHour(): Int = memScoped {
-    val ticks = alloc<SDL_TimeVar>()
-    if (!SDL_GetCurrentTime(ticks.ptr)) return@memScoped 12
-    val dt = alloc<SDL_DateTime>()
-    if (!SDL_TimeToDateTime(ticks.value, dt.ptr, localTime = true)) return@memScoped 12
-    dt.hour.coerceIn(0, 23)
-}
-
-@OptIn(ExperimentalForeignApi::class)
-actual fun currentLocalMinute(): Int = memScoped {
-    val ticks = alloc<SDL_TimeVar>()
-    if (!SDL_GetCurrentTime(ticks.ptr)) return@memScoped 0
-    val dt = alloc<SDL_DateTime>()
-    if (!SDL_TimeToDateTime(ticks.value, dt.ptr, localTime = true)) return@memScoped 0
-    dt.minute.coerceIn(0, 59)
-}
-
 internal actual fun Density.wheelScrollDeltaYPx(scrollDeltaY: Float): Float = -scrollDeltaY
 
 @OptIn(ExperimentalNativeApi::class)
@@ -222,6 +137,100 @@ internal actual val hiddenWebViewHostMode: HiddenWebViewHostMode = when (NativeP
     OsFamily.LINUX -> HiddenWebViewHostMode.ClippedPixelBehindUi
     OsFamily.WINDOWS -> HiddenWebViewHostMode.ClippedZeroInBounds
     else -> HiddenWebViewHostMode.OffscreenClipped
+}
+
+internal actual val platformIoDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+private const val MIN_VISIBLE_WINDOW_OVERLAP_PX = 80
+private const val MIN_VISIBLE_TITLEBAR_OVERLAP_PX = 40
+
+private data class DisplayBoundsRect(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+) {
+    val right: Int get() = x + width
+    val bottom: Int get() = y + height
+}
+
+/**
+ * Returns the active visible SDL3 window handle (preferring the focused window) so native OS
+ * dialogs attach as modal sheets/parents instead of opening behind Echo.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun findActiveDesktopSdlWindow(): CPointer<SDL_Window>? = memScoped {
+    val count = alloc<IntVar>()
+    val windows = SDL_GetWindows(count.ptr) ?: return@memScoped null
+    try {
+        var firstVisible: CPointer<SDL_Window>? = null
+        for (index in 0 until count.value) {
+            val win = windows[index] ?: continue
+            val flags = SDL_GetWindowFlags(win)
+            if ((flags and SDL_WINDOW_HIDDEN) != 0UL) continue
+            if ((flags and SDL_WINDOW_INPUT_FOCUS) != 0UL) return@memScoped win
+            if (firstVisible == null) firstVisible = win
+        }
+        firstVisible
+    } finally {
+        SDL_free(windows)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun queryDesktopDisplayBounds(): List<DisplayBoundsRect> = memScoped {
+    val count = alloc<IntVar>()
+    val displays = SDL_GetDisplays(count.ptr) ?: return@memScoped emptyList()
+    val rect = alloc<SDL_Rect>()
+    try {
+        buildList {
+            for (index in 0 until count.value) {
+                val displayId = displays[index]
+                val ok = SDL_GetDisplayUsableBounds(displayId, rect.ptr) ||
+                    SDL_GetDisplayBounds(displayId, rect.ptr)
+                if (ok && rect.w > 0 && rect.h > 0) {
+                    add(DisplayBoundsRect(rect.x, rect.y, rect.w, rect.h))
+                }
+            }
+        }
+    } finally {
+        SDL_free(displays)
+    }
+}
+
+/**
+ * Clamps saved desktop window coordinates against currently connected displays so unplugging an
+ * external monitor never leaves Echo stranded off-screen. Falls back to [WindowPosition.PlatformDefault]
+ * if display bounds are unavailable or the saved coordinates do not intersect any active display.
+ */
+fun resolveClampedDesktopWindowPosition(
+    savedPosX: Float?,
+    savedPosY: Float?,
+    widthDp: Float,
+    heightDp: Float,
+): WindowPosition {
+    if (savedPosX == null || savedPosY == null || !savedPosX.isFinite() || !savedPosY.isFinite()) {
+        return WindowPosition.PlatformDefault
+    }
+    val displays = queryDesktopDisplayBounds()
+    if (displays.isEmpty()) return WindowPosition.PlatformDefault
+
+    val x = savedPosX.roundToInt()
+    val y = savedPosY.roundToInt()
+    val w = widthDp.roundToInt().coerceAtLeast(1)
+    val h = heightDp.roundToInt().coerceAtLeast(1)
+    val targetDisplay = displays.firstOrNull { bounds ->
+        val overlapX = minOf(x + w, bounds.right) - maxOf(x, bounds.x)
+        val overlapY = minOf(y + h, bounds.bottom) - maxOf(y, bounds.y)
+        val topVisible = y >= bounds.y && y < bounds.bottom - MIN_VISIBLE_TITLEBAR_OVERLAP_PX
+        overlapX >= MIN_VISIBLE_WINDOW_OVERLAP_PX && overlapY >= MIN_VISIBLE_TITLEBAR_OVERLAP_PX && topVisible
+    } ?: return WindowPosition.PlatformDefault
+
+    val maxX = (targetDisplay.right - minOf(w, targetDisplay.width)).coerceAtLeast(targetDisplay.x)
+    val maxY = (targetDisplay.bottom - minOf(h, targetDisplay.height)).coerceAtLeast(targetDisplay.y)
+    val clampedX = x.coerceIn(targetDisplay.x, maxX)
+    val clampedY = y.coerceIn(targetDisplay.y, maxY)
+    return WindowPosition.Absolute(clampedX.dp, clampedY.dp)
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -252,4 +261,47 @@ private fun flashDesktopWindows(operation: SDL_FlashOperation) = memScoped {
     } finally {
         SDL_free(windows)
     }
+}
+
+private const val FINALIZER_DRAIN_DELAY_MS = 150L
+private const val UI_SKIA_RESOURCE_CACHE_BYTES = 8 * 1024 * 1024
+private const val UI_SKIA_FONT_CACHE_BYTES = 2 * 1024 * 1024
+private const val UI_GC_MIN_HEAP_BYTES = 16L * 1024L * 1024L
+private const val UI_GC_TARGET_HEAP_BYTES = 48L * 1024L * 1024L
+private const val UI_GC_MAX_HEAP_BYTES = 256L * 1024L * 1024L
+
+@OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
+internal actual fun isSkiaGpuContextCurrent(): Boolean =
+    NativePlatform.osFamily == OsFamily.MACOSX || SDL_GL_GetCurrentContext() != null
+
+/** Bounds Skia CPU caches and Kotlin/Native GC headroom for the desktop UI process. */
+@OptIn(NativeRuntimeApi::class)
+fun configureDesktopUiMemoryLimits() {
+    Graphics.resourceCacheTotalLimit = UI_SKIA_RESOURCE_CACHE_BYTES
+    Graphics.fontCacheLimit = UI_SKIA_FONT_CACHE_BYTES
+    GC.minHeapBytes = UI_GC_MIN_HEAP_BYTES
+    GC.targetHeapBytes = UI_GC_TARGET_HEAP_BYTES
+    GC.maxHeapBytes = UI_GC_MAX_HEAP_BYTES
+}
+
+/**
+ * Returns freed glibc heap pages back to the OS while the window is open without dropping active
+ * Skia/Compose surfaces or causing frame hitches.
+ */
+fun trimDesktopForegroundNativeHeap() {
+    NativeDesktopProcess.trimNativeHeap()
+}
+
+@OptIn(NativeRuntimeApi::class)
+suspend fun trimDesktopBackgroundMemory(playback: PlaybackComponent) {
+    playback.trimBackgroundMemory()
+    Graphics.purgeAllCaches()
+    // First GC sweeps unreachable Compose/Skia objects into empty arenas and enqueues Skia Cleaners.
+    GC.collect()
+    delay(FINALIZER_DRAIN_DELAY_MS.milliseconds)
+    Graphics.purgeAllCaches()
+    // Second GC runs PageStore::PrepareForGC, which unmaps arenas emptied during the first cycle.
+    GC.collect()
+    GC.targetHeapBytes = UI_GC_TARGET_HEAP_BYTES
+    NativeDesktopProcess.trimNativeHeap()
 }

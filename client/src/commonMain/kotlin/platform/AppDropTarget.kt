@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
+import dev.brahmkshatriya.echo.app.extensions.ManagedExtension
 import dev.brahmkshatriya.echo.app.playback.LocalAudioFile
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
@@ -41,6 +42,11 @@ import dev.brahmkshatriya.echo.app.playback.isDirectAudioStreamUrl
 import dev.brahmkshatriya.echo.app.playback.isPlayableAudioFile
 import dev.brahmkshatriya.echo.app.playback.playLocalAudioFiles
 import dev.brahmkshatriya.echo.app.playback.urlPathFileName
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
+import dev.brahmkshatriya.echo.app.ui.DesktopUnmountGuard
+import dev.brahmkshatriya.echo.app.ui.LocalAppActivityStatus
+import dev.brahmkshatriya.echo.app.ui.LocalDesktopUnmountGuard
+import dev.brahmkshatriya.echo.app.ui.withUnmountBlockedOrRun
 import dev.brahmkshatriya.echo.app.ui.errors.AppErrorReporter
 import dev.brahmkshatriya.echo.app.ui.errors.report
 import dev.brahmkshatriya.echo.manifest.EchoPackageFormat
@@ -56,6 +62,7 @@ internal sealed interface DroppedItem {
         val fileName: String,
         val mimeType: String? = null,
         val playableUri: String? = null,
+        val localPath: String? = null,
         val readBytes: suspend () -> ByteArray,
     ) : DroppedItem
 
@@ -136,6 +143,8 @@ internal fun AppDropTargetContainer(
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    val unmountGuard = LocalDesktopUnmountGuard.current
+    val activityStatus = LocalAppActivityStatus.current
     var isDragHovering by remember { mutableStateOf(false) }
     val extractor = rememberPlatformDropExtractor(
         onCancelHover = { isDragHovering = false },
@@ -144,6 +153,8 @@ internal fun AppDropTargetContainer(
     val currentExtensions by rememberUpdatedState(extensionComponent)
     val currentSession by rememberUpdatedState(session)
     val currentErrorReporter by rememberUpdatedState(errorReporter)
+    val currentUnmountGuard by rememberUpdatedState(unmountGuard)
+    val currentActivityStatus by rememberUpdatedState(activityStatus)
 
     val target = remember(scope) {
         object : DragAndDropTarget {
@@ -168,6 +179,8 @@ internal fun AppDropTargetContainer(
                         extensionComponent = currentExtensions,
                         session = currentSession,
                         errorReporter = currentErrorReporter,
+                        unmountGuard = currentUnmountGuard,
+                        activityStatus = currentActivityStatus,
                     )
                 }
             }
@@ -235,14 +248,36 @@ internal fun dispatchDroppedItems(
     extensionComponent: ExtensionComponent,
     session: PlayerSession,
     errorReporter: AppErrorReporter,
+    unmountGuard: DesktopUnmountGuard? = null,
+    activityStatus: AppActivityStatusController? = null,
+    onStart: () -> Unit = {},
+    onStatusChanged: (String?) -> Unit = {},
 ) {
+    onStart()
     scope.launch {
-        handleDroppedItems(
-            items = items,
-            extensionComponent = extensionComponent,
-            session = session,
-            errorReporter = errorReporter,
-        )
+        var activityToken: AppActivityStatusController.Token? = null
+        val reportLinkStatus: (String?) -> Unit = { status ->
+            if (status != null) {
+                activityToken = activityToken?.also { it.update(status) } ?: activityStatus?.begin(status)
+            }
+            onStatusChanged(status)
+        }
+        try {
+            unmountGuard.withUnmountBlockedOrRun {
+                handleDroppedItems(
+                    items = items,
+                    extensionComponent = extensionComponent,
+                    session = session,
+                    errorReporter = errorReporter,
+                    activityStatus = activityStatus,
+                    onStatusChanged = reportLinkStatus,
+                    onExtensionStatusChanged = onStatusChanged,
+                )
+            }
+        } finally {
+            activityToken?.finish()
+            onStatusChanged(null)
+        }
     }
 }
 
@@ -251,6 +286,9 @@ private suspend fun handleDroppedItems(
     extensionComponent: ExtensionComponent,
     session: PlayerSession,
     errorReporter: AppErrorReporter,
+    activityStatus: AppActivityStatusController?,
+    onStatusChanged: (String?) -> Unit,
+    onExtensionStatusChanged: (String?) -> Unit,
 ) {
     if (items.isEmpty()) {
         reportDropError(errorReporter, "Nothing could be opened from that drop")
@@ -274,14 +312,58 @@ private suspend fun handleDroppedItems(
         }
     }
 
-    if (extensionFiles.isNotEmpty()) {
-        installDroppedExtensions(extensionFiles, extensionComponent, errorReporter)
+    val extensionUrls = mutableListOf<String>()
+    val directAudioUrls = mutableListOf<String>()
+    val otherUrls = mutableListOf<String>()
+    for (link in links) {
+        val url = link.url
+        when {
+            isExtensionPackageUrl(url) -> extensionUrls += url
+            extensionComponent.hasInAppLinkCandidate(url) -> otherUrls += url
+            isDirectAudioStreamUrl(url) -> directAudioUrls += url
+            else -> otherUrls += url
+        }
     }
+
+    val fileTokens = extensionFiles.map { file ->
+        file to activityStatus?.beginExtensionInstall(
+            label = file.fileName,
+            stage = "Queued",
+            isActive = false,
+        )
+    }
+    val urlTokens = extensionUrls.map { url ->
+        val name = urlPathFileName(url) ?: "extension"
+        url to activityStatus?.beginExtensionInstall(
+            label = name,
+            stage = "Queued",
+            isActive = false,
+        )
+    }
+    try {
+        if (fileTokens.isNotEmpty()) {
+            installDroppedExtensions(fileTokens, extensionComponent, errorReporter, onExtensionStatusChanged)
+        }
+        if (urlTokens.isNotEmpty()) {
+            installDroppedExtensionUrls(urlTokens, extensionComponent, errorReporter, onExtensionStatusChanged)
+        }
+    } finally {
+        fileTokens.forEach { it.second?.finish() }
+        urlTokens.forEach { it.second?.finish() }
+    }
+
     if (audioFiles.isNotEmpty()) {
         playDroppedAudioFiles(audioFiles, session, errorReporter)
     }
-    for (link in links) {
-        handleDroppedLink(link.url, extensionComponent, session, errorReporter)
+    if (directAudioUrls.isNotEmpty() || otherUrls.isNotEmpty()) {
+        handleDroppedNonExtensionLinks(
+            directAudioUrls = directAudioUrls,
+            otherUrls = otherUrls,
+            extensionComponent = extensionComponent,
+            session = session,
+            errorReporter = errorReporter,
+            onStatusChanged = onStatusChanged,
+        )
     }
     if (unsupported.isNotEmpty()) {
         reportUnsupportedDrop(unsupported, errorReporter)
@@ -289,36 +371,93 @@ private suspend fun handleDroppedItems(
 }
 
 private suspend fun installDroppedExtensions(
-    files: List<DroppedItem.File>,
+    entries: List<Pair<DroppedItem.File, AppActivityStatusController.ExtensionInstallToken?>>,
     extensionComponent: ExtensionComponent,
     errorReporter: AppErrorReporter,
+    onStatusChanged: (String?) -> Unit,
 ) {
-    val installedNames = mutableListOf<String>()
-    for (file in files) {
-        val bytes = try {
-            file.readBytes()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (err: Throwable) {
-            errorReporter.report(
-                error = err,
-                fallbackMessage = "Could not read ${file.fileName}",
-                header = "Extension install failed",
-            )
-            continue
+    for ([index, entry] in entries.withIndex()) {
+        val file = entry.first
+        val token = entry.second
+        val label = if (entries.size > 1) {
+            "Installing ${index + 1}/${entries.size}: ${file.fileName}…"
+        } else {
+            "Installing ${file.fileName}…"
         }
-        extensionComponent.installFromBytes(file.fileName, bytes)
-            .onSuccess { loaded -> installedNames += loaded.map { it.name } }
-            .onFailure { err ->
+        onStatusChanged(label)
+        try {
+            val result = installSingleDroppedExtension(file, token, extensionComponent, errorReporter) ?: continue
+            result.onFailure { err ->
                 errorReporter.report(
                     error = err,
                     fallbackMessage = "Failed to install ${file.fileName}",
                     header = "Extension install failed",
                 )
             }
+        } finally {
+            token?.finish()
+        }
     }
-    if (installedNames.isNotEmpty()) {
-        extensionComponent.postMessage("echo", "Installed ${installedNames.distinct().joinToString()}")
+}
+
+private suspend fun installSingleDroppedExtension(
+    file: DroppedItem.File,
+    token: AppActivityStatusController.ExtensionInstallToken?,
+    extensionComponent: ExtensionComponent,
+    errorReporter: AppErrorReporter,
+): Result<List<ManagedExtension>>? {
+    val localPath = file.localPath?.takeIf(String::isNotBlank)
+    if (localPath != null) {
+        token?.update(stage = "Installing…", isActive = true)
+        return extensionComponent.installLocalFilePath(localPath)
+    }
+    token?.update(stage = "Reading file…", isActive = true)
+    val bytes = try {
+        file.readBytes()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (err: Throwable) {
+        errorReporter.report(
+            error = err,
+            fallbackMessage = "Could not read ${file.fileName}",
+            header = "Extension install failed",
+        )
+        return null
+    }
+    token?.update(stage = "Installing…", isActive = true)
+    return extensionComponent.installFromBytes(file.fileName, bytes)
+}
+
+private suspend fun installDroppedExtensionUrls(
+    entries: List<Pair<String, AppActivityStatusController.ExtensionInstallToken?>>,
+    extensionComponent: ExtensionComponent,
+    errorReporter: AppErrorReporter,
+    onStatusChanged: (String?) -> Unit,
+) {
+    for ([url, token] in entries) {
+        val name = urlPathFileName(url) ?: "extension"
+        onStatusChanged("Installing $name…")
+        token?.update(stage = "Downloading…", isActive = true)
+        try {
+            extensionComponent.installFromSource(
+                input = url,
+                onProgress = { _, _, progressName, stage ->
+                    token?.update(
+                        label = progressName.takeIf(String::isNotBlank),
+                        stage = "$stage…",
+                        isActive = true,
+                    )
+                },
+            ).onFailure { err ->
+                errorReporter.report(
+                    error = err,
+                    fallbackMessage = "Failed to install extension from link",
+                    header = "Extension install failed",
+                )
+            }
+        } finally {
+            token?.finish()
+        }
     }
 }
 
@@ -354,46 +493,36 @@ private fun playDroppedAudioFiles(
     }
 }
 
-private suspend fun handleDroppedLink(
-    url: String,
+private suspend fun handleDroppedNonExtensionLinks(
+    directAudioUrls: List<String>,
+    otherUrls: List<String>,
     extensionComponent: ExtensionComponent,
     session: PlayerSession,
     errorReporter: AppErrorReporter,
+    onStatusChanged: (String?) -> Unit,
 ) {
-    if (extensionComponent.hasInAppLinkCandidate(url)) {
-        openLinkViaExtensions(url, extensionComponent, errorReporter)
-        return
-    }
-    if (isExtensionPackageUrl(url)) {
-        extensionComponent.installFromSource(url)
-            .onSuccess { loaded ->
-                extensionComponent.postMessage("echo", "Installed ${loaded.joinToString { it.name }}")
-            }
-            .onFailure { err ->
-                errorReporter.report(
-                    error = err,
-                    fallbackMessage = "Failed to install extension from link",
-                    header = "Extension install failed",
-                )
-            }
-        return
-    }
-    if (isDirectAudioStreamUrl(url)) {
-        val fileName = urlPathFileName(url) ?: "Audio"
-        val media = PlayableMedia(
-            id = "dropped-url:$url",
-            uri = url,
-            title = deriveTitleFromFileName(fileName),
-            mimeType = guessAudioMimeType(fileName),
-            isStreamResolved = true,
-        )
+    if (directAudioUrls.isNotEmpty()) {
+        val mediaItems = directAudioUrls.map { url ->
+            val fileName = urlPathFileName(url) ?: "Audio"
+            PlayableMedia(
+                id = "dropped-url:$url",
+                uri = url,
+                title = deriveTitleFromFileName(fileName),
+                mimeType = guessAudioMimeType(fileName),
+                isStreamResolved = true,
+            )
+        }
+        val queueTitle = if (mediaItems.size == 1) mediaItems.first().title else "Dropped Links"
         session.replaceQueue(
-            seeds = listOf(QueueSeed(id = "dropped-url", title = media.title, items = listOf(media))),
+            seeds = listOf(QueueSeed(id = "dropped-url", title = queueTitle, items = mediaItems)),
             startPlaying = true,
         )
-        return
     }
-    openLinkViaExtensions(url, extensionComponent, errorReporter)
+
+    for (url in otherUrls) {
+        onStatusChanged("Opening link…")
+        openLinkViaExtensions(url, extensionComponent, errorReporter)
+    }
 }
 
 private suspend fun openLinkViaExtensions(
@@ -402,6 +531,11 @@ private suspend fun openLinkViaExtensions(
     errorReporter: AppErrorReporter,
 ) {
     extensionComponent.handleIncomingUrl(url, allowFallbackAll = true)
+        .onSuccess { resolved ->
+            if (resolved == null) {
+                reportDropError(errorReporter, "No extension could open this link")
+            }
+        }
         .onFailure { err ->
             errorReporter.report(
                 error = err,

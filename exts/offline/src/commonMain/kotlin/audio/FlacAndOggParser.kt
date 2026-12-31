@@ -6,9 +6,12 @@ package dev.brahmkshatriya.echo.offline.audio
  */
 internal object FlacAndOggParser {
     private const val MAX_FLAC_BLOCKS = 128
-    private const val MAX_VORBIS_COMMENT_BYTES = 2 * 1024 * 1024
-    private const val OGG_HEADER_READ_BYTES = 128 * 1024
-    private const val OGG_TAIL_READ_BYTES = 65_536
+    private const val MAX_VORBIS_COMMENT_BYTES = 8 * 1024 * 1024
+    private const val MAX_OGG_HEADER_PAGES = 4096
+    private const val FLAC_PICTURE_INITIAL_PREVIEW_BYTES = 4096
+    private const val FLAC_PICTURE_MAX_HEADER_BYTES = 64 * 1024
+    private const val OGG_TAIL_INITIAL_READ_BYTES = 16_384
+    private const val OGG_TAIL_FALLBACK_READ_BYTES = 65_536
 
     suspend fun parseFlac(
         source: RandomAccessSource,
@@ -36,15 +39,39 @@ internal object FlacAndOggParser {
                     val comment = source.readAt(payloadOffset, length)
                     VorbisCommentParser.parseComments(comment, 0, out)
                 }
-                6 -> if (out.artwork == null && length >= 32) {
-                    val picPreview = source.readAt(payloadOffset, length.coerceAtMost(2048))
-                    VorbisCommentParser.parseFlacPictureBlock(picPreview, payloadOffset)?.let {
-                        out.artwork = it
-                    }
+                6 -> if (!out.artworkIsFrontCover && length >= 32) {
+                    parseFlacPictureMetadataBlock(source, payloadOffset, length, out)
                 }
             }
             pos = payloadOffset + length
             if (isLast) break
+        }
+    }
+
+    private suspend fun parseFlacPictureMetadataBlock(
+        source: RandomAccessSource,
+        payloadOffset: Long,
+        length: Int,
+        out: MutableAudioMetadata,
+    ) {
+        val initialLen = length.coerceAtMost(FLAC_PICTURE_INITIAL_PREVIEW_BYTES)
+        var picPreview = source.readAt(payloadOffset, initialLen)
+        val parsed = VorbisCommentParser.parseFlacPictureWithType(picPreview, payloadOffset)
+        if (parsed != null) {
+            out.offerArtwork(parsed.ref, parsed.pictureType)
+            return
+        }
+        if (length > initialLen) {
+            val neededHeader = VorbisCommentParser.estimateFlacPictureHeaderBytes(picPreview)
+                ?.coerceAtMost(length)
+                ?.coerceAtMost(FLAC_PICTURE_MAX_HEADER_BYTES)
+                ?: length.coerceAtMost(FLAC_PICTURE_MAX_HEADER_BYTES)
+            if (neededHeader > picPreview.size) {
+                picPreview = source.readAt(payloadOffset, neededHeader)
+                VorbisCommentParser.parseFlacPictureWithType(picPreview, payloadOffset)?.let {
+                    out.offerArtwork(it.ref, it.pictureType)
+                }
+            }
         }
     }
 
@@ -76,12 +103,7 @@ internal object FlacAndOggParser {
     }
 
     suspend fun parseOgg(source: RandomAccessSource, out: MutableAudioMetadata) {
-        val head = source.readAt(0L, OGG_HEADER_READ_BYTES)
-        var packets = readInitialOggPackets(head)
-        if (packets.size < 2 && head.size >= OGG_HEADER_READ_BYTES && source.size > head.size.toLong()) {
-            val expandedLen = source.size.coerceAtMost(MAX_VORBIS_COMMENT_BYTES.toLong()).toInt()
-            packets = readInitialOggPackets(source.readAt(0L, expandedLen))
-        }
+        val packets = readInitialOggPackets(source)
         if (packets.isEmpty()) return
 
         val first = packets[0]
@@ -119,7 +141,7 @@ internal object FlacAndOggParser {
         }
 
         if (granuleSampleRate > 0L && source.size > 0L) {
-            val lastGranule = findLastOggGranulePosition(source)
+            val lastGranule = source.precomputedOggTailGranule ?: findLastOggGranulePosition(source)
             if (lastGranule != null && lastGranule > preSkip) {
                 val durMs = ((lastGranule - preSkip) * 1000L) / granuleSampleRate
                 out.durationMs = durMs
@@ -130,66 +152,77 @@ internal object FlacAndOggParser {
         }
     }
 
-    private fun readInitialOggPackets(buf: ByteArray): List<ByteArray> {
+    /**
+     * Reads only the first two Ogg packets page-by-page through [source]'s block cache so files
+     * with embedded cover art in Vorbis comments never trigger redundant multi-MB speculative reads.
+     */
+    private suspend fun readInitialOggPackets(source: RandomAccessSource): List<ByteArray> {
         val maxPackets = 2
         val packets = mutableListOf<ByteArray>()
-        val sliceStarts = mutableListOf<Int>()
-        val sliceLengths = mutableListOf<Int>()
+        val chunks = mutableListOf<ByteArray>()
         var packetLen = 0
-        var pos = 0
+        var pos = 0L
+        var pagesRead = 0
+        val fileLimit = if (source.size > 0L) source.size else Long.MAX_VALUE
 
-        while (pos <= buf.size - 27 && packets.size < maxPackets) {
-            if (buf.ascii(pos, 4) != "OggS") break
-            val segCount = buf.u8(pos + 26)
-            val segTableStart = pos + 27
-            val bodyStart = segTableStart + segCount
-            if (bodyStart > buf.size) break
+        while (pos + 27L <= fileLimit && packets.size < maxPackets && pagesRead < MAX_OGG_HEADER_PAGES) {
+            val pageHead = source.readAt(pos, 27)
+            if (pageHead.size < 27 || pageHead.ascii(0, 4) != "OggS") break
+            val segCount = pageHead.u8(26)
+            val segTable = if (segCount > 0) source.readAt(pos + 27L, segCount) else ByteArray(0)
+            if (segTable.size < segCount) break
 
-            var dataPos = bodyStart
+            var pageBodyLen = 0
+            for (s in 0 until segCount) pageBodyLen += segTable.u8(s)
+            val bodyStart = pos + 27L + segCount.toLong()
+            if (pageBodyLen > MAX_VORBIS_COMMENT_BYTES || bodyStart + pageBodyLen.toLong() > fileLimit) break
+            val pageBody = if (pageBodyLen > 0) source.readAt(bodyStart, pageBodyLen) else ByteArray(0)
+            if (pageBody.size < pageBodyLen) break
+
+            var dataPos = 0
+            var sliceStart = 0
             for (s in 0 until segCount) {
-                val segLen = buf.u8(segTableStart + s)
-                if (segLen > buf.size - dataPos) return packets
+                val segLen = segTable.u8(s)
                 if (segLen > MAX_VORBIS_COMMENT_BYTES - packetLen) return packets
-                if (segLen > 0) {
-                    sliceStarts += dataPos
-                    sliceLengths += segLen
-                    packetLen += segLen
-                }
                 dataPos += segLen
+                packetLen += segLen
                 if (segLen < 255) {
-                    packets += assemblePacket(buf, sliceStarts, sliceLengths, packetLen)
-                    sliceStarts.clear()
-                    sliceLengths.clear()
+                    if (dataPos > sliceStart) chunks += pageBody.copyOfRange(sliceStart, dataPos)
+                    packets += joinChunks(chunks, packetLen)
+                    chunks.clear()
                     packetLen = 0
+                    sliceStart = dataPos
                     if (packets.size >= maxPackets) return packets
                 }
             }
-            pos = dataPos
+            if (dataPos > sliceStart) chunks += pageBody.copyOfRange(sliceStart, dataPos)
+            pos = bodyStart + pageBodyLen.toLong()
+            pagesRead++
         }
         return packets
     }
 
-    private fun assemblePacket(
-        buf: ByteArray,
-        sliceStarts: List<Int>,
-        sliceLengths: List<Int>,
-        totalLen: Int,
-    ): ByteArray {
+    private fun joinChunks(chunks: List<ByteArray>, totalLen: Int): ByteArray {
         if (totalLen <= 0) return ByteArray(0)
+        if (chunks.size == 1 && chunks[0].size == totalLen) return chunks[0]
         val out = ByteArray(totalLen)
         var dst = 0
-        for (i in sliceStarts.indices) {
-            val start = sliceStarts[i]
-            val len = sliceLengths[i]
-            buf.copyInto(out, destinationOffset = dst, startIndex = start, endIndex = start + len)
-            dst += len
+        for (chunk in chunks) {
+            chunk.copyInto(out, destinationOffset = dst)
+            dst += chunk.size
         }
         return out
     }
 
     private suspend fun findLastOggGranulePosition(source: RandomAccessSource): Long? {
-        val readLen = source.size.coerceAtMost(OGG_TAIL_READ_BYTES.toLong()).toInt()
-        val tail = source.readAt(source.size - readLen, readLen)
+        val initialLen = source.size.coerceAtMost(OGG_TAIL_INITIAL_READ_BYTES.toLong()).toInt()
+        findLastOggGranuleInTail(source.readAt(source.size - initialLen, initialLen))?.let { return it }
+        if (source.size <= OGG_TAIL_INITIAL_READ_BYTES.toLong()) return null
+        val fallbackLen = source.size.coerceAtMost(OGG_TAIL_FALLBACK_READ_BYTES.toLong()).toInt()
+        return findLastOggGranuleInTail(source.readAt(source.size - fallbackLen, fallbackLen))
+    }
+
+    private fun findLastOggGranuleInTail(tail: ByteArray): Long? {
         for (i in tail.size - 27 downTo 0) {
             if (tail[i] == 'O'.code.toByte() &&
                 tail[i + 1] == 'g'.code.toByte() &&

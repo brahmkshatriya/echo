@@ -1,7 +1,7 @@
 package dev.brahmkshatriya.echo.offline
 
-import dev.brahmkshatriya.echo.app.extensions.ComposableFeedItem
-import dev.brahmkshatriya.echo.app.extensions.EchoHistoryReader
+import dev.brahmkshatriya.echo.models.CategoryColor
+import dev.brahmkshatriya.echo.models.CategoryImage
 import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedFilter
 import dev.brahmkshatriya.echo.models.FeedFilterGroup
@@ -16,25 +16,16 @@ import dev.brahmkshatriya.echo.models.FeedSortOption
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.Playlist
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.toFeedPage
 import dev.brahmkshatriya.echo.offline.storage.OfflineDatabase
-import dev.brahmkshatriya.echo.offline.ui.OfflineStatusBannerCard
-import dev.brahmkshatriya.echo.offline.ui.shouldShowOfflineStatusBanner
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import kotlin.random.Random
 
 internal class OfflineExtensionBackend(
     internal val controller: OfflineLibraryController,
-    internal val history: EchoHistoryReader,
+    internal val renderStatusBanner: suspend () -> FeedItem.Custom? = { null },
 ) {
     private val homeShuffleSeed: Long = Random.nextLong()
-    internal val statusBannerItem = ComposableFeedItem(
-        id = "offline-status-banner",
-        contentType = "offline-status-banner",
-    ) {
-        OfflineStatusBannerCard(controller = controller)
-    }
 
     // ---- Home Feed ----
 
@@ -45,32 +36,31 @@ internal class OfflineExtensionBackend(
 
     suspend fun libraryPage(tabId: String, cursor: String?): FeedPage<FeedItem> {
         controller.loadState()
-        val hasTracks = controller.database.trackCount() > 0L
+        controller.syncWatchChangesIfAny()
         val page = when (tabId) {
+            "albums" -> albumsPage(query = null, cursor = cursor)
             "folders" -> foldersPage(parentPath = null, query = null, cursor = cursor, flatOverride = true)
             "filesystem" -> foldersPage(parentPath = null, query = null, cursor = cursor, flatOverride = false)
             else -> playlistsPage(cursor = cursor)
         }
-        if (cursor == null && shouldShowOfflineStatusBanner(controller, hasIndexedTracks = hasTracks)) {
-            return page.copy(items = listOf(statusBannerItem) + page.items)
-        }
-        return page
+        if (cursor != null) return page
+        val banner = renderStatusBanner() ?: return page
+        return page.copy(items = listOf(banner) + page.items)
     }
 
     // ---- Dynamic Feeds ----
 
     suspend fun dynamicFeedPage(ref: FeedRef, cursor: String?): FeedPage<FeedItem> {
-        controller.loadState()
+        controller.ensureReadStateLoaded()
         return when (ref.id) {
             FEED_SONGS -> songsPage(query = ref.query, cursor = cursor)
             FEED_SONGS_ADDED -> songsPage(
                 query = ref.query ?: FeedQuery(sortId = "added"),
                 cursor = cursor,
             )
-            FEED_PLAY_SONGS -> scopedTracksPage(
+            FEED_PLAY_SONGS -> playSongsPage(
                 query = ref.query,
                 cursor = cursor,
-                pageSize = PLAY_PAGE_SIZE,
             )
             FEED_ALBUMS -> albumsPage(query = ref.query, cursor = cursor)
             FEED_ARTISTS -> artistsPage(query = ref.query, cursor = cursor)
@@ -125,43 +115,163 @@ internal class OfflineExtensionBackend(
 
     // ---- Songs / Albums / Artists / Playlists / Folders / Genres ----
 
-    internal suspend fun songsPage(query: FeedQuery?, cursor: String?): FeedPage<FeedItem> =
-        scopedTracksPage(
+    internal suspend fun songsPage(query: FeedQuery?, cursor: String?): FeedPage<FeedItem> {
+        val canUseDbPagination = canServeTracksViaDb(query)
+        val shouldUseLightButtons = cursor != null ||
+            !query?.search.isNullOrBlank() ||
+            query?.sortId == "added" ||
+            (!controller.database.isCatalogLoaded() && controller.database.trackCount() > INLINE_TAXONOMY_TRACK_LIMIT)
+        if (canUseDbPagination && shouldUseLightButtons) {
+            val offset = cursor?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val [slice, total] = queryTracksViaDb(query, offset, PAGE_SIZE)
+            val nextCursor = if (offset + slice.size < total) (offset + slice.size).toString() else null
+            val buttons = if (cursor == null) buildSongsButtonsLightweight(hasItems = total > 0L, query = query) else null
+            return controller.toEchoTracks(slice).map(FeedItem::Media)
+                .toFeedPage(nextCursor = nextCursor, buttons = buttons)
+        }
+        return scopedTracksPage(
             query = query,
             cursor = cursor,
             buildButtons = { allTracks, _ -> buildSongsButtons(allTracks, query) },
         )
+    }
+
+    private suspend fun playSongsPage(query: FeedQuery?, cursor: String?): FeedPage<FeedItem> {
+        if (canServeTracksViaDb(query)) {
+            val offset = cursor?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val [slice, total] = queryTracksViaDb(query, offset, PLAY_PAGE_SIZE)
+            val nextCursor = if (offset + slice.size < total) (offset + slice.size).toString() else null
+            return controller.toEchoTracks(slice).map(FeedItem::Media)
+                .toFeedPage(nextCursor = nextCursor)
+        }
+        return scopedTracksPage(
+            query = query,
+            cursor = cursor,
+            pageSize = PLAY_PAGE_SIZE,
+        )
+    }
+
+    private fun canServeTracksViaDb(query: FeedQuery?): Boolean {
+        if (query == null) return true
+        val hasFilters = query.filters("genre").isNotEmpty() ||
+            query.excludedFilters("genre").isNotEmpty() ||
+            query.isToggled("lossless") ||
+            query.filters("origin").isNotEmpty()
+        if (hasFilters) return false
+        val hasSearch = !query.search.isNullOrBlank()
+        return if (hasSearch) {
+            query.sortId == null || query.sortId == "title"
+        } else {
+            query.sortId == null || query.sortId == "title" || query.sortId == "added"
+        }
+    }
+
+    private suspend fun queryTracksViaDb(
+        query: FeedQuery?,
+        offset: Int,
+        limit: Int,
+    ): Pair<List<IndexedTrack>, Long> {
+        val search = query?.search?.trim()?.takeIf { it.isNotEmpty() }
+        if (search != null) {
+            return controller.database.searchTracksPage(
+                query = search,
+                offset = offset,
+                limit = limit,
+                ascending = query.isReversed != true,
+            )
+        }
+        val sortBy = if (query?.sortId == "added") "added" else "title"
+        val ascending = if (sortBy == "added") {
+            query?.isReversed == true
+        } else {
+            query?.isReversed != true
+        }
+        return controller.database.loadTracksPage(
+            offset = offset,
+            limit = limit,
+            sortBy = sortBy,
+            ascending = ascending,
+        )
+    }
 
     internal suspend fun albumsPage(query: FeedQuery?, cursor: String?): FeedPage<FeedItem> {
+        val sortIsDefault = query == null || query.sortId == null || query.sortId == "title"
+        val buttons = if (cursor == null) buildAlbumsButtons(query) else null
+        if (sortIsDefault) {
+            val offset = cursor?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val search = query?.search?.trim()?.takeIf { it.isNotEmpty() }
+            val [slice, total] = if (search != null) {
+                controller.database.searchAlbumsPage(
+                    query = search,
+                    offset = offset,
+                    limit = PAGE_SIZE,
+                    ascending = query.isReversed != true,
+                )
+            } else {
+                controller.database.loadAlbumsPage(
+                    offset = offset,
+                    limit = PAGE_SIZE,
+                    ascending = query?.isReversed != true,
+                )
+            }
+            val nextCursor = if (offset + slice.size < total) (offset + slice.size).toString() else null
+            return controller.toEchoAlbums(slice).map(FeedItem::Media)
+                .toFeedPage(nextCursor = nextCursor, buttons = buttons)
+        }
         val allAlbums = controller.database.loadAllAlbums()
         val filtered = controller.queryAlbums(allAlbums, query)
         val (slice, nextCursor) = slicePage(filtered, cursor)
-        val buttons = if (cursor == null) buildAlbumsButtons(query) else null
-        return slice.map { StandardFeedItem.Media(controller.toEchoAlbum(it)) }
+        return controller.toEchoAlbums(slice).map(FeedItem::Media)
             .toFeedPage(nextCursor = nextCursor, buttons = buttons)
     }
 
     internal suspend fun artistsPage(query: FeedQuery?, cursor: String?): FeedPage<FeedItem> {
+        val sortIsDefault = query == null || query.sortId == null || query.sortId == "name"
+        val buttons = if (cursor == null) buildArtistsButtons(query) else null
+        if (sortIsDefault) {
+            val offset = cursor?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val search = query?.search?.trim()?.takeIf { it.isNotEmpty() }
+            val [slice, total] = if (search != null) {
+                controller.database.searchArtistsPage(
+                    query = search,
+                    offset = offset,
+                    limit = PAGE_SIZE,
+                    ascending = query.isReversed != true,
+                )
+            } else {
+                controller.database.loadArtistsPage(
+                    offset = offset,
+                    limit = PAGE_SIZE,
+                    ascending = query?.isReversed != true,
+                )
+            }
+            val nextCursor = if (offset + slice.size < total) (offset + slice.size).toString() else null
+            return controller.toEchoArtists(slice).map(FeedItem::Media)
+                .toFeedPage(nextCursor = nextCursor, buttons = buttons)
+        }
         val allArtists = controller.database.loadAllArtists()
         val filtered = controller.queryArtists(allArtists, query)
         val (slice, nextCursor) = slicePage(filtered, cursor)
-        val buttons = if (cursor == null) buildArtistsButtons(query) else null
-        return slice.map { StandardFeedItem.Media(controller.toEchoArtist(it)) }
+        return controller.toEchoArtists(slice).map(FeedItem::Media)
             .toFeedPage(nextCursor = nextCursor, buttons = buttons)
     }
 
     private suspend fun playlistsPage(cursor: String?): FeedPage<FeedItem> {
         if (cursor != null) return emptyList<FeedItem>().toFeedPage()
-        val tracksById = controller.database.loadTracksById()
-        val likedPlaylist = buildLikedPlaylist(tracksById)
-        val userPlaylists = controller.database.listPlaylists()
-            .map { controller.toEchoPlaylist(it, tracksById) }
+        val likedIds = controller.database.listLikedTrackIds()
+        val indexedPlaylists = controller.database.listPlaylists()
+        val neededIds = hashSetOf<String>()
+        neededIds.addAll(likedIds)
+        for (pl in indexedPlaylists) neededIds.addAll(pl.trackIds)
+        val tracksById = controller.database.getTracksByIds(neededIds)
+        val likedPlaylist = buildLikedPlaylist(tracksById, likedIds)
+        val userPlaylists = indexedPlaylists.map { controller.toEchoPlaylist(it, tracksById) }
         val allPlaylists = buildList {
             if (likedPlaylist != null) add(likedPlaylist)
             addAll(userPlaylists)
         }
         return allPlaylists
-            .map { StandardFeedItem.Media(it) }
+            .map { FeedItem.Media(it) }
             .toFeedPage(buttons = localSearchAndSortButtons())
     }
 
@@ -197,8 +307,8 @@ internal class OfflineExtensionBackend(
             }
         }
         val trackPage = slicePage(filteredDirect, cursor)
-        for (track in trackPage.slice) {
-            combinedItems += StandardFeedItem.Media(controller.toEchoTrack(track))
+        for (track in controller.toEchoTracks(trackPage.slice)) {
+            combinedItems += FeedItem.Media(track)
         }
 
         val buttons = when {
@@ -319,14 +429,18 @@ internal class OfflineExtensionBackend(
         }
         val (slice, nextCursor) = slicePage(filtered, cursor, pageSize = pageSize)
         val buttons = if (cursor == null) buildButtons?.invoke(allTracks, matching) else null
-        return slice.map { StandardFeedItem.Media(controller.toEchoTrack(it)) }
+        return controller.toEchoTracks(slice).map(FeedItem::Media)
             .toFeedPage(nextCursor = nextCursor, buttons = buttons)
     }
 
     // ---- Shared Helpers ----
 
-    internal suspend fun buildLikedPlaylist(tracksById: Map<String, IndexedTrack>): Playlist? {
-        val likedIds = controller.database.listLikedTrackIds().filter { it in tracksById }
+    internal suspend fun buildLikedPlaylist(
+        tracksById: Map<String, IndexedTrack>,
+        preloadedLikedIds: List<String>? = null,
+    ): Playlist? {
+        val likedIds = (preloadedLikedIds ?: controller.database.listLikedTrackIds())
+            .filter { it in tracksById }
         if (likedIds.isEmpty()) return null
         val pseudo = IndexedPlaylist(
             id = LIKED_PLAYLIST_ID,
@@ -339,7 +453,7 @@ internal class OfflineExtensionBackend(
         return controller.toEchoPlaylist(pseudo, tracksById)
     }
 
-    internal suspend fun folderToCategory(entry: OfflineFolderEntry): StandardFeedItem.Category {
+    internal suspend fun folderToCategory(entry: OfflineFolderEntry): FeedItem.Category {
         val cover = controller.resolveCover(entry.sampleCoverKey, entry.sampleFolderCoverUri, entry.sampleRootId)
         val parts = buildList {
             if (entry.subfolderCount > 0) {
@@ -348,11 +462,11 @@ internal class OfflineExtensionBackend(
             add(songCountLabel(entry.trackCount))
         }
         val subtitle = parts.joinToString(" • ")
-        return StandardFeedItem.Category(
+        return FeedItem.Category(
             id = "folder:${entry.folderPath}",
             title = entry.displayName,
             subtitle = subtitle,
-            image = cover,
+            image = cover?.let(CategoryImage::Start),
             feed = FeedRef(
                 id = FEED_FOLDER,
                 title = entry.displayName,
@@ -367,8 +481,7 @@ internal class OfflineExtensionBackend(
 
     private suspend fun loadPlayCounts(): Map<String, Long> =
         runCatchingNonCancellation {
-            history.topTracks(limit = 500)
-                .associate { it.trackId to it.playCount }
+            controller.database.topTrackCounts(limit = 500).toMap()
         }.getOrDefault(emptyMap())
 }
 
@@ -418,24 +531,48 @@ internal fun buildSongsButtons(
     }
     return FeedButtons(
         search = FeedSearch.Custom(placeholder = "Search songs"),
-        sort = customSort(
-            options = listOf(
-                sortOption("title", "Title"),
-                sortOption("added", "Date Added"),
-                sortOption("artist", "Artist"),
-                sortOption("album", "Album"),
-                sortOption("year", "Year"),
-                sortOption("duration", "Duration"),
-                sortOption("plays", "Play Count"),
-            ),
-            query = query,
-        ),
+        sort = buildSongsSort(query),
         filter = FeedFilter.Custom(groups = filterGroups),
         customFeed = FeedRef(FEED_SONGS, title = "Songs"),
         showPlayAndShuffle = allTracks.isNotEmpty(),
         customTracks = FeedRef(FEED_PLAY_SONGS, title = "Songs", query = query),
     )
 }
+
+internal fun buildSongsButtonsLightweight(
+    hasItems: Boolean,
+    query: FeedQuery?,
+): FeedButtons = FeedButtons(
+    search = FeedSearch.Custom(placeholder = "Search songs"),
+    sort = buildSongsSort(query),
+    filter = FeedFilter.Custom(
+        groups = listOf(
+            FeedFilterGroup.Toggle(
+                id = "lossless",
+                title = "Lossless only (FLAC / ALAC / WAV)",
+                selected = query?.isToggled("lossless") == true,
+            ),
+        ),
+    ),
+    customFeed = FeedRef(FEED_SONGS, title = "Songs"),
+    showPlayAndShuffle = hasItems,
+    customTracks = FeedRef(FEED_PLAY_SONGS, title = "Songs", query = query),
+)
+
+private fun buildSongsSort(query: FeedQuery?): FeedSort.Custom = customSort(
+    options = listOf(
+        sortOption("title", "Title"),
+        sortOption("added", "Date Added"),
+        sortOption("artist", "Artist"),
+        sortOption("album", "Album"),
+        sortOption("year", "Year"),
+        sortOption("duration", "Duration"),
+        sortOption("plays", "Play Count"),
+    ),
+    query = query,
+)
+
+private const val INLINE_TAXONOMY_TRACK_LIMIT: Long = 1_500L
 
 internal fun buildAlbumsButtons(query: FeedQuery?): FeedButtons = FeedButtons(
     search = FeedSearch.Custom(placeholder = "Search albums"),
@@ -584,15 +721,15 @@ internal fun tracksForDecade(allTracks: List<IndexedTrack>, decade: Int): List<I
 internal fun genreToCategory(
     genre: IndexedGenreSummary,
     sampleCover: ImageSource? = null,
-): StandardFeedItem.Category {
+): FeedItem.Category {
     val color = GENRE_PALETTE[(genre.name.lowercase().hashCode() and Int.MAX_VALUE) % GENRE_PALETTE.size]
     val subtitle = songCountLabel(genre.trackCount)
-    return StandardFeedItem.Category(
+    return FeedItem.Category(
         id = "genre:${genre.name.lowercase()}",
         title = genre.name,
         subtitle = subtitle,
-        image = sampleCover,
-        backgroundColor = color,
+        image = sampleCover?.let(CategoryImage::Angled),
+        backgroundColor = CategoryColor.Custom(color),
         feed = FeedRef(
             id = FEED_GENRE,
             title = genre.name,

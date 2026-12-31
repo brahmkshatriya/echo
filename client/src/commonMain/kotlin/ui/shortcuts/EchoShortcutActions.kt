@@ -16,6 +16,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
+import dev.brahmkshatriya.echo.app.ui.LocalDesktopUnmountGuard
 import dev.brahmkshatriya.echo.app.ui.Settings
 import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
 import dev.brahmkshatriya.echo.app.ui.components.ContentOverlayHost
@@ -35,12 +36,15 @@ internal fun ShortcutTextInputTracker(
     attachComposeKeyListeners: Boolean,
     content: @Composable () -> Unit,
 ) {
-    val interceptor = remember(controller) {
+    val unmountGuard = LocalDesktopUnmountGuard.current
+    val interceptor = remember(controller, unmountGuard) {
         PlatformTextInputInterceptor { request, nextHandler ->
             controller.onTextInputStarted()
+            val pin = unmountGuard?.pinUnsafeToUnmount()
             try {
                 nextHandler.startInputMethod(request)
             } finally {
+                pin?.release()
                 controller.onTextInputEnded()
             }
         }

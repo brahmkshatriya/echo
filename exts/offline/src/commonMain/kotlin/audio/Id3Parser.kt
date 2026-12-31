@@ -10,8 +10,10 @@ import dev.brahmkshatriya.echo.models.Lyrics
  */
 internal object Id3Parser {
     private const val MAX_TAG_BYTES = 16 * 1024 * 1024
+    private const val MAX_TAG_SKIP_BYTES = 256 * 1024 * 1024
     private const val MAX_UNSYNC_TAG_BYTES = 2 * 1024 * 1024
     private const val MAX_HEADER_PREFETCH = 256 * 1024
+    private const val MAX_STREAMING_FRAMES = 4096
     private const val MPEG_SCAN_BYTES = 32 * 1024
     private val parenGenreRegex = Regex("""\((\d+)\)""")
 
@@ -22,7 +24,7 @@ internal object Id3Parser {
         if (major !in 2..4) return -1L
         val flags = head.u8(5)
         val tagSize = head.syncSafeInt(6)
-        if (tagSize !in 1..MAX_TAG_BYTES) return -1L
+        if (tagSize !in 1..MAX_TAG_SKIP_BYTES) return -1L
         val footerBytes = if (major == 4 && (flags and 0x10) != 0) 10L else 0L
         return 10L + tagSize.toLong() + footerBytes
     }
@@ -62,13 +64,13 @@ internal object Id3Parser {
         if (major !in 2..4) return 0L
         val flags = head.u8(5)
         val tagSize = head.syncSafeInt(6)
-        if (tagSize !in 1..MAX_TAG_BYTES) return 0L
+        if (tagSize !in 1..MAX_TAG_SKIP_BYTES) return 0L
 
         val globalUnsync = (flags and 0x80) != 0
         val hasExtended = major >= 3 && (flags and 0x40) != 0
         val hasFooter = major == 4 && (flags and 0x10) != 0
         val bodyOffset = tagOffset + 10L
-        val tagEnd = bodyOffset + tagSize + if (hasFooter) 10L else 0L
+        val tagEnd = bodyOffset + tagSize.toLong() + if (hasFooter) 10L else 0L
 
         if (globalUnsync && major < 4 && tagSize > MAX_UNSYNC_TAG_BYTES) {
             return tagEnd
@@ -95,7 +97,7 @@ internal object Id3Parser {
             if (body[pos] == 0.toByte()) break
             val frameId = body.ascii(pos, if (major == 2) 3 else 4)
             if (!isValidFrameId(frameId)) break
-            val rawFrameSize = readFrameSize(body, pos, major)
+            val rawFrameSize = resolveBufferedFrameSize(body, pos, headerSize, major)
             if (rawFrameSize <= 0L) break
             val frameFlags = if (major >= 3) body.u16BE(pos + 8) else 0
             val payloadStart = pos + headerSize
@@ -142,18 +144,20 @@ internal object Id3Parser {
         }
         val headerSize = if (major == 2) 6 else 10
         val headerSizeLong = headerSize.toLong()
-        while (rel <= tagSizeLong - headerSizeLong) {
+        var framesRead = 0
+        while (rel <= tagSizeLong - headerSizeLong && framesRead++ < MAX_STREAMING_FRAMES) {
             val fh = source.readAt(bodyOffset + rel, headerSize)
             if (fh.size < headerSize || fh[0] == 0.toByte()) break
             val frameId = fh.ascii(0, if (major == 2) 3 else 4)
             if (!isValidFrameId(frameId)) break
-            val frameSize = readFrameSize(fh, 0, major)
-            if (frameSize <= 0L || frameSize > tagSizeLong - rel - headerSizeLong) break
+            val remainingPayload = tagSizeLong - rel - headerSizeLong
+            val frameSize = resolveStreamingFrameSize(source, fh, bodyOffset + rel + headerSizeLong, remainingPayload, major)
+            if (frameSize <= 0L || frameSize > remainingPayload) break
             val frameFlags = if (major >= 3) fh.u16BE(8) else 0
             val filePayloadOffset = bodyOffset + rel + headerSizeLong
 
             if (frameId == "APIC" || frameId == "PIC") {
-                if (out.artwork == null && frameSize <= MAX_TAG_BYTES.toLong()) {
+                if (!out.artworkIsFrontCover && frameSize <= MAX_TAG_BYTES.toLong()) {
                     parseStreamingArtworkFrame(
                         source = source,
                         frameId = frameId,
@@ -230,10 +234,62 @@ internal object Id3Parser {
         return extSize.coerceIn(0L, maxLen.toLong()).toInt()
     }
 
-    private fun readFrameSize(buf: ByteArray, pos: Int, major: Int): Long = when (major) {
-        2 -> buf.u24BE(pos + 3).toLong()
-        4 -> buf.syncSafeInt(pos + 4).toLong()
-        else -> buf.u32BE(pos + 4)
+    private fun hasHighBitInFrameSize(buf: ByteArray, pos: Int): Boolean =
+        ((buf.u8(pos + 4) or buf.u8(pos + 5) or buf.u8(pos + 6) or buf.u8(pos + 7)) and 0x80) != 0
+
+    private fun looksLikeFrameBoundary(buf: ByteArray, offset: Int): Boolean {
+        if (offset == buf.size) return true
+        if (offset > buf.size) return false
+        return buf[offset] == 0.toByte() || (offset + 4 <= buf.size && isValidFrameId(buf.ascii(offset, 4)))
+    }
+
+    private fun resolveBufferedFrameSize(buf: ByteArray, pos: Int, headerSize: Int, major: Int): Long {
+        if (major == 2) return buf.u24BE(pos + 3).toLong()
+        if (major != 4) return buf.u32BE(pos + 4)
+        val u32Size = buf.u32BE(pos + 4)
+        if (hasHighBitInFrameSize(buf, pos)) return u32Size
+        val syncSize = buf.syncSafeInt(pos + 4).toLong()
+        if (syncSize == u32Size) return syncSize
+        val payloadStart = pos + headerSize
+        val remaining = (buf.size - payloadStart).toLong()
+        val syncValid = syncSize in 1L..remaining && looksLikeFrameBoundary(buf, payloadStart + syncSize.toInt())
+        if (syncValid) return syncSize
+        val u32Valid = u32Size in 1L..remaining && looksLikeFrameBoundary(buf, payloadStart + u32Size.toInt())
+        return if (u32Valid) u32Size else syncSize
+    }
+
+    private suspend fun resolveStreamingFrameSize(
+        source: RandomAccessSource,
+        fh: ByteArray,
+        payloadOffset: Long,
+        remainingPayload: Long,
+        major: Int,
+    ): Long {
+        if (major == 2) return fh.u24BE(3).toLong()
+        if (major != 4) return fh.u32BE(4)
+        val u32Size = fh.u32BE(4)
+        if (hasHighBitInFrameSize(fh, 0)) return u32Size
+        val syncSize = fh.syncSafeInt(4).toLong()
+        if (syncSize == u32Size) return syncSize
+        if (syncSize in 1L..remainingPayload && looksLikeStreamingBoundary(source, payloadOffset + syncSize, remainingPayload - syncSize)) {
+            return syncSize
+        }
+        if (u32Size in 1L..remainingPayload && looksLikeStreamingBoundary(source, payloadOffset + u32Size, remainingPayload - u32Size)) {
+            return u32Size
+        }
+        return syncSize
+    }
+
+    private suspend fun looksLikeStreamingBoundary(
+        source: RandomAccessSource,
+        nextOffset: Long,
+        bytesAfter: Long,
+    ): Boolean {
+        if (bytesAfter == 0L) return true
+        if (bytesAfter < 0L) return false
+        val probe = source.readAt(nextOffset, 4)
+        if (probe.isEmpty()) return false
+        return probe[0] == 0.toByte() || (probe.size == 4 && isValidFrameId(probe.ascii(0, 4)))
     }
 
     private fun isValidFrameId(id: String): Boolean =
@@ -294,7 +350,7 @@ internal object Id3Parser {
             "TXXX" -> parseTxxxFrame(data, start, end, out)
             "USLT", "ULT" -> if (out.embeddedLyrics == null) parseUsltFrame(data, start, end, out)
             "SYLT" -> parseSyltFrame(data, start, end, out)
-            "APIC", "PIC" -> if (out.artwork == null) {
+            "APIC", "PIC" -> if (!out.artworkIsFrontCover) {
                 parseArtworkFrame(frameId, data, start, end, baseOffset, end - start, out)
             }
             "CHAP" -> parseChapterFrame(data, start, end, out)
@@ -360,12 +416,12 @@ internal object Id3Parser {
         if (entries.isEmpty()) return
         val sorted = entries.sortedBy { it.ms }
         out.embeddedLyrics = Lyrics.Line(
-            sorted.mapIndexed { idx, [ms, text] ->
-                val endMs = sorted.getOrNull(idx + 1)?.ms?.takeIf { it > ms } ?: (ms + 4_000L)
+            sorted.mapIndexed { idx, entry ->
+                val endMs = sorted.getOrNull(idx + 1)?.ms?.takeIf { it > entry.ms } ?: (entry.ms + 4_000L)
                 Lyrics.LineLyric(
-                    startMs = ms,
+                    startMs = entry.ms,
                     endMs = endMs,
-                    text = text,
+                    text = entry.text,
                 )
             },
         )
@@ -400,7 +456,8 @@ internal object Id3Parser {
             pos = mimeEnd + 1
         }
         if (pos >= end) return
-        pos += 1 // picture type
+        val pictureType = data.u8(pos)
+        pos += 1
         val descEnd = findNullTerminator(data, pos, end, encoding)
         if (descEnd < 0) return
         val imageStartInBuf = descEnd + terminatorSize(encoding)
@@ -408,7 +465,7 @@ internal object Id3Parser {
         val imageLength = totalFrameBytes - headerConsumed
         if (imageLength <= 0) return
 
-        out.artwork = if (filePayloadOffset >= 0L) {
+        val ref = if (filePayloadOffset >= 0L) {
             EmbeddedArtworkRef(
                 offset = filePayloadOffset + headerConsumed,
                 length = imageLength,
@@ -421,6 +478,7 @@ internal object Id3Parser {
                 mimeType = mime,
             )
         }
+        out.offerArtwork(ref, pictureType)
     }
 
     private fun parseChapterFrame(data: ByteArray, start: Int, end: Int, out: MutableAudioMetadata) {
@@ -507,7 +565,7 @@ internal object Id3Parser {
         }
     }
 
-    private data class MpegFrameHeader(
+    private class MpegFrameHeader(
         val mpegVersion: Int,
         val layer: Int,
         val bitrateKbps: Int,
@@ -671,7 +729,7 @@ internal object Id3Parser {
 
     private fun terminatorSize(encoding: Int): Int = if (encoding == 1 || encoding == 2) 2 else 1
 
-    private data class SyltEntry(
+    private class SyltEntry(
         val ms: Long,
         val text: String,
     )

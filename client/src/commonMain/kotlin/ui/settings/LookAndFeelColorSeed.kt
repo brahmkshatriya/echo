@@ -387,12 +387,12 @@ private fun SystemSeedSummaryStrip(systemTheme: PlatformSystemTheme) {
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "System main colors",
+                text = "System colors",
                 style = typography.labelLarge,
                 color = colorScheme.onSurface,
             )
             Text(
-                text = "Re-styled with the generator below",
+                text = "Styled below",
                 style = typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
@@ -586,7 +586,7 @@ private fun ImageSeedStrip(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = if (hasImage) imageName ?: "Selected image" else "Choose an image",
+                text = if (hasImage) imageName ?: "Picked image" else "Pick an image",
                 style = typography.labelLarge,
                 color = colorScheme.onSurface,
                 maxLines = 1,
@@ -602,7 +602,7 @@ private fun ImageSeedStrip(
                 )
             } else {
                 Text(
-                    text = "Extract theme colors from any picture",
+                    text = "Steal colors from any picture",
                     style = typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
                 )

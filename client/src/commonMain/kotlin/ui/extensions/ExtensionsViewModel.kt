@@ -6,6 +6,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.brahmkshatriya.echo.app.extensions.AvailableExtension
@@ -15,9 +16,13 @@ import dev.brahmkshatriya.echo.app.extensions.hasContentCapabilities
 import dev.brahmkshatriya.echo.app.extensions.hasLyricsCapabilities
 import dev.brahmkshatriya.echo.app.extensions.hasTrackerCapabilities
 import dev.brahmkshatriya.echo.app.extensions.matchesExtensionsMode
+import dev.brahmkshatriya.echo.app.ui.SavedExtensionsUiState
+import dev.brahmkshatriya.echo.app.ui.UiSessionStore
+import dev.brahmkshatriya.echo.app.ui.restoreTextAndSelection
 import dev.brahmkshatriya.echo.manifest.EchoAdultContent
 import dev.brahmkshatriya.echo.models.Capability
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 enum class ExtensionListCategory(val label: String) {
@@ -52,6 +57,7 @@ internal fun EchoAdultContent.matchesExtensionSearchPool(
 
 class ExtensionsViewModel(
     val extensionComponent: ExtensionComponent,
+    private val uiSessionStore: UiSessionStore? = null,
 ) : ViewModel() {
 
     private var refreshJob: Job? = null
@@ -70,6 +76,52 @@ class ExtensionsViewModel(
     var sortAscending by mutableStateOf(ExtensionSortOption.CustomOrder.defaultAscending)
     var storesDialogVisible by mutableStateOf(false)
     val searchTextFieldState = TextFieldState()
+
+    init {
+        restoreSavedUiState()
+        observeUiStatePersistence()
+    }
+
+    private fun restoreSavedUiState() {
+        val saved = uiSessionStore?.extensionsUiState ?: return
+        selectedCategory = saved.selectedCategory?.let { name ->
+            ExtensionListCategory.entries.firstOrNull { it.name == name }
+        }
+        selectedNotInstalledCategory = saved.selectedNotInstalledCategory?.let { name ->
+            ExtensionListCategory.entries.firstOrNull { it.name == name }
+        }
+        saved.sortOption?.let { name ->
+            ExtensionSortOption.entries.firstOrNull { it.name == name }?.let { sortOption = it }
+        }
+        sortAscending = saved.sortAscending
+        if (saved.searchQuery.isNotEmpty()) {
+            searchTextFieldState.restoreTextAndSelection(
+                value = saved.searchQuery,
+                selectionStart = saved.searchSelectionStart,
+                selectionEnd = saved.searchSelectionEnd,
+            )
+        }
+    }
+
+    private fun observeUiStatePersistence() {
+        val store = uiSessionStore ?: return
+        viewModelScope.launch {
+            snapshotFlow {
+                val sel = searchTextFieldState.selection
+                SavedExtensionsUiState(
+                    searchQuery = searchTextFieldState.text.toString(),
+                    searchSelectionStart = sel.start,
+                    searchSelectionEnd = sel.end,
+                    selectedCategory = selectedCategory?.name,
+                    selectedNotInstalledCategory = selectedNotInstalledCategory?.name,
+                    sortOption = sortOption.takeIf { it != ExtensionSortOption.CustomOrder }?.name,
+                    sortAscending = sortAscending,
+                )
+            }
+                .distinctUntilChanged()
+                .collect(store::updateExtensionsUiState)
+        }
+    }
 
     val showAdultExtensions: Boolean
         get() = extensionComponent.showAdultExtensions

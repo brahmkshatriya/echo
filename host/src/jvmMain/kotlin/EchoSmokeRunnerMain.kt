@@ -7,8 +7,11 @@ import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.extractTracks
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -56,7 +59,7 @@ public object EchoSmokeRunnerMain {
 
     private suspend fun runSmokeArchive(archiveFile: File, live: Boolean, query: String) {
         val archive = EchoPackageReader.read(archiveFile.readBytes(), verifyChecksums = true)
-        val runtime = JvmEchoRuntimeResources.loadEmbeddedWasmtimeRuntime()
+        val runtime = JvmEchoRuntimeResources.loadEmbeddedNanoWasmRuntime()
         val pushedEventsLock = Mutex()
         val pushedEvents = mutableListOf<String>()
         val manager = WasmExtensionManager(
@@ -121,9 +124,11 @@ public object EchoSmokeRunnerMain {
                 logResolvedStream(ext, loadedTrack, streamable)
             }
         }
-        if (Capability.EventStream in ext.capabilities) {
-            val streamed = ext.openEventStream().toList()
-            println("ECHO_LIVE[${ext.info.id}]: eventStreamCount=${streamed.size} events=$streamed")
+        if (Capability.BackgroundEvents in ext.capabilities) {
+            val streamed = withTimeoutOrNull(2_000.milliseconds) {
+                ext.openBackgroundEvents().take(3).toList()
+            }.orEmpty()
+            println("ECHO_LIVE[${ext.info.id}]: backgroundEventsCount=${streamed.size} events=$streamed")
         }
     }
 

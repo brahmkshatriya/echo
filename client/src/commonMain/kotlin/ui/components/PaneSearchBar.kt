@@ -221,7 +221,7 @@ fun ResponsiveSearchBarOverlay(
     onDismiss: () -> Unit,
     compactBackgroundColor: Color = colorScheme.surfaceContainerLow,
     startPadding: Dp = 0.dp,
-    extendToBottom: Boolean = false,
+    extendToBottom: Boolean = true,
     content: @Composable (fillHeight: Boolean) -> Unit,
 ) {
     val dockedSearchShape = remember { RoundedCornerShape(DockedSearchCornerRadius) }
@@ -339,7 +339,7 @@ fun PaneExpandedSearchBar(
     outlineColor: Color = Color.Unspecified,
     overlayKey: String = "extensions-pane-search",
     startPadding: Dp = 0.dp,
-    extendToBottom: Boolean = false,
+    extendToBottom: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (state.currentValue == SearchBarValue.Collapsed && state.targetValue == SearchBarValue.Collapsed) {

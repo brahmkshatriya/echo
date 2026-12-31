@@ -2,10 +2,13 @@ package dev.brahmkshatriya.echo.app.platform
 
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shader
@@ -17,6 +20,9 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.skiaShader
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mikepenz.hypnoticcanvas.RuntimeEffect
 import dev.brahmkshatriya.echo.app.ui.components.WavyGrainyShader
 import dev.brahmkshatriya.echo.app.ui.theme.LocalIsDarkTheme
@@ -44,6 +50,44 @@ import org.jetbrains.skia.impl.Managed
 
 internal actual val fluidShaderSupported: Boolean = true
 
+private class SkiaFluidGpuContextHolder {
+    var directContext: DirectContext? = null
+}
+
+private val LocalSkiaFluidGpuContext = staticCompositionLocalOf<SkiaFluidGpuContextHolder?> { null }
+
+@Composable
+internal actual fun ProvideFluidGpuContext(content: @Composable (Modifier) -> Unit) {
+    val holder = remember { SkiaFluidGpuContextHolder() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(holder) {
+        onDispose { holder.directContext = null }
+    }
+    DisposableEffect(lifecycleOwner, holder) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                holder.directContext = null
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val captureModifier = remember(holder) {
+        Modifier.drawWithContent {
+            drawIntoCanvas { composeCanvas ->
+                val live = composeCanvas.skiaCanvas.recordingContext
+                if (live != null) {
+                    holder.directContext = live
+                }
+            }
+            drawContent()
+        }
+    }
+    CompositionLocalProvider(LocalSkiaFluidGpuContext provides holder) {
+        content(captureModifier)
+    }
+}
+
 /**
  * Caches the 1/3-resolution SkSL fluid output in a reusable offscreen GPU [Surface] (or raster
  * [Surface] under software rendering) so high-refresh-rate UI animations overlaid on the player
@@ -63,8 +107,19 @@ internal actual fun FluidShaderSurface(
     visibleHeight: ((totalHeightPx: Float, density: Density) -> Float)?,
 ) {
     val cache = remember(shader, effect) { SkiaFluidSurfaceCache() }
+    val gpuContextHolder = LocalSkiaFluidGpuContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(cache) {
         onDispose { cache.close() }
+    }
+    DisposableEffect(lifecycleOwner, cache) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                cache.releaseBackgroundResources()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val grainBrush = remember(grain) {
         ShaderBrush(
@@ -97,6 +152,7 @@ internal actual fun FluidShaderSurface(
                 val skiaCanvas = composeCanvas.skiaCanvas
                 cache.drawFluid(
                     targetCanvas = skiaCanvas,
+                    capturedContext = gpuContextHolder?.directContext,
                     shader = shader,
                     effect = effect,
                     renderWidth = renderWidth,
@@ -187,7 +243,10 @@ private fun computeVisibleFluidRows(
 }
 
 private class SkiaFluidSurfaceCache {
-    private var surface: Surface? = null
+    // Double-buffer the 1/3-res offscreen GPU surface so recording a new RenderNode display list
+    // never writes into the backing texture still referenced by the previous SkPicture snapshot.
+    private val surfaces = arrayOfNulls<Surface>(2)
+    private var nextSurfaceSlot: Int = 0
     private var snapshot: Image? = null
     private var shaderPaint: Paint? = null
     private var filterPaint: Paint? = null
@@ -214,6 +273,7 @@ private class SkiaFluidSurfaceCache {
 
     fun drawFluid(
         targetCanvas: SkiaCanvas,
+        capturedContext: DirectContext?,
         shader: WavyGrainyShader,
         effect: RuntimeEffect,
         renderWidth: Int,
@@ -227,10 +287,26 @@ private class SkiaFluidSurfaceCache {
         artworkVersion: Int,
         artworkMix: Float,
     ) {
+        val existingSnapshot = snapshot
+        val contentMatchesCached =
+            existingSnapshot != null &&
+                width == renderWidth &&
+                height == renderHeight &&
+                frame == cachedFrame &&
+                materialVersion == cachedMaterialVersion &&
+                artworkVersion == cachedArtworkVersion &&
+                artworkMix == cachedArtworkMix &&
+                neededRows <= cachedValidRows
+        if (contentMatchesCached) {
+            drawCachedSnapshot(targetCanvas, existingSnapshot, renderWidth, neededRows, dstWidth, dstHeight)
+            return
+        }
+
         val context = targetCanvas.recordingContext
+            ?: capturedContext?.takeIf { isSkiaGpuContextCurrent() }
         if (context == null) {
-            // Inside a Compose graphicsLayer / SkPictureRecorder, recordingContext is null.
-            // Record a GPU-executed source ImageFilter instead of falling back to CPU rasterization.
+            // Inside a Compose graphicsLayer / SkPictureRecorder before the GPU context is active
+            // (or under software rendering), record a GPU-executed source ImageFilter fallback.
             drawRecordedGpuFilter(
                 targetCanvas = targetCanvas,
                 shader = shader,
@@ -261,6 +337,18 @@ private class SkiaFluidSurfaceCache {
                 artworkVersion = artworkVersion,
                 artworkMix = artworkMix,
             ) ?: return
+        releaseRecordedFilter()
+        drawCachedSnapshot(targetCanvas, image, renderWidth, neededRows, dstWidth, dstHeight)
+    }
+
+    private fun drawCachedSnapshot(
+        targetCanvas: SkiaCanvas,
+        image: Image,
+        renderWidth: Int,
+        neededRows: Int,
+        dstWidth: Float,
+        dstHeight: Float,
+    ) {
         targetCanvas.drawImageRect(
             image = image,
             src = SkiaRect.makeXYWH(0f, 0f, renderWidth.toFloat(), neededRows.toFloat()),
@@ -387,7 +475,13 @@ private class SkiaFluidSurfaceCache {
         artworkVersion: Int,
         artworkMix: Float,
     ): Image? {
-        val targetSurface = ensureGpuSurface(context, renderWidth, renderHeight) ?: return null
+        if (renderWidth <= 0 || renderHeight <= 0) return null
+        if (width != renderWidth || height != renderHeight || lastContext != context) {
+            releaseSurface()
+            width = renderWidth
+            height = renderHeight
+            lastContext = context
+        }
         val contentChanged =
             snapshot == null ||
                 frame != cachedFrame ||
@@ -397,9 +491,9 @@ private class SkiaFluidSurfaceCache {
                 neededRows > cachedValidRows
         if (!contentChanged) return snapshot
 
-        // Release the previous snapshot before writing so Ganesh keeps the surface uniquely
-        // referenced and updates the GPU texture in place without a copy-on-write clone.
-        releaseSnapshot()
+        val slot = nextSurfaceSlot
+        nextSurfaceSlot = 1 - slot
+        val targetSurface = ensureGpuSurfaceSlot(context, slot, renderWidth, renderHeight) ?: return null
         renderFluidRows(
             surface = targetSurface,
             shader = shader,
@@ -409,42 +503,48 @@ private class SkiaFluidSurfaceCache {
             activeRows = neededRows,
             artworkMix = artworkMix,
         )
-        snapshot = runCatching { targetSurface.makeImageSnapshot() }.getOrNull()
+        val nextSnapshot = runCatching { targetSurface.makeImageSnapshot() }.getOrNull() ?: return null
+        releaseSnapshot()
+        snapshot = nextSnapshot
         cachedFrame = frame
         cachedMaterialVersion = materialVersion
         cachedArtworkVersion = artworkVersion
         cachedArtworkMix = artworkMix
         cachedValidRows = neededRows
-        return snapshot
+        return nextSnapshot
     }
 
-    fun close() {
-        releaseSurface()
+    private fun releaseRecordedFilter() {
+        if (cachedFilter == null) return
         filterPaint?.imageFilter = null
         closeQuietly(cachedFilter)
         cachedFilter = null
+        filterFrame = Int.MIN_VALUE
+    }
+
+    fun releaseBackgroundResources() {
+        releaseSurface()
+        releaseRecordedFilter()
+    }
+
+    fun close() {
+        releaseBackgroundResources()
         closeQuietly(filterPaint)
         filterPaint = null
         closeQuietly(shaderPaint)
         shaderPaint = null
     }
 
-    private fun ensureGpuSurface(
+    private fun ensureGpuSurfaceSlot(
         context: DirectContext,
+        slot: Int,
         renderWidth: Int,
         renderHeight: Int,
     ): Surface? {
-        if (renderWidth <= 0 || renderHeight <= 0) return null
-        val existing = surface
-        if (existing != null && width == renderWidth && height == renderHeight && lastContext == context) {
-            return existing
-        }
-        releaseSurface()
+        val existing = surfaces[slot]
+        if (existing != null) return existing
         val created = createGpuBackingSurface(context, renderWidth, renderHeight) ?: return null
-        surface = created
-        width = renderWidth
-        height = renderHeight
-        lastContext = context
+        surfaces[slot] = created
         return created
     }
 
@@ -521,13 +621,16 @@ private class SkiaFluidSurfaceCache {
 
     private fun releaseSurface() {
         releaseSnapshot()
-        val current = surface
-        surface = null
+        for (index in surfaces.indices) {
+            val current = surfaces[index]
+            surfaces[index] = null
+            closeQuietly(current)
+        }
+        nextSurfaceSlot = 0
         width = 0
         height = 0
         lastContext = null
         cachedValidRows = 0
-        closeQuietly(current)
     }
 
     private fun closeQuietly(resource: Managed?) {

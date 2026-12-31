@@ -1,5 +1,7 @@
 package dev.brahmkshatriya.echo.offline
 
+import dev.brahmkshatriya.echo.dsl.EchoFiles
+import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.FeedQuery
@@ -12,6 +14,7 @@ import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.offline.artwork.OfflineArtistImageService
+import dev.brahmkshatriya.echo.offline.artwork.OfflineOnlineCoverService
 import dev.brahmkshatriya.echo.offline.audio.AudioMetadataParser
 import dev.brahmkshatriya.echo.offline.audio.LrcParser
 import dev.brahmkshatriya.echo.offline.scanner.OfflineLibraryScanner
@@ -22,66 +25,51 @@ import dev.brahmkshatriya.echo.offline.storage.OfflineCoverCache
 import dev.brahmkshatriya.echo.offline.storage.OfflineDatabase
 import dev.brahmkshatriya.echo.offline.storage.offlineNowMs
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
-import dev.brahmkshatriya.kmpstorage.KmpStorage
 import io.ktor.client.HttpClient
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 /**
- * High-level controller owning Echo's offline library database, cover cache, settings,
- * incremental scanner, and Echo model mapping. Shared between the built-in OfflineExtension
- * handlers and its native Compose folder/settings UI.
+ * High-level controller owning Echo's offline library catalog, cover cache, settings,
+ * incremental scanner, and Echo model mapping for portable `echo-offline.ewasm`.
  */
 class OfflineLibraryController(
-    storage: KmpStorage,
-    val source: LocalMusicSource,
+    storage: EchoStorage,
+    files: EchoFiles,
     private val onLibraryChanged: suspend () -> Unit = {},
-    onArtistImagesUpdated: suspend () -> Unit = onLibraryChanged,
-    private val watchDebounceMs: Long = DEFAULT_WATCH_DEBOUNCE_MS,
+    private val onUiStateChanged: suspend () -> Unit = {},
+    private val onScanProgress: suspend (OfflineScanState) -> Unit = {},
     httpClient: HttpClient? = null,
     isOnline: () -> Boolean = { true },
 ) {
     val database: OfflineDatabase = OfflineDatabase(storage)
-    val coverCache: OfflineCoverCache = OfflineCoverCache(storage)
-    val scanner: OfflineLibraryScanner = OfflineLibraryScanner(database, coverCache, source)
+    val coverCache: OfflineCoverCache = OfflineCoverCache(files, storage)
+    val source: LocalMusicSource = LocalMusicSource(files)
 
-    private val settingsKv = storage.keyValue(SETTINGS_NAMESPACE)
     private val settingsJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
-    private val workJob = SupervisorJob()
-    private val workScope = CoroutineScope(workJob + Dispatchers.Default)
     private val settingsLock = Mutex()
-    private val watcherLock = Mutex()
-    private val watcherSyncLock = Mutex()
-    private var isActive = false
-    private var watcherGeneration = 0L
-    private var activationJob: Job? = null
-    private val settingsRescanLock = Mutex()
-    private var settingsRescanJob: Job? = null
-    private var pendingSettingsRescan = false
-    private var pendingSettingsForceReparse = false
-    private var watcherJob: Job? = null
-    private var watchedRootIds: List<String> = emptyList()
+    private val watchSyncLock = Mutex()
+    private val coverRecoveryLock = Mutex()
+    private var settingsLoaded = false
+    private var rootsLoaded = false
+    private var lastWatchSyncMs = 0L
+    private var coverRecoveryWindowStartMs = 0L
+    private var coverRecoveriesInWindow = 0
+    private val failedCoverRecoveries = hashMapOf<String, Long>()
 
     private val _settings = MutableStateFlow(OfflineSettings())
     val settings: StateFlow<OfflineSettings> = _settings.asStateFlow()
@@ -92,7 +80,23 @@ class OfflineLibraryController(
         httpClient = httpClient,
         isOnline = isOnline,
         isEnabled = { _settings.value.fetchArtistImages },
-        onImagesUpdated = onArtistImagesUpdated,
+    )
+
+    val onlineCoverService: OfflineOnlineCoverService = OfflineOnlineCoverService(
+        database = database,
+        coverCache = coverCache,
+        httpClient = httpClient,
+        isOnline = isOnline,
+        isEnabled = { _settings.value.fetchAlbumTrackCovers },
+    )
+
+    val scanner: OfflineLibraryScanner = OfflineLibraryScanner(
+        database = database,
+        coverCache = coverCache,
+        source = source,
+        extraActiveCoverKeys = {
+            artistImageService.snapshotActiveCoverKeys() + onlineCoverService.snapshotActiveCoverKeys()
+        },
     )
 
     private val _roots = MutableStateFlow<List<MusicRoot>>(emptyList())
@@ -100,20 +104,26 @@ class OfflineLibraryController(
 
     val scanState: StateFlow<OfflineScanState> = scanner.state
 
-    private var settingsLoaded = false
+    suspend fun ensureReadStateLoaded() {
+        source.ensureCapabilitiesLoaded()
+        ensureSettingsLoaded()
+    }
 
-    private suspend fun <T> runDetached(block: suspend () -> T): T =
-        workScope.async { block() }.await()
-
-    suspend fun loadState() {
+    private suspend fun ensureSettingsLoaded() {
         settingsLock.withLock {
             if (!settingsLoaded) {
-                val raw = settingsKv.getString(KEY_SETTINGS_JSON)
+                val raw = database.getMeta(KEY_SETTINGS_JSON)
                 decodePersistedSettings(raw)?.let { _settings.value = it }
                 settingsLoaded = true
             }
         }
-        refreshRootsState()
+    }
+
+    suspend fun loadState(forceRefreshRoots: Boolean = false) {
+        ensureReadStateLoaded()
+        if (forceRefreshRoots || !rootsLoaded) {
+            refreshRootsState()
+        }
     }
 
     private fun decodePersistedSettings(raw: String?): OfflineSettings? {
@@ -135,6 +145,7 @@ class OfflineLibraryController(
             root.copy(needsPermission = !accessible)
         }
         _roots.value = checked
+        rootsLoaded = true
         return checked
     }
 
@@ -142,10 +153,10 @@ class OfflineLibraryController(
         rescanAfter: Boolean = false,
         forceReparse: Boolean = false,
         transform: (OfflineSettings) -> OfflineSettings,
-    ) = runDetached {
-        val (prev, next) = settingsLock.withLock {
+    ) {
+        val [prev, next] = settingsLock.withLock {
             if (!settingsLoaded) {
-                val raw = settingsKv.getString(KEY_SETTINGS_JSON)
+                val raw = database.getMeta(KEY_SETTINGS_JSON)
                 decodePersistedSettings(raw)?.let { _settings.value = it }
                 settingsLoaded = true
             }
@@ -153,82 +164,71 @@ class OfflineLibraryController(
             val updated = transform(current)
             if (updated == current) return@withLock current to current
             _settings.value = updated
-            settingsKv.putString(
+            database.putMeta(
                 KEY_SETTINGS_JSON,
                 settingsJson.encodeToString(OfflineSettings.serializer(), updated),
             )
             current to updated
         }
-        if (next == prev) return@runDetached
+        if (next == prev) return
         if (rescanAfter) {
-            scheduleSettingsRescan(forceReparse = forceReparse)
+            startRescanAsync(forceReparse = forceReparse, notifyEvenIfUnchanged = true)
         } else {
             onLibraryChanged()
-            if (!prev.fetchArtistImages && next.fetchArtistImages) {
-                scheduleArtistImagePrefetch()
-            }
         }
     }
 
-    private suspend fun scheduleSettingsRescan(forceReparse: Boolean) {
-        settingsRescanLock.withLock {
-            pendingSettingsRescan = true
-            pendingSettingsForceReparse = pendingSettingsForceReparse || forceReparse
-            if (settingsRescanJob?.isActive == true) return@withLock
-            settingsRescanJob = workScope.launch {
-                runPendingSettingsRescans()
-            }
-        }
-    }
-
-    private suspend fun runPendingSettingsRescans() {
-        while (true) {
-            val force = settingsRescanLock.withLock {
-                if (!pendingSettingsRescan) {
-                    settingsRescanJob = null
-                    return
-                }
-                val nextForce = pendingSettingsForceReparse
-                pendingSettingsRescan = false
-                pendingSettingsForceReparse = false
-                nextForce
-            }
-            rescanInternal(forceReparse = force, notifyEvenIfUnchanged = true)
-        }
-    }
-
-    suspend fun clearArtistImageCache() = runDetached {
+    suspend fun clearArtistImageCache() {
         artistImageService.clearCache()
         onLibraryChanged()
-        scheduleArtistImagePrefetch()
     }
 
-    fun launchAddRoot(
+    suspend fun clearOnlineCoverCache() {
+        onlineCoverService.clearCache()
+        onLibraryChanged()
+    }
+
+    suspend fun pickAndAddFolder(): MusicRoot? {
+        loadState()
+        val picked = source.pickFolder() ?: return null
+        return addRoot(picked, waitForScan = false)
+    }
+
+    suspend fun addRootPath(
+        path: String,
+        waitForScan: Boolean = false,
+        triggerScan: Boolean = true,
+    ): MusicRoot? {
+        loadState()
+        val resolved = source.addRootPath(path) ?: return null
+        return addRoot(resolved, waitForScan = waitForScan, triggerScan = triggerScan)
+    }
+
+    suspend fun addRoot(
         root: MusicRoot,
-        onComplete: (Result<MusicRoot>) -> Unit = {},
-    ) {
-        workScope.launch {
-            val result = runCatchingNonCancellation { addRootInternal(root) }
-            onComplete(result)
-        }
-    }
-
-    suspend fun addRoot(root: MusicRoot): MusicRoot = runDetached {
-        addRootInternal(root)
-    }
-
-    private suspend fun addRootInternal(root: MusicRoot): MusicRoot {
+        waitForScan: Boolean = false,
+        triggerScan: Boolean = true,
+    ): MusicRoot {
         val now = offlineNowMs()
-        val normalized = root.copy(addedAtMs = root.addedAtMs.takeIf { it > 0L } ?: now, needsPermission = false)
+        val normalized = root.copy(
+            addedAtMs = root.addedAtMs.takeIf { it > 0L } ?: now,
+            needsPermission = false,
+        )
         database.upsertRoot(normalized)
         refreshRootsState()
-        syncWatchers()
-        onLibraryChanged()
-        rescanInternal(forceReparse = false, notifyEvenIfUnchanged = true)
+        syncWatchedRoots()
+        onUiStateChanged()
+        if (triggerScan) {
+            if (waitForScan) {
+                rescanInternal(forceReparse = false)
+            } else {
+                startRescanAsync(forceReparse = false, notifyEvenIfUnchanged = true)
+            }
+        }
         return normalized
     }
 
-    suspend fun removeRoot(rootId: String) = runDetached {
+    suspend fun removeRoot(rootId: String) {
         scanner.withExclusiveLock {
             val existing = _roots.value.firstOrNull { it.id == rootId }
             if (existing != null) {
@@ -239,232 +239,535 @@ class OfflineLibraryController(
             val (albums, artists) = OfflineLibraryScanner.materializeAggregates(remaining)
             database.rebuildAggregatesOnly(albums, artists)
             val activeCoverKeys = hashSetOf<String>()
-            for (track in remaining) {
-                track.coverKey?.let { activeCoverKeys += it }
-            }
-            for (artistImg in database.loadAllArtistImages().values) {
-                artistImg.coverKey?.let { activeCoverKeys += it }
-            }
+            for (track in remaining) track.coverKey?.let { activeCoverKeys += it }
+            activeCoverKeys.addAll(artistImageService.snapshotActiveCoverKeys())
+            activeCoverKeys.addAll(onlineCoverService.snapshotActiveCoverKeys())
             coverCache.pruneOrphans(activeCoverKeys)
             refreshRootsState()
-            syncWatchers()
+            syncWatchedRoots()
             onLibraryChanged()
+            onUiStateChanged()
         }
     }
 
     suspend fun reconnectInaccessibleRoots(): Boolean {
-        // Keep permission prompts on the caller's coroutine/gesture context (required by Web FSAA).
+        loadState()
         var anyGranted = false
-        for (root in _roots.value.filter { it.needsPermission }) {
-            if (runCatchingNonCancellation { source.requestReadAccess(root) }.getOrDefault(false)) {
+        val inaccessible = _roots.value.filter { it.needsPermission }
+        for (root in inaccessible) {
+            if (runCatchingNonCancellation { source.hasReadAccess(root) }.getOrDefault(false)) {
                 anyGranted = true
             }
         }
-        runDetached {
-            refreshRootsState()
-            syncWatchers()
-            if (anyGranted) {
-                rescanInternal(forceReparse = false, notifyEvenIfUnchanged = true)
+        if (!anyGranted && inaccessible.isNotEmpty() && source.supportsFolderPicker) {
+            val picked = runCatchingNonCancellation {
+                source.pickFolder(title = "Reconnect ${inaccessible.first().label}")
+            }.getOrNull()
+            if (picked != null) {
+                val now = offlineNowMs()
+                val normalized = picked.copy(
+                    addedAtMs = picked.addedAtMs.takeIf { it > 0L } ?: now,
+                    needsPermission = false,
+                )
+                database.upsertRoot(normalized)
+                anyGranted = true
             }
+        }
+        refreshRootsState()
+        syncWatchedRoots()
+        onUiStateChanged()
+        if (anyGranted) {
+            startRescanAsync(forceReparse = false, notifyEvenIfUnchanged = true)
         }
         return anyGranted
     }
 
-    /**
-     * Activates or deactivates real-time folder watchers for the Offline extension.
-     *
-     * When [active] is `true`, starts OS folder watchers for all accessible music roots and runs
-     * an incremental catch-up sync for changes that occurred while Offline was inactive.
-     * When [active] is `false`, immediately tears down all watchers, startup jobs, and OS handles.
-     */
-    suspend fun setActive(active: Boolean) {
-        val (prevActivation, prevWatcher, generation) = watcherLock.withLock {
-            if (isActive == active) return
-            isActive = active
-            watcherGeneration++
-            val oldActivation = activationJob.also { activationJob = null }
-            val oldWatcher = if (active) null else watcherJob.also {
-                watcherJob = null
-                watchedRootIds = emptyList()
-            }
-            Triple(oldActivation, oldWatcher, watcherGeneration)
-        }
-        if (!active) {
-            artistImageService.setActive(false)
-            prevActivation?.cancelAndJoin()
-            prevWatcher?.cancelAndJoin()
-            return
-        }
-        prevActivation?.cancelAndJoin()
-        artistImageService.setActive(true)
-        val started = workScope.launch {
-            runActivationSync(generation)
-        }
-        val cancelledImmediately = watcherLock.withLock {
-            if (!isActive || watcherGeneration != generation) {
-                true
-            } else {
-                activationJob = started
-                false
-            }
-        }
-        if (cancelledImmediately) {
-            started.cancelAndJoin()
-        }
-    }
-
-    private suspend fun runActivationSync(generation: Long) {
-        loadState()
-        val stillValid = watcherLock.withLock { isActive && watcherGeneration == generation }
-        if (!stillValid) return
-        syncWatchers()
-        val hasAccessibleRoots = watcherLock.withLock {
-            isActive && watcherGeneration == generation && _roots.value.any { it.enabled && !it.needsPermission }
-        }
-        if (hasAccessibleRoots) {
-            val storedVersion = settingsKv.getString(KEY_PARSER_VERSION)?.toIntOrNull() ?: 1
-            val needsUpgradeReparse = storedVersion < OfflineMetadataNormalizer.METADATA_PARSER_VERSION
-            rescanInternal(
-                forceReparse = needsUpgradeReparse,
-                notifyEvenIfUnchanged = false,
-            )
-        } else {
-            scheduleArtistImagePrefetch()
-        }
-    }
-
-    private suspend fun syncWatchers() {
-        watcherSyncLock.withLock {
-            val (alreadySynced, staleJob) = watcherLock.withLock {
-                val accessibleRoots = _roots.value.filter { it.enabled && !it.needsPermission }
-                val desiredIds = accessibleRoots.map { it.id }
-                if (!isActive || accessibleRoots.isEmpty()) {
-                    watchedRootIds = emptyList()
-                    return@withLock false to watcherJob.also { watcherJob = null }
-                }
-                if (watcherJob?.isActive == true && watchedRootIds == desiredIds) {
-                    return@withLock true to null
-                }
-                watchedRootIds = emptyList()
-                false to watcherJob.also { watcherJob = null }
-            }
-            if (alreadySynced) return@withLock
-            // Fully stop and release old OS watcher handles before starting the replacement watcher.
-            staleJob?.cancelAndJoin()
-            watcherLock.withLock {
-                val accessibleRoots = _roots.value.filter { it.enabled && !it.needsPermission }
-                if (!isActive || accessibleRoots.isEmpty()) return@withLock
-                if (watcherJob?.isActive == true) return@withLock
-                watchedRootIds = accessibleRoots.map { it.id }
-                watcherJob = launchWatcherJob(accessibleRoots)
-            }
-        }
-    }
-
-    private fun launchWatcherJob(roots: List<MusicRoot>): Job = workScope.launch {
-        val pendingSignals = Channel<Unit>(Channel.CONFLATED)
-        val collectorJob = launch {
-            try {
-                source.observeRoots(roots).collect {
-                    pendingSignals.trySend(Unit)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Watcher unavailable on this platform or root became inaccessible.
-            } finally {
-                pendingSignals.close()
-            }
-        }
-        try {
-            for (ignored in pendingSignals) {
-                delay(watchDebounceMs.milliseconds)
-                while (pendingSignals.tryReceive().isSuccess) {
-                    // Coalesce burst file writes (e.g. copying an album) into one incremental scan.
-                }
-                rescanInternal(forceReparse = false, notifyEvenIfUnchanged = false)
-            }
-        } finally {
-            pendingSignals.close()
-            collectorJob.cancel()
-        }
-    }
-
-    private suspend fun rescanInternal(
-        forceReparse: Boolean,
+    suspend fun startRescanAsync(
+        forceReparse: Boolean = false,
         notifyEvenIfUnchanged: Boolean = true,
     ): Boolean {
         loadState()
+        val started = try {
+            scanner.startScanAsync(
+                settings = _settings.value,
+                forceReparse = forceReparse,
+                notifyEvenIfUnchanged = notifyEvenIfUnchanged,
+                onScanStarted = { onUiStateChanged() },
+                onProgress = ::emitActiveScanProgress,
+            )
+        } catch (cancelled: CancellationException) {
+            emitTerminalScanProgressNonCancellable()
+            throw cancelled
+        }
+        if (!started) {
+            completeScanBookkeeping(changed = true, notifyEvenIfUnchanged = notifyEvenIfUnchanged)
+            onScanProgress(scanner.state.value)
+        }
+        return started
+    }
+
+    suspend fun advanceBackgroundScanIfActive(maxFilesPerStep: Int = 8): Boolean =
+        advanceBackgroundScanStep(maxFilesPerStep).completed
+
+    internal suspend fun advanceBackgroundScanStep(
+        maxFilesPerStep: Int = 8,
+    ): OfflineLibraryScanner.ScanStepResult {
+        if (!scanner.hasActiveScan) {
+            return OfflineLibraryScanner.ScanStepResult(
+                completed = false,
+                catalogChanged = false,
+                notifyEvenIfUnchanged = false,
+            )
+        }
+        val step = try {
+            scanner.stepScanAsync(
+                maxFilesPerStep = maxFilesPerStep,
+                onProgress = ::emitActiveScanProgress,
+            )
+        } catch (cancelled: CancellationException) {
+            emitTerminalScanProgressNonCancellable()
+            throw cancelled
+        }
+        if (step.completed) {
+            completeScanBookkeeping(
+                changed = step.catalogChanged,
+                notifyEvenIfUnchanged = step.notifyEvenIfUnchanged,
+            )
+            onScanProgress(scanner.state.value)
+        }
+        return step
+    }
+
+    suspend fun rescanNow(
+        forceReparse: Boolean = false,
+        onProgressUpdate: suspend (OfflineScanState) -> Unit = {},
+    ): Boolean = rescanInternal(
+        forceReparse = forceReparse,
+        onProgressUpdate = onProgressUpdate,
+    )
+
+    suspend fun onSelectedSync() {
+        loadState(forceRefreshRoots = true)
+        syncWatchedRoots()
+        if (scanner.hasActiveScan) {
+            return
+        }
+        val accessibleRoots = _roots.value.filter { it.enabled && !it.needsPermission }
+        if (accessibleRoots.isEmpty()) return
+
+        val scanCheckpoint = database.getMeta(OfflineLibraryScanner.KEY_SCAN_IN_PROGRESS)
+        val scanWasInterrupted = scanCheckpoint == "1"
+        val trackCount = database.trackCount()
+        val legacyMissingAggregates = scanCheckpoint == null &&
+            trackCount > 0L &&
+            database.albumCount() == 0L &&
+            database.artistCount() == 0L
+        val storedVersion = database.getMeta(KEY_PARSER_VERSION)?.toIntOrNull()
+        val hasOlderSchemaTracks = trackCount > 0L &&
+            (storedVersion == null || storedVersion < OfflineMetadataNormalizer.METADATA_PARSER_VERSION)
+        val changedOnDisk = source.pollWatchChanges()
+        val hasMissingCovers = trackCount > 0L && hasMissingCachedCovers()
+        if (
+            scanWasInterrupted ||
+            legacyMissingAggregates ||
+            hasOlderSchemaTracks ||
+            changedOnDisk ||
+            trackCount == 0L ||
+            hasMissingCovers
+        ) {
+            // Incremental scan reuses already-migrated tracks via per-track parserVersion,
+            // re-extracts any missing cached covers, and rebuilds aggregates if interrupted (E2).
+            startRescanAsync(forceReparse = false, notifyEvenIfUnchanged = hasMissingCovers)
+        }
+    }
+
+    private suspend fun hasMissingCachedCovers(): Boolean {
+        val existingCoverKeys = coverCache.listExistingKeys()
+        return database.hasMissingTrackCoverKeys(existingCoverKeys)
+    }
+
+    suspend fun syncWatchChangesIfAny() {
+        if (scanner.hasActiveScan) {
+            return
+        }
+        val shouldPoll = watchSyncLock.withLock {
+            val now = offlineNowMs()
+            if (now - lastWatchSyncMs < WATCH_POLL_MIN_INTERVAL_MS) return@withLock false
+            lastWatchSyncMs = now
+            true
+        }
+        if (!shouldPoll) return
+        if (source.pollWatchChanges()) {
+            startRescanAsync(forceReparse = false, notifyEvenIfUnchanged = false)
+        }
+    }
+
+    private suspend fun syncWatchedRoots() {
+        val accessibleRoots = _roots.value.filter { it.enabled && !it.needsPermission }
+        source.setWatchedRoots(accessibleRoots)
+    }
+
+    private suspend fun completeScanBookkeeping(
+        changed: Boolean,
+        notifyEvenIfUnchanged: Boolean,
+    ) {
         val rootsBefore = _roots.value
-        val changed = scanner.scanAll(
-            settings = _settings.value,
-            forceReparse = forceReparse,
-            onScanStarted = {
-                if (notifyEvenIfUnchanged) onLibraryChanged()
-            },
-        )
         if (scanner.state.value.lastError == null) {
-            settingsKv.putString(
+            database.putMeta(
                 KEY_PARSER_VERSION,
                 OfflineMetadataNormalizer.METADATA_PARSER_VERSION.toString(),
             )
         }
         val rootsAfter = refreshRootsState()
+        syncWatchedRoots()
         if (changed || notifyEvenIfUnchanged || rootsAfter != rootsBefore) {
             onLibraryChanged()
         }
-        scheduleArtistImagePrefetch()
+        onUiStateChanged()
+    }
+
+    private suspend fun rescanInternal(
+        forceReparse: Boolean,
+        onProgressUpdate: suspend (OfflineScanState) -> Unit = {},
+    ): Boolean {
+        loadState()
+        val changed = try {
+            scanner.scanAll(
+                settings = _settings.value,
+                forceReparse = forceReparse,
+                onScanStarted = {
+                    onUiStateChanged()
+                },
+                onProgress = { progressState ->
+                    if (progressState.isScanning) {
+                        onScanProgress(progressState)
+                        onProgressUpdate(progressState)
+                    }
+                },
+            )
+        } catch (cancelled: CancellationException) {
+            emitTerminalScanProgressNonCancellable()
+            throw cancelled
+        }
+        completeScanBookkeeping(changed = changed, notifyEvenIfUnchanged = true)
+        val finalState = scanner.state.value
+        onScanProgress(finalState)
+        onProgressUpdate(finalState)
         return changed
     }
 
-    private suspend fun scheduleArtistImagePrefetch() {
-        if (!_settings.value.fetchArtistImages) return
-        val topArtists = database.loadAllArtists().sortedByDescending { it.trackCount }
-        artistImageService.enqueueArtists(topArtists)
+    private suspend fun emitActiveScanProgress(progressState: OfflineScanState) {
+        if (progressState.isScanning) {
+            onScanProgress(progressState)
+        }
+    }
+
+    private suspend fun emitTerminalScanProgressNonCancellable() {
+        withContext(NonCancellable) {
+            runCatchingNonCancellation { onScanProgress(scanner.state.value) }
+        }
     }
 
     // ---- Model mapping ----
 
-    suspend fun resolveCover(coverKey: String?, folderCoverUri: String?, rootId: String? = null): ImageSource? {
-        val effectiveRootId = rootId ?: extractWebFsaaRootId(folderCoverUri)
+    suspend fun resolveCover(
+        coverKey: String?,
+        folderCoverUri: String?,
+        rootId: String? = null,
+        sourceTrack: IndexedTrack? = null,
+        sourceAlbumId: String? = null,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
+    ): ImageSource? {
         val preferEmbedded = _settings.value.preferEmbeddedCover
         if (preferEmbedded) {
-            coverCache.resolveImageSource(coverKey)?.let { return it }
-            if (folderCoverUri != null && effectiveRootId != null) {
-                source.resolveFolderCoverSource(effectiveRootId, folderCoverUri)?.let { return it }
+            resolveOrRecoverEmbeddedCover(coverKey, sourceTrack, sourceAlbumId, preparedCovers)?.let { return it }
+            return resolveFolderCover(folderCoverUri, rootId)
+        }
+        resolveFolderCover(folderCoverUri, rootId)?.let { return it }
+        return resolveOrRecoverEmbeddedCover(coverKey, sourceTrack, sourceAlbumId, preparedCovers)
+    }
+
+    private suspend fun resolveOrRecoverEmbeddedCover(
+        coverKey: String?,
+        sourceTrack: IndexedTrack?,
+        sourceAlbumId: String?,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
+    ): ImageSource? {
+        val key = coverKey?.takeIf(String::isNotBlank) ?: return null
+        coverCache.resolveImageSource(key, preparedCovers)?.let { return it }
+        if (key.startsWith("ar_")) return null
+        return recoverMissingCover(key, sourceTrack, sourceAlbumId)
+    }
+
+    private suspend fun recoverMissingCover(
+        coverKey: String,
+        sourceTrack: IndexedTrack?,
+        sourceAlbumId: String?,
+    ): ImageSource? {
+        if (_roots.value.isEmpty()) {
+            loadState()
+        }
+        var needsBackgroundScan = false
+        val recovered = coverRecoveryLock.withLock {
+            coverCache.resolveImageSource(coverKey)?.let { return@withLock it }
+            val now = offlineNowMs()
+            val lastFailure = failedCoverRecoveries[coverKey]
+            if (lastFailure != null && (now - lastFailure) < FAILED_COVER_RECOVERY_COOLDOWN_MS) {
+                return@withLock null
             }
-            return folderCoverUri?.let { ImageSource.Uri(it) }
+            if (!consumeCoverRecoveryBudgetLocked(now)) {
+                needsBackgroundScan = true
+                return@withLock null
+            }
+            val candidate = resolveCoverRecoveryCandidate(coverKey, sourceTrack, sourceAlbumId)
+            if (candidate == null) {
+                recordFailedCoverRecoveryLocked(coverKey, now)
+                return@withLock null
+            }
+            val extractedKey = OfflineLibraryScanner.extractEmbeddedCoverForTrack(source, coverCache, candidate)
+            if (extractedKey == null) {
+                recordFailedCoverRecoveryLocked(coverKey, now)
+                return@withLock null
+            }
+            failedCoverRecoveries.remove(coverKey)
+            coverCache.resolveImageSource(extractedKey)
         }
-        if (folderCoverUri != null && effectiveRootId != null) {
-            source.resolveFolderCoverSource(effectiveRootId, folderCoverUri)?.let { return it }
+        if (needsBackgroundScan) {
+            triggerBackgroundCoverRecoveryIfIdle()
         }
-        folderCoverUri?.let { return ImageSource.Uri(it) }
-        return coverCache.resolveImageSource(coverKey)
+        return recovered
+    }
+
+    private fun consumeCoverRecoveryBudgetLocked(nowMs: Long): Boolean {
+        if ((nowMs - coverRecoveryWindowStartMs) >= COVER_RECOVERY_WINDOW_MS) {
+            coverRecoveryWindowStartMs = nowMs
+            coverRecoveriesInWindow = 0
+        }
+        if (coverRecoveriesInWindow >= MAX_SYNC_COVER_RECOVERIES_PER_WINDOW) {
+            return false
+        }
+        coverRecoveriesInWindow++
+        return true
+    }
+
+    private fun recordFailedCoverRecoveryLocked(coverKey: String, nowMs: Long) {
+        if (failedCoverRecoveries.size >= MAX_FAILED_COVER_RECOVERY_ENTRIES) {
+            failedCoverRecoveries.entries.removeAll { entry ->
+                (nowMs - entry.value) >= FAILED_COVER_RECOVERY_COOLDOWN_MS
+            }
+            if (failedCoverRecoveries.size >= MAX_FAILED_COVER_RECOVERY_ENTRIES) {
+                failedCoverRecoveries.clear()
+            }
+        }
+        failedCoverRecoveries[coverKey] = nowMs
+    }
+
+    private suspend fun resolveCoverRecoveryCandidate(
+        coverKey: String,
+        sourceTrack: IndexedTrack?,
+        sourceAlbumId: String?,
+    ): IndexedTrack? {
+        sourceTrack?.takeIf { it.coverKey == coverKey }?.let { return it }
+        if (sourceAlbumId != null) {
+            database.loadAlbumTracks(sourceAlbumId)
+                .firstOrNull { it.coverKey == coverKey }
+                ?.let { return it }
+        }
+        return database.findTrackByCoverKey(coverKey)
+    }
+
+    private suspend fun triggerBackgroundCoverRecoveryIfIdle() {
+        if (scanner.hasActiveScan) return
+        val hasAccessibleRoot = _roots.value.any { it.enabled && !it.needsPermission }
+        if (!hasAccessibleRoot) return
+        runCatchingNonCancellation {
+            startRescanAsync(forceReparse = false, notifyEvenIfUnchanged = true)
+        }
+    }
+
+    private suspend fun resolveFolderCover(folderCoverUri: String?, rootId: String?): ImageSource? {
+        if (folderCoverUri == null) return null
+        val effectiveRootId = rootId ?: extractWebFsaaRootId(folderCoverUri)
+        if (effectiveRootId != null && source.isFilesAvailable) {
+            return source.resolveFolderCoverSource(effectiveRootId, folderCoverUri)
+        }
+        if (folderCoverUri.startsWith("web-fsaa://")) return null
+        return ImageSource.Uri(folderCoverUri)
+    }
+
+    suspend fun toEchoTracks(tracks: List<IndexedTrack>): List<Track> {
+        if (tracks.isEmpty()) return emptyList()
+        if (tracks.size == 1) return listOf(toEchoTrack(tracks[0]))
+
+        val albumIds = tracks.mapNotNullTo(linkedSetOf()) { it.albumId }
+        val albumsById = database.getAlbumsByIds(albumIds)
+
+        val uniqueArtistRefs = linkedMapOf<String, IndexedArtistRef>()
+        for (track in tracks) {
+            for (ref in track.artists) {
+                if (ref.id !in uniqueArtistRefs) uniqueArtistRefs[ref.id] = ref
+            }
+            for (ref in track.albumArtists) {
+                if (ref.id !in uniqueArtistRefs) uniqueArtistRefs[ref.id] = ref
+            }
+        }
+        for (album in albumsById.values) {
+            for (ref in album.artists) {
+                if (ref.id !in uniqueArtistRefs) uniqueArtistRefs[ref.id] = ref
+            }
+        }
+        val artistsById = database.getArtistsByIds(uniqueArtistRefs.keys)
+
+        val candidateCoverKeys = collectCoverKeysForBatch(
+            tracks = tracks,
+            albums = albumsById.values,
+            artists = artistsById.values,
+            artistIds = uniqueArtistRefs.keys,
+            albumIds = albumIds,
+        )
+        val prepared = coverCache.prepareBatch(candidateCoverKeys)
+
+        val resolvedArtists = resolveEchoArtistMap(
+            refs = uniqueArtistRefs.values.toList(),
+            fetchNow = false,
+            preloadedArtists = artistsById,
+            preparedCovers = prepared,
+        )
+        val resolvedAlbums = LinkedHashMap<String, Album>(albumsById.size)
+        for ([albumId, indexedAlbum] in albumsById) {
+            resolvedAlbums[albumId] = toEchoAlbum(
+                album = indexedAlbum,
+                fetchArtistImagesNow = false,
+                preResolvedArtists = resolvedArtists,
+                preparedCovers = prepared,
+            )
+        }
+
+        return tracks.map { track ->
+            val indexedAlbum = track.albumId?.let { albumsById[it] }
+            buildEchoTrack(
+                track = track,
+                indexedAlbum = indexedAlbum,
+                preResolvedAlbum = track.albumId?.let { resolvedAlbums[it] },
+                resolvedArtists = resolvedArtists,
+                preparedCovers = prepared,
+            )
+        }
+    }
+
+    suspend fun toEchoAlbums(albums: List<IndexedAlbum>): List<Album> {
+        if (albums.isEmpty()) return emptyList()
+        val uniqueArtistRefs = linkedMapOf<String, IndexedArtistRef>()
+        for (album in albums) {
+            for (ref in album.artists) {
+                if (ref.id !in uniqueArtistRefs) uniqueArtistRefs[ref.id] = ref
+            }
+        }
+        val artistsById = database.getArtistsByIds(uniqueArtistRefs.keys)
+        val albumIds = albums.map { it.id }
+        val candidateCoverKeys = collectCoverKeysForBatch(
+            tracks = emptyList(),
+            albums = albums,
+            artists = artistsById.values,
+            artistIds = uniqueArtistRefs.keys,
+            albumIds = albumIds,
+        )
+        val prepared = coverCache.prepareBatch(candidateCoverKeys)
+        val resolvedArtists = resolveEchoArtistMap(
+            refs = uniqueArtistRefs.values.toList(),
+            fetchNow = false,
+            preloadedArtists = artistsById,
+            preparedCovers = prepared,
+        )
+        return albums.map { album ->
+            toEchoAlbum(
+                album = album,
+                fetchArtistImagesNow = false,
+                preResolvedArtists = resolvedArtists,
+                preparedCovers = prepared,
+            )
+        }
+    }
+
+    suspend fun toEchoArtists(artists: List<IndexedArtist>): List<Artist> {
+        if (artists.isEmpty()) return emptyList()
+        val artistIds = artists.map { it.id }
+        val candidateCoverKeys = buildSet {
+            for (artist in artists) {
+                artist.coverKey?.takeIf(String::isNotBlank)?.let(::add)
+            }
+            addAll(artistImageService.cachedCoverKeysFor(artistIds))
+        }
+        val prepared = coverCache.prepareBatch(candidateCoverKeys)
+        return artists.map { artist ->
+            toEchoArtist(artist, fetchNow = false, preparedCovers = prepared)
+        }
+    }
+
+    private suspend fun collectCoverKeysForBatch(
+        tracks: Collection<IndexedTrack>,
+        albums: Collection<IndexedAlbum>,
+        artists: Collection<IndexedArtist>,
+        artistIds: Collection<String>,
+        albumIds: Collection<String>,
+    ): Set<String> {
+        val portraitKeys = artistImageService.cachedCoverKeysFor(artistIds)
+        val onlineKeys = onlineCoverService.cachedCoverKeysFor(
+            albumIds = albumIds,
+            trackIds = tracks.map { it.id },
+        )
+        return buildSet(tracks.size + albums.size + artists.size + portraitKeys.size + onlineKeys.size) {
+            for (track in tracks) track.coverKey?.takeIf(String::isNotBlank)?.let(::add)
+            for (album in albums) album.coverKey?.takeIf(String::isNotBlank)?.let(::add)
+            for (artist in artists) artist.coverKey?.takeIf(String::isNotBlank)?.let(::add)
+            addAll(portraitKeys)
+            addAll(onlineKeys)
+        }
     }
 
     suspend fun toEchoTrack(
         track: IndexedTrack,
         fetchArtistImagesNow: Boolean = false,
     ): Track {
-        val cover = resolveCover(track.coverKey, track.folderCoverUri, track.rootId)
-        val artistsById = database.loadArtistsById()
-        val albumsById = database.loadAlbumsById()
-        val indexedAlbum = track.albumId?.let { albumsById[it] }
+        val indexedAlbum = track.albumId?.let { database.getAlbum(it) }
         val allArtistRefs = buildList {
             addAll(track.artists)
             addAll(indexedAlbum?.artists ?: track.albumArtists)
         }
         val resolvedArtists = resolveEchoArtistMap(
             refs = allArtistRefs,
-            artistsById = artistsById,
             fetchNow = fetchArtistImagesNow,
+        )
+        return buildEchoTrack(
+            track = track,
+            indexedAlbum = indexedAlbum,
+            preResolvedAlbum = null,
+            resolvedArtists = resolvedArtists,
+            preparedCovers = null,
+        )
+    }
+
+    private suspend fun buildEchoTrack(
+        track: IndexedTrack,
+        indexedAlbum: IndexedAlbum?,
+        preResolvedAlbum: Album?,
+        resolvedArtists: Map<String, Artist>,
+        preparedCovers: OfflineCoverCache.PreparedCovers?,
+    ): Track {
+        val cover = resolveTrackCoverSource(
+            track = track,
+            indexedAlbum = indexedAlbum,
+            preResolvedAlbumCover = preResolvedAlbum?.cover,
+            preparedCovers = preparedCovers,
         )
         val trackArtists = track.artists.mapNotNull { resolvedArtists[it.id] }
         val album = when {
+            preResolvedAlbum != null -> preResolvedAlbum
             indexedAlbum != null -> toEchoAlbum(
                 album = indexedAlbum,
                 fetchArtistImagesNow = false,
                 preResolvedArtists = resolvedArtists,
+                preparedCovers = preparedCovers,
             )
             track.albumId != null -> Album(
                 id = track.albumId,
@@ -524,16 +827,17 @@ class OfflineLibraryController(
         album: IndexedAlbum,
         fetchArtistImagesNow: Boolean = false,
         preResolvedArtists: Map<String, Artist> = emptyMap(),
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
     ): Album {
-        val cover = resolveCover(album.coverKey, album.folderCoverUri, album.coverRootId)
+        val cover = resolveAlbumCoverSource(album, preparedCovers)
         val missingRefs = album.artists.filter { it.id !in preResolvedArtists }
         val newlyResolved = if (missingRefs.isEmpty()) {
             emptyMap()
         } else {
             resolveEchoArtistMap(
                 refs = missingRefs,
-                artistsById = database.loadArtistsById(),
                 fetchNow = fetchArtistImagesNow,
+                preparedCovers = preparedCovers,
             )
         }
         val albumArtists = album.artists.mapNotNull { preResolvedArtists[it.id] ?: newlyResolved[it.id] }
@@ -555,54 +859,77 @@ class OfflineLibraryController(
 
     private suspend fun resolveEchoArtistMap(
         refs: List<IndexedArtistRef>,
-        artistsById: Map<String, IndexedArtist>,
         fetchNow: Boolean,
+        preloadedArtists: Map<String, IndexedArtist>? = null,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
     ): Map<String, Artist> {
         if (refs.isEmpty()) return emptyMap()
         val uniqueRefs = refs.distinctBy { it.id }
+        val artistsById = preloadedArtists ?: if (uniqueRefs.size > 1) {
+            database.getArtistsByIds(uniqueRefs.map { it.id })
+        } else {
+            null
+        }
         if (fetchNow && uniqueRefs.size > 1) {
             return coroutineScope {
                 uniqueRefs.map { ref ->
-                    async { ref.id to resolveEchoArtistRef(ref, artistsById, fetchNow = true) }
+                    async { ref.id to resolveEchoArtistRef(ref, fetchNow = true, preloadedArtists = artistsById, preparedCovers = preparedCovers) }
                 }.awaitAll().toMap()
             }
         }
         val resolved = LinkedHashMap<String, Artist>(uniqueRefs.size)
         for (ref in uniqueRefs) {
-            resolved[ref.id] = resolveEchoArtistRef(ref, artistsById, fetchNow = fetchNow)
+            resolved[ref.id] = resolveEchoArtistRef(
+                ref = ref,
+                fetchNow = fetchNow,
+                preloadedArtists = artistsById,
+                preparedCovers = preparedCovers,
+            )
         }
         return resolved
     }
 
     private suspend fun resolveEchoArtistRef(
         ref: IndexedArtistRef,
-        artistsById: Map<String, IndexedArtist>,
         fetchNow: Boolean,
+        preloadedArtists: Map<String, IndexedArtist>? = null,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
     ): Artist {
-        val indexed = artistsById[ref.id]
-        if (indexed != null) {
-            return toEchoArtist(indexed, fetchNow = fetchNow)
-        }
-        val portrait = if (fetchNow) {
-            artistImageService.resolveOrFetchNow(ref.id, ref.name)
+        val indexed = if (preloadedArtists != null) {
+            preloadedArtists[ref.id]
         } else {
-            artistImageService.resolveCachedOrEnqueue(ref.id, ref.name)
+            database.getArtist(ref.id)
         }
+        if (indexed != null) {
+            return toEchoArtist(indexed, fetchNow = fetchNow, preparedCovers = preparedCovers)
+        }
+        val cover = resolveArtistPortraitSource(
+            artistId = ref.id,
+            artistName = ref.name,
+            fetchNow = fetchNow,
+            preparedCovers = preparedCovers,
+            localFallback = { null },
+        )
         return Artist(
             id = ref.id,
             name = ref.name,
-            cover = portrait,
+            cover = cover,
             actions = setOf(ItemAction.Play, ItemAction.Radio),
         )
     }
 
-    suspend fun toEchoArtist(artist: IndexedArtist, fetchNow: Boolean = false): Artist {
-        val onlinePortrait = if (fetchNow) {
-            artistImageService.resolveOrFetchNow(artist.id, artist.name)
-        } else {
-            artistImageService.resolveCachedOrEnqueue(artist.id, artist.name)
-        }
-        val cover = onlinePortrait ?: resolveCover(artist.coverKey, artist.folderCoverUri, artist.coverRootId)
+    suspend fun toEchoArtist(
+        artist: IndexedArtist,
+        fetchNow: Boolean = false,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
+    ): Artist {
+        val cover = resolveArtistPortraitSource(
+            artistId = artist.id,
+            artistName = artist.name,
+            fetchNow = fetchNow,
+            preparedCovers = preparedCovers,
+            localFallback = { resolveCover(artist.coverKey, artist.folderCoverUri, artist.coverRootId, preparedCovers = preparedCovers) },
+        )
         val counts = buildList {
             if (artist.albumCount > 0) add("${artist.albumCount} ${if (artist.albumCount == 1) "album" else "albums"}")
             add("${artist.trackCount} ${if (artist.trackCount == 1) "song" else "songs"}")
@@ -616,11 +943,184 @@ class OfflineLibraryController(
         )
     }
 
+    private suspend fun resolveArtistPortraitSource(
+        artistId: String,
+        artistName: String,
+        fetchNow: Boolean,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
+        localFallback: suspend () -> ImageSource?,
+    ): ImageSource? {
+        if (fetchNow) {
+            return artistImageService.resolveOrFetchNow(artistId, artistName) ?: localFallback()
+        }
+        return when (val state = artistImageService.inspectPortrait(artistId, artistName, preparedCovers)) {
+            is OfflineArtistImageService.ArtistPortraitLookupState.Cached -> state.source
+            OfflineArtistImageService.ArtistPortraitLookupState.Fetchable ->
+                ImageSource.Custom(id = "$CUSTOM_ARTIST_IMAGE_PREFIX$artistId\t$artistName", crop = true)
+            OfflineArtistImageService.ArtistPortraitLookupState.Unavailable -> localFallback()
+        }
+    }
+
+    private suspend fun resolveAlbumCoverSource(
+        album: IndexedAlbum,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
+    ): ImageSource? {
+        resolveCover(
+            coverKey = album.coverKey,
+            folderCoverUri = album.folderCoverUri,
+            rootId = album.coverRootId,
+            sourceAlbumId = album.id,
+            preparedCovers = preparedCovers,
+        )?.let { return it }
+        return when (
+            val state = onlineCoverService.inspectAlbumCover(
+                albumId = album.id,
+                albumTitle = album.title,
+                artistNames = album.artists.map { it.name },
+                preparedCovers = preparedCovers,
+            )
+        ) {
+            is OfflineOnlineCoverService.OnlineCoverLookupState.Cached -> state.source
+            OfflineOnlineCoverService.OnlineCoverLookupState.Fetchable ->
+                ImageSource.Custom(id = "$CUSTOM_ALBUM_IMAGE_PREFIX${album.id}", crop = false)
+            OfflineOnlineCoverService.OnlineCoverLookupState.Unavailable -> null
+        }
+    }
+
+    private suspend fun resolveTrackCoverSource(
+        track: IndexedTrack,
+        indexedAlbum: IndexedAlbum?,
+        preResolvedAlbumCover: ImageSource? = null,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
+    ): ImageSource? {
+        resolveCover(
+            coverKey = track.coverKey,
+            folderCoverUri = track.folderCoverUri,
+            rootId = track.rootId,
+            sourceTrack = track,
+            preparedCovers = preparedCovers,
+        )?.let { return it }
+        if (indexedAlbum != null) {
+            if (preResolvedAlbumCover != null &&
+                (indexedAlbum.coverKey != null || indexedAlbum.folderCoverUri != null || shouldUseAlbumOnlineCoverForTrack(track, indexedAlbum))
+            ) {
+                return preResolvedAlbumCover
+            }
+            resolveCover(
+                coverKey = indexedAlbum.coverKey,
+                folderCoverUri = indexedAlbum.folderCoverUri,
+                rootId = indexedAlbum.coverRootId,
+                sourceAlbumId = indexedAlbum.id,
+                preparedCovers = preparedCovers,
+            )?.let { return it }
+            if (shouldUseAlbumOnlineCoverForTrack(track, indexedAlbum)) {
+                when (
+                    val albumState = onlineCoverService.inspectAlbumCover(
+                        albumId = indexedAlbum.id,
+                        albumTitle = indexedAlbum.title,
+                        artistNames = indexedAlbum.artists.map { it.name },
+                        preparedCovers = preparedCovers,
+                    )
+                ) {
+                    is OfflineOnlineCoverService.OnlineCoverLookupState.Cached -> return albumState.source
+                    OfflineOnlineCoverService.OnlineCoverLookupState.Fetchable ->
+                        return ImageSource.Custom(id = "$CUSTOM_ALBUM_IMAGE_PREFIX${indexedAlbum.id}", crop = false)
+                    OfflineOnlineCoverService.OnlineCoverLookupState.Unavailable -> Unit
+                }
+            }
+        }
+        return when (
+            val trackState = onlineCoverService.inspectTrackCover(
+                trackId = track.id,
+                trackTitle = track.title,
+                artistNames = track.artists.map { it.name },
+                albumTitle = track.albumTitle,
+                preparedCovers = preparedCovers,
+            )
+        ) {
+            is OfflineOnlineCoverService.OnlineCoverLookupState.Cached -> trackState.source
+            OfflineOnlineCoverService.OnlineCoverLookupState.Fetchable ->
+                ImageSource.Custom(id = "$CUSTOM_TRACK_IMAGE_PREFIX${track.id}", crop = false)
+            OfflineOnlineCoverService.OnlineCoverLookupState.Unavailable -> null
+        }
+    }
+
+    private fun shouldUseAlbumOnlineCoverForTrack(
+        track: IndexedTrack,
+        album: IndexedAlbum,
+    ): Boolean = track.albumArtists.isNotEmpty() || album.artists.size <= MAX_ALBUM_ARTISTS_FOR_TRACK_SHARE
+
+    /**
+     * Lazily resolves [ImageSource.Custom] references emitted for uncached artist portraits,
+     * album covers, and track covers.
+     */
+    suspend fun resolveCustomImage(id: String): ImageSource? = when {
+        id.startsWith(CUSTOM_ARTIST_IMAGE_PREFIX) -> resolveCustomArtistImage(id.removePrefix(CUSTOM_ARTIST_IMAGE_PREFIX))
+        id.startsWith(CUSTOM_ALBUM_IMAGE_PREFIX) -> resolveCustomAlbumImage(id.removePrefix(CUSTOM_ALBUM_IMAGE_PREFIX))
+        id.startsWith(CUSTOM_TRACK_IMAGE_PREFIX) -> resolveCustomTrackImage(id.removePrefix(CUSTOM_TRACK_IMAGE_PREFIX))
+        else -> null
+    }
+
+    private suspend fun resolveCustomArtistImage(rest: String): ImageSource? {
+        val sep = rest.indexOf('\t')
+        val artistId = if (sep >= 0) rest.substring(0, sep) else rest
+        val indexed = database.getArtist(artistId)
+        val artistName = indexed?.name
+            ?: (if (sep >= 0) rest.substring(sep + 1) else null)?.takeIf(String::isNotBlank)
+            ?: return null
+        val portrait = artistImageService.resolveOrFetchNow(artistId, artistName)
+        if (portrait != null) return portrait
+        return indexed?.let { resolveCover(it.coverKey, it.folderCoverUri, it.coverRootId) }
+    }
+
+    private suspend fun resolveCustomAlbumImage(albumId: String): ImageSource? {
+        val indexed = database.getAlbum(albumId) ?: return null
+        resolveCover(indexed.coverKey, indexed.folderCoverUri, indexed.coverRootId, sourceAlbumId = indexed.id)
+            ?.let { return it }
+        val singleTrackFallback = if (indexed.trackCount == 1) {
+            database.loadAlbumTracks(albumId).firstOrNull()?.let { track ->
+                track.title to track.artists.map { it.name }
+            }
+        } else {
+            null
+        }
+        return onlineCoverService.resolveOrFetchAlbumNow(
+            albumId = indexed.id,
+            albumTitle = indexed.title,
+            artistNames = indexed.artists.map { it.name },
+            singleTrackFallback = singleTrackFallback,
+        )
+    }
+
+    private suspend fun resolveCustomTrackImage(trackId: String): ImageSource? {
+        val indexed = database.getTrack(trackId) ?: return null
+        resolveCover(indexed.coverKey, indexed.folderCoverUri, indexed.rootId, sourceTrack = indexed)
+            ?.let { return it }
+        val indexedAlbum = indexed.albumId?.let { database.getAlbum(it) }
+        if (indexedAlbum != null) {
+            resolveCover(
+                indexedAlbum.coverKey,
+                indexedAlbum.folderCoverUri,
+                indexedAlbum.coverRootId,
+                sourceAlbumId = indexedAlbum.id,
+            )?.let { return it }
+        }
+        return onlineCoverService.resolveOrFetchTrackNow(
+            trackId = indexed.id,
+            trackTitle = indexed.title,
+            artistNames = indexed.artists.map { it.name },
+            albumTitle = indexed.albumTitle,
+        )
+    }
+
     suspend fun toEchoPlaylist(playlist: IndexedPlaylist, tracksById: Map<String, IndexedTrack>): Playlist {
         val resolvedTracks = playlist.trackIds.mapNotNull { tracksById[it] }
         val coverTrack = resolvedTracks.firstOrNull { it.coverKey != null }
             ?: resolvedTracks.firstOrNull { it.folderCoverUri != null }
-        val cover = coverTrack?.let { resolveCover(it.coverKey, it.folderCoverUri, it.rootId) }
+        val cover = coverTrack?.let { resolveCover(it.coverKey, it.folderCoverUri, it.rootId, sourceTrack = it) }
+            ?: resolvedTracks.firstOrNull()?.let { first ->
+                resolveTrackCoverSource(first, first.albumId?.let { database.getAlbum(it) })
+            }
         return Playlist(
             id = playlist.id,
             title = playlist.title,
@@ -637,9 +1137,8 @@ class OfflineLibraryController(
 
     suspend fun resolveStream(trackId: String): StreamMedia {
         val track = database.getTrack(trackId) ?: error("Local track not found: $trackId")
-        val resolvedUri = source.resolvePlaybackUri(track.rootId, track.relativePath, track.playUri)
         return StreamMedia.LocalFile(
-            uri = resolvedUri,
+            uri = track.playUri,
             mimeType = track.mimeType,
             replayGain = track.replayGain,
         )
@@ -657,31 +1156,36 @@ class OfflineLibraryController(
                     title = track.title,
                     subtitle = "Local .lrc file",
                     content = content,
+                    source = "Local .lrc",
                 )
             }
         }
         if (track.hasEmbeddedLyrics) {
-            val randomAccess = source.openRandomAccessByPath(track.rootId, track.relativePath, track.playUri)
-            if (randomAccess != null) {
-                val parsed = try {
-                    AudioMetadataParser.parse(randomAccess, track.relativePath.substringAfterLast('/'), track.mimeType)
-                } finally {
-                    try {
-                        randomAccess.close()
-                    } catch (_: Throwable) {
-                    }
-                }
-                parsed.embeddedLyrics?.let { content ->
-                    results += Lyrics(
-                        id = "embedded:$trackId",
-                        title = track.title,
-                        subtitle = "Embedded tag lyrics",
-                        content = content,
-                    )
-                }
+            loadEmbeddedLyricsForTrack(track)?.let { content ->
+                results += Lyrics(
+                    id = "embedded:$trackId",
+                    title = track.title,
+                    subtitle = "Embedded tag lyrics",
+                    content = content,
+                    source = "Embedded",
+                )
             }
         }
         return results
+    }
+
+    private suspend fun loadEmbeddedLyricsForTrack(track: IndexedTrack): Lyrics.Content? {
+        val randomAccess = source.openRandomAccessByPath(track.rootId, track.relativePath, track.playUri)
+            ?: return null
+        val parsed = try {
+            AudioMetadataParser.parse(randomAccess, track.relativePath.substringAfterLast('/'), track.mimeType)
+        } finally {
+            try {
+                randomAccess.close()
+            } catch (_: Throwable) {
+            }
+        }
+        return parsed.embeddedLyrics
     }
 
     // ---- Filtering, Sorting, & Folder Browsing ----
@@ -791,7 +1295,6 @@ class OfflineLibraryController(
             return FolderListing(subfolders = entries, directTracks = emptyList())
         }
 
-        // Collapse multi-level single-child empty wrapper directories so users don't tap through empty folders.
         var currentPrefix = parentPath?.trimEnd('/')
         val directTracks = mutableListOf<IndexedTrack>()
         val childGroups = linkedMapOf<String, MutableList<IndexedTrack>>()
@@ -901,14 +1404,11 @@ class OfflineLibraryController(
             codec.equals("AIFF", ignoreCase = true)
 
     suspend fun close() {
-        setActive(false)
-        artistImageService.close()
-        workJob.cancelAndJoin()
+        source.setWatchedRoots(emptyList())
         database.close()
     }
 
     companion object {
-        const val SETTINGS_NAMESPACE: String = "echo-offline-settings"
         const val KEY_SETTINGS_JSON: String = "offline_settings_v1"
         const val KEY_PARSER_VERSION: String = "offline_parser_version"
         const val ORIGIN_LOCAL_ONLY: String = "__local_only__"
@@ -919,6 +1419,14 @@ class OfflineLibraryController(
         const val EXTRA_ORIGIN_JSON: String = "offline_origin_json"
         const val EXTRA_ORIGIN_EXT_ID: String = "offline_origin_ext_id"
         const val EXTRA_ORIGIN_EXT_NAME: String = "offline_origin_ext_name"
-        private const val DEFAULT_WATCH_DEBOUNCE_MS: Long = 350L
+        internal const val CUSTOM_ARTIST_IMAGE_PREFIX: String = "artist:"
+        internal const val CUSTOM_ALBUM_IMAGE_PREFIX: String = "album:"
+        internal const val CUSTOM_TRACK_IMAGE_PREFIX: String = "track:"
+        private const val MAX_ALBUM_ARTISTS_FOR_TRACK_SHARE: Int = 3
+        private const val WATCH_POLL_MIN_INTERVAL_MS: Long = 1_500L
+        private const val COVER_RECOVERY_WINDOW_MS: Long = 2_000L
+        private const val MAX_SYNC_COVER_RECOVERIES_PER_WINDOW: Int = 10
+        private const val FAILED_COVER_RECOVERY_COOLDOWN_MS: Long = 30_000L
+        private const val MAX_FAILED_COVER_RECOVERY_ENTRIES: Int = 256
     }
 }

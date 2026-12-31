@@ -72,10 +72,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -88,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.brahmkshatriya.echo.app.platform.currentLocalHour
 import dev.brahmkshatriya.echo.app.platform.currentLocalMinute
+import dev.brahmkshatriya.echo.app.platform.rememberScrollTickHaptic
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.SleepTimerState
 import dev.brahmkshatriya.echo.app.settings.LocalAppSettings
@@ -505,7 +504,7 @@ private fun SleepTimerDurationRuler(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
+    val performTickHaptic = rememberScrollTickHaptic()
 
     val centeredIndex by remember(listState) {
         derivedStateOf {
@@ -534,7 +533,8 @@ private fun SleepTimerDurationRuler(
             .collect { index ->
                 val minutes = RulerMinuteSteps[index]
                 if (initialized) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val isMajor = minutes == RULER_MIN_MINUTES || minutes % RULER_MAJOR_INTERVAL_MINUTES == 0
+                    performTickHaptic(isMajor)
                 } else {
                     initialized = true
                 }

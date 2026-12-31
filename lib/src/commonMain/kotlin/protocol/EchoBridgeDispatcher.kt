@@ -8,7 +8,6 @@ import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.EchoException
 import dev.brahmkshatriya.echo.models.ExtensionEventReader
 import dev.brahmkshatriya.echo.models.SeekableByteStream
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.asException
 import dev.brahmkshatriya.echo.models.defaultMessage
@@ -28,19 +27,27 @@ private interface ActiveBridgeStream {
 }
 
 private const val MAX_REGISTERED_RAW_STREAMS: Int = 256
+private const val MAX_WIRE_STACK_TRACE_CHARS: Int = 8_192
+
+private fun Throwable.boundedWireStackTrace(): String =
+    stackTraceToString().let { raw ->
+        if (raw.length <= MAX_WIRE_STACK_TRACE_CHARS) raw else raw.take(MAX_WIRE_STACK_TRACE_CHARS) + "\n... (truncated)"
+    }
 
 public class EchoBridgeDispatcher(
     private val bundle: EchoBundle,
     private val servicesFactory: (WireHandshakeRequest) -> EchoHostServices,
     rawStreamRegistrar: RawStreamRegistrar? = null,
 ) : EchoWasmBridge {
-    private var instance: EchoRuntimeInstance<StandardFeedItem>? = null
+    private var instance: EchoRuntimeInstance? = null
+    private var workerIndex: Int = 0
     private var nextHandleId: Long = 1L
     private val registeredRawStreams = linkedMapOf<Long, SeekableByteStream>()
     private val evictedRawStreams = mutableListOf<SeekableByteStream>()
     private val openStreams = linkedMapOf<Long, ActiveBridgeStream>()
     private val effectiveRawStreamRegistrar: RawStreamRegistrar = rawStreamRegistrar ?: RawStreamRegistrar { stream ->
-        val handle = nextHandleId++
+        val seq = nextHandleId++ and 0x0000_FFFF_FFFF_FFFFL
+        val handle = ((workerIndex.toLong() and 0xFFFFL) shl 48) or seq
         while (registeredRawStreams.size >= MAX_REGISTERED_RAW_STREAMS) {
             val eldestKey = registeredRawStreams.keys.firstOrNull() ?: break
             registeredRawStreams.remove(eldestKey)?.let { evictedRawStreams += it }
@@ -49,7 +56,7 @@ public class EchoBridgeDispatcher(
         handle
     }
 
-    public fun currentInstanceOrNull(): EchoRuntimeInstance<StandardFeedItem>? = instance
+    public fun currentInstanceOrNull(): EchoRuntimeInstance? = instance
 
     public suspend fun releaseRawStream(handle: Long) {
         val removed = registeredRawStreams.remove(handle) ?: return
@@ -77,7 +84,7 @@ public class EchoBridgeDispatcher(
     override suspend fun handshake(request: ByteArray): ByteArray {
         val req = decodeWire<WireHandshakeRequest>(request)
         val registeredIds = bundle.registeredIds()
-        if (req.protocolVersion !in 1..ECHO_BRIDGE_PROTOCOL_VERSION) {
+        if (req.protocolVersion != ECHO_BRIDGE_PROTOCOL_VERSION) {
             return encodeWire(
                 WireHandshakeResponse(
                     protocolVersion = ECHO_BRIDGE_PROTOCOL_VERSION,
@@ -104,6 +111,9 @@ public class EchoBridgeDispatcher(
                     protocolVersion = ECHO_BRIDGE_PROTOCOL_VERSION,
                     registeredIds = registeredIds,
                     error = exception.error,
+                    errorMessage = exception.message,
+                    errorType = exception.guestExceptionType ?: exception::class.simpleName,
+                    errorStackTrace = exception.guestStackTrace ?: exception.boundedWireStackTrace(),
                 ),
             )
         } catch (throwable: Throwable) {
@@ -113,10 +123,14 @@ public class EchoBridgeDispatcher(
                     protocolVersion = ECHO_BRIDGE_PROTOCOL_VERSION,
                     registeredIds = registeredIds,
                     error = EchoError.Custom("handshake-failed", message),
+                    errorMessage = message,
+                    errorType = throwable::class.simpleName,
+                    errorStackTrace = throwable.boundedWireStackTrace(),
                 ),
             )
         }
         instance = created
+        workerIndex = req.workerIndex.coerceAtLeast(0)
         return encodeWire(
             WireHandshakeResponse(
                 protocolVersion = ECHO_BRIDGE_PROTOCOL_VERSION,
@@ -128,6 +142,10 @@ public class EchoBridgeDispatcher(
                 customActions = created.customActions,
                 trackerScope = created.trackerScope,
                 trackerProgressIntervalMs = created.trackerProgressIntervalMs,
+                playerEngine = created.playerEngineDescriptor,
+                cliCommands = created.cliCommands,
+                hasSettingChangeListeners = created.hasSettingChangeListeners,
+                maxWorkers = created.maxWorkers,
             ),
         )
     }
@@ -144,10 +162,20 @@ public class EchoBridgeDispatcher(
         } catch (c: CancellationException) {
             throw c
         } catch (exception: EchoException) {
-            encodeFailure(exception.error, exception.message)
+            encodeFailure(
+                error = exception.error,
+                message = exception.message,
+                errorType = exception.guestExceptionType ?: exception::class.simpleName,
+                errorStackTrace = exception.guestStackTrace ?: exception.boundedWireStackTrace(),
+            )
         } catch (throwable: Throwable) {
             val message = throwable.message ?: throwable::class.simpleName ?: "Extension execution failed"
-            encodeFailure(EchoError.Custom("guest-exception", message), message)
+            encodeFailure(
+                error = EchoError.Custom("guest-exception", message),
+                message = message,
+                errorType = throwable::class.simpleName,
+                errorStackTrace = throwable.boundedWireStackTrace(),
+            )
         }
     }
 
@@ -162,10 +190,20 @@ public class EchoBridgeDispatcher(
         } catch (c: CancellationException) {
             throw c
         } catch (exception: EchoException) {
-            encodeFailure(exception.error, exception.message)
+            encodeFailure(
+                error = exception.error,
+                message = exception.message,
+                errorType = exception.guestExceptionType ?: exception::class.simpleName,
+                errorStackTrace = exception.guestStackTrace ?: exception.boundedWireStackTrace(),
+            )
         } catch (throwable: Throwable) {
             val message = throwable.message ?: throwable::class.simpleName ?: "Stream open failed"
-            encodeFailure(EchoError.Custom("stream-open-failed", message), message)
+            encodeFailure(
+                error = EchoError.Custom("stream-open-failed", message),
+                message = message,
+                errorType = throwable::class.simpleName,
+                errorStackTrace = throwable.boundedWireStackTrace(),
+            )
         }
     }
 
@@ -192,7 +230,7 @@ public class EchoBridgeDispatcher(
     }
 
     private suspend fun openStreamInternal(
-        active: EchoRuntimeInstance<StandardFeedItem>,
+        active: EchoRuntimeInstance,
         req: EchoStreamRequest,
     ): WireStreamOpenResponse = when (req) {
         is EchoStreamRequest.RawMedia -> {
@@ -215,7 +253,7 @@ public class EchoBridgeDispatcher(
         }
 
         EchoStreamRequest.Events -> {
-            val reader: ExtensionEventReader = active.openEventStream()
+            val reader: ExtensionEventReader = active.openBackgroundEvents()
             val streamId = nextHandleId++
             openStreams[streamId] = object : ActiveBridgeStream {
                 override suspend fun read(maxBytes: Int): ByteArray {
@@ -268,7 +306,7 @@ public class EchoBridgeDispatcher(
         }
     }
 
-    private suspend fun dispatch(active: EchoRuntimeInstance<StandardFeedItem>, req: EchoWireRequest): ByteArray = when (req) {
+    private suspend fun dispatch(active: EchoRuntimeInstance, req: EchoWireRequest): ByteArray = when (req) {
         // Lifecycle
         EchoWireRequest.OnStart -> {
             active.start()
@@ -407,12 +445,11 @@ public class EchoBridgeDispatcher(
 
         // Auth
         is EchoWireRequest.AuthAccountChanged -> {
-            active.notifyAccountChanged(req.account)
+            active.notifyAccountChanged(req.account, req.secrets)
             ByteArray(0)
         }
         is EchoWireRequest.AuthWebComplete -> encodeWire(active.completeWebLogin(req.id, req.result))
         is EchoWireRequest.AuthFormSubmit -> encodeWire(active.submitFormLogin(req.id, req.values))
-        is EchoWireRequest.AuthOAuthCallback -> encodeWire(active.completeOAuthLogin(req.id, req.callbackUrl, req.code))
 
         // Lyrics
         is EchoWireRequest.LyricsForTrack -> encodeWire(active.lyricsForTrack(req.track, req.cursor).toWire())
@@ -448,12 +485,78 @@ public class EchoBridgeDispatcher(
             ByteArray(0)
         }
 
-        // Links
+        // Links & Custom Images
         is EchoWireRequest.ResolveLink -> encodeWire(active.resolveLink(req.url))
+        is EchoWireRequest.LoadImage -> encodeWire(active.loadImage(req.id))
+
+        // Declarative UI
+        is EchoWireRequest.LoadUiSurface -> encodeWire(active.loadUiSurface(req.surfaceId, req.payload))
+        is EchoWireRequest.InvokeUiAction -> encodeWire(
+            active.invokeUiAction(req.surfaceId, req.actionId, req.payload, req.values),
+        )
+
+        // Player Engine
+        is EchoWireRequest.PlayerCreateDeck -> encodeWire(active.playerCreateDeck(req.config))
+        is EchoWireRequest.PlayerLoad -> {
+            active.playerLoad(req.deckId, req.source, req.playWhenReady, req.uriOverride)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerPlay -> {
+            active.playerPlay(req.deckId)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerPause -> {
+            active.playerPause(req.deckId)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerStop -> {
+            active.playerStop(req.deckId)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerSeekTo -> {
+            active.playerSeekTo(req.deckId, req.positionMs)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerSetVolume -> {
+            active.playerSetVolume(req.deckId, req.volume)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerSetMuted -> {
+            active.playerSetMuted(req.deckId, req.muted)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerSetSpeed -> {
+            active.playerSetSpeed(req.deckId, req.speed)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerSetAudioOutput -> {
+            active.playerSetAudioOutput(req.deckId, req.deviceId)
+            ByteArray(0)
+        }
+        is EchoWireRequest.PlayerPollState -> encodeWire(active.playerPollState(req.deckId))
+        is EchoWireRequest.PlayerCloseDeck -> {
+            active.playerCloseDeck(req.deckId)
+            ByteArray(0)
+        }
+
+        // Extension CLI
+        is EchoWireRequest.CliInvoke -> encodeWire(active.invokeCliCommand(req.input))
     }
 
-    private fun encodeFailure(error: EchoError, message: String?): ByteArray =
-        encodeWire(WireEnvelope(ok = false, error = error, errorMessage = message))
+    private fun encodeFailure(
+        error: EchoError,
+        message: String?,
+        errorType: String? = null,
+        errorStackTrace: String? = null,
+    ): ByteArray = encodeWire(
+        WireEnvelope(
+            ok = false,
+            error = error,
+            errorMessage = message,
+            errorType = errorType,
+            errorStackTrace = errorStackTrace,
+        ),
+    )
 }
 
 public fun StreamMedia.toWire(registrar: RawStreamRegistrar): WireStreamMedia = when (this) {
@@ -479,7 +582,12 @@ public fun StreamMedia.toWire(registrar: RawStreamRegistrar): WireStreamMedia = 
 public fun WireEnvelope.unwrapData(): ByteArray {
     if (ok) return data
     val err = error ?: EchoError.Custom("wire-error", errorMessage)
-    throw EchoException(err, errorMessage ?: err.defaultMessage())
+    throw EchoException(
+        error = err,
+        message = errorMessage ?: err.defaultMessage(),
+        guestExceptionType = errorType,
+        guestStackTrace = errorStackTrace,
+    )
 }
 
 public inline fun <reified T> ByteArray.decodeEnvelope(): T =

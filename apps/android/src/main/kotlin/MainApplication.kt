@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo
 
 import android.app.Application
+import android.net.Uri
 import dev.brahmkshatriya.echo.app.extensions.EchoAndroidExtensions
 import dev.brahmkshatriya.echo.app.extensions.EchoAppRuntime
 import dev.brahmkshatriya.echo.app.extensions.ExtensionComponent
@@ -11,22 +12,26 @@ import dev.brahmkshatriya.echo.app.platform.PlaybackComponentOwner
 import dev.brahmkshatriya.echo.app.platform.createPlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.installAndroidCrashHandler
 import dev.brahmkshatriya.echo.app.playback.PlaybackResumptionPrefs
-import dev.brahmkshatriya.echo.extensions.kmplayer.kmplayerBuiltInExtension
-import dev.brahmkshatriya.echo.offline.offlineBuiltInExtension
-import dev.brahmkshatriya.echo.offline.source.OfflineAndroid
+import dev.brahmkshatriya.echo.app.ui.AppActivityStatusController
 import dev.brahmkshatriya.kmedianotification.MediaIcon
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
 
 class MainApplication : Application(), PlaybackComponentOwner, ExtensionComponentOwner {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val activityStatus = AppActivityStatusController()
+    val extensionInstallLock = Mutex()
+    val folderPickerLock = Mutex()
+    @Volatile
+    var pendingFolderPick: CompletableDeferred<Uri?>? = null
 
     private lateinit var runtime: EchoAppRuntime
 
     private fun createRuntime(): EchoAppRuntime {
         EchoAndroidExtensions.init(this)
-        OfflineAndroid.init(this)
         return EchoAppRuntime.create(
             playback = createPlaybackComponent(
                 this,
@@ -36,10 +41,6 @@ class MainApplication : Application(), PlaybackComponentOwner, ExtensionComponen
                         resolveNotificationIcon(request.icon, request.enabled)
                     }
                 },
-            ),
-            builtInExtensions = listOf(
-                kmplayerBuiltInExtension(),
-                offlineBuiltInExtension(),
             ),
             onResumableStateChanged = { resumable ->
                 PlaybackResumptionPrefs.setHasResumableQueue(this, resumable)

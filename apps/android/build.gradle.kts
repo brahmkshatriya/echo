@@ -10,6 +10,28 @@ version = property("VERSION").toString()
 val gitCommitCount = git("rev-list", "--count", "HEAD").toInt()
 val compileSdkLevels = libs.versions.compileSdk.get().split('.').map(String::toInt)
 
+val releaseStoreFile = providers.gradleProperty("android.signing.storeFile").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.let { raw ->
+        if (raw.startsWith("~/")) {
+            file("${System.getProperty("user.home")}/${raw.removePrefix("~/")}")
+        } else {
+            file(raw)
+        }
+    }
+    ?: file("${System.getProperty("user.home")}/.gradle/echo-release.keystore")
+val releaseStorePassword = providers.gradleProperty("android.signing.storePassword").orNull?.trim().orEmpty()
+val releaseKeyAlias = providers.gradleProperty("android.signing.keyAlias").orNull?.trim().orEmpty()
+val releaseKeyPassword = providers.gradleProperty("android.signing.keyPassword").orNull
+    ?.trim()
+    ?.ifEmpty { releaseStorePassword }
+    ?: releaseStorePassword
+val hasReleaseSigning = releaseStoreFile.isFile &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
+
 android {
     namespace = "dev.brahmkshatriya.echo"
     compileSdk {
@@ -24,6 +46,17 @@ android {
         versionName = version.toString()
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -32,7 +65,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -50,8 +87,6 @@ android {
 
 dependencies {
     implementation(projects.client)
-    implementation(projects.exts.kmplayer)
-    implementation(projects.exts.offline)
     implementation(libs.ui.tooling.preview)
     debugImplementation(libs.ui.tooling)
 }

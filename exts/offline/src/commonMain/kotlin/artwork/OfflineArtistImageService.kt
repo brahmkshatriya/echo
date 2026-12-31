@@ -2,10 +2,6 @@ package dev.brahmkshatriya.echo.offline.artwork
 
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.offline.CachedArtistImage
-import dev.brahmkshatriya.echo.offline.IndexedArtist
-import dev.brahmkshatriya.echo.offline.audio.ExtractedArtwork
-import dev.brahmkshatriya.echo.offline.audio.detectImageMimeTypeOrNull
-import dev.brahmkshatriya.echo.offline.audio.fnv1a64Hex
 import dev.brahmkshatriya.echo.offline.scanner.OfflineMetadataNormalizer
 import dev.brahmkshatriya.echo.offline.storage.OfflineCoverCache
 import dev.brahmkshatriya.echo.offline.storage.OfflineDatabase
@@ -13,25 +9,13 @@ import dev.brahmkshatriya.echo.offline.storage.offlineNowMs
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentLength
 import io.ktor.http.encodeURLQueryComponent
 import io.ktor.http.isSuccess
-import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -51,20 +35,13 @@ class OfflineArtistImageService(
     private val httpClient: HttpClient?,
     private val isOnline: () -> Boolean = { true },
     private val isEnabled: () -> Boolean = { true },
-    private val onImagesUpdated: suspend () -> Unit = {},
 ) {
     private val cacheLock = Mutex()
-    private val queueLock = Mutex()
-    private val scopeJob = SupervisorJob()
-    private val scope = CoroutineScope(scopeJob + Dispatchers.Default)
 
     private var hydrated: Boolean = false
     private val memoryCache = HashMap<String, CachedArtistImage>()
-    private val pendingQueue = ArrayDeque<Pair<String, String>>()
-    private val queuedOrInFlight = HashSet<String>()
-    private var workerJob: Job? = null
-    @Volatile
-    private var isActive: Boolean = false
+    private val pendingCoverKeys = HashSet<String>()
+    private var consecutiveQuotaHits: Int = 0
 
     @Volatile
     private var rateLimitedUntilMs: Long = 0L
@@ -80,25 +57,67 @@ class OfflineArtistImageService(
     }
 
     /**
-     * Resolves an already-cached artist portrait immediately without blocking on network I/O.
-     * When uncached (or negative cache expired), schedules a background fetch if enabled & online.
+     * Returns all persisted and currently in-flight artist portrait cover keys so cover-cache
+     * orphan pruning never races with freshly written artist covers.
      */
-    suspend fun resolveCachedOrEnqueue(artistId: String, artistName: String): ImageSource? {
-        if (!isEnabled() || httpClient == null) return null
+    suspend fun snapshotActiveCoverKeys(): Set<String> {
         ensureHydrated()
-        val cached = cacheLock.withLock { memoryCache[artistId] }
-        if (cached != null) {
-            resolveCachedSource(cached)?.let { return it }
-            val expired = (offlineNowMs() - cached.fetchedAtMs) >= NEGATIVE_CACHE_TTL_MS
-            if (!expired) return null
+        return cacheLock.withLock {
+            buildSet(memoryCache.size + pendingCoverKeys.size) {
+                for (entry in memoryCache.values) {
+                    entry.coverKey?.let(::add)
+                }
+                addAll(pendingCoverKeys)
+            }
         }
-        enqueue(artistId, artistName)
-        return null
+    }
+
+    /** Result of inspecting the local artist portrait cache without performing network I/O. */
+    sealed interface ArtistPortraitLookupState {
+        data class Cached(val source: ImageSource) : ArtistPortraitLookupState
+        data object Fetchable : ArtistPortraitLookupState
+        data object Unavailable : ArtistPortraitLookupState
+    }
+
+    suspend fun cachedCoverKeysFor(artistIds: Collection<String>): List<String> {
+        if (!isEnabled() || httpClient == null || artistIds.isEmpty()) return emptyList()
+        ensureHydrated()
+        return cacheLock.withLock {
+            buildList {
+                for (artistId in artistIds) {
+                    memoryCache[artistId]?.coverKey?.takeIf(String::isNotBlank)?.let(::add)
+                }
+            }
+        }
     }
 
     /**
-     * Resolves a cached artist portrait, or attempts a bounded on-demand lookup when opening an
-     * artist detail page so the user immediately sees the artist's portrait.
+     * Checks local memory/SQLite cache for an artist portrait without blocking on network I/O.
+     * Returns [ArtistPortraitLookupState.Fetchable] when the portrait is uncached and eligible
+     * for lazy resolution via `ImageSource.Custom`.
+     */
+    suspend fun inspectPortrait(
+        artistId: String,
+        artistName: String,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
+    ): ArtistPortraitLookupState {
+        if (!isEnabled() || httpClient == null) return ArtistPortraitLookupState.Unavailable
+        ensureHydrated()
+        val cached = cacheLock.withLock { memoryCache[artistId] }
+        if (cached != null) {
+            resolveCachedSource(cached, preparedCovers)?.let { return ArtistPortraitLookupState.Cached(it) }
+            val expired = (offlineNowMs() - cached.fetchedAtMs) >= NEGATIVE_CACHE_TTL_MS
+            if (!expired) return ArtistPortraitLookupState.Unavailable
+        }
+        if (!isOnline() || isSkippedArtistName(artistName) || isRateLimitedNow()) {
+            return ArtistPortraitLookupState.Unavailable
+        }
+        return ArtistPortraitLookupState.Fetchable
+    }
+
+    /**
+     * Resolves a cached artist portrait, or attempts a bounded on-demand lookup when lazily
+     * requested via `images { load { ... } }`.
      */
     suspend fun resolveOrFetchNow(artistId: String, artistName: String): ImageSource? {
         if (!isEnabled() || httpClient == null) return null
@@ -113,64 +132,19 @@ class OfflineArtistImageService(
         val outcome = withTimeoutOrNull(ON_DEMAND_TIMEOUT_MS.milliseconds) {
             fetchAndCacheArtist(artistId, artistName)
         } ?: return null
+        if (outcome.rateLimited) {
+            consecutiveQuotaHits++
+            if (consecutiveQuotaHits >= MAX_CONSECUTIVE_QUOTA_ERRORS) {
+                rateLimitedUntilMs = offlineNowMs() + QUOTA_COOLDOWN_MS
+            }
+            return null
+        }
+        consecutiveQuotaHits = 0
         return outcome.entry?.let { resolveCachedSource(it) }
     }
 
-    /** Schedules background portrait lookups for [artists], prioritizing top artists first (bounded). */
-    suspend fun enqueueArtists(artists: List<IndexedArtist>) {
-        if (!isEnabled() || httpClient == null || artists.isEmpty() || isRateLimitedNow()) return
-        ensureHydrated()
-        val now = offlineNowMs()
-        val toFetch = cacheLock.withLock {
-            artists.asSequence()
-                .filter { artist ->
-                    if (isSkippedArtistName(artist.name)) return@filter false
-                    val existing = memoryCache[artist.id] ?: return@filter true
-                    existing.coverKey == null &&
-                        existing.imageUrl == null &&
-                        (now - existing.fetchedAtMs) >= NEGATIVE_CACHE_TTL_MS
-                }
-                .take(MAX_PREFETCH_QUEUE_SIZE)
-                .map { it.id to it.name }
-                .toList()
-        }
-        if (toFetch.isEmpty()) return
-        queueLock.withLock {
-            for (pair in toFetch) {
-                if (pendingQueue.size >= MAX_PREFETCH_QUEUE_SIZE) break
-                if (queuedOrInFlight.add(pair.first)) {
-                    pendingQueue.addLast(pair)
-                }
-            }
-            if (isActive && pendingQueue.isNotEmpty() && (workerJob == null || workerJob?.isActive != true)) {
-                workerJob = launchWorker()
-            }
-        }
-    }
-
-    suspend fun setActive(active: Boolean) {
-        val jobToCancel = queueLock.withLock {
-            if (isActive == active) return
-            isActive = active
-            if (active) {
-                if (pendingQueue.isNotEmpty() && !isRateLimitedNow() && (workerJob == null || workerJob?.isActive != true)) {
-                    workerJob = launchWorker()
-                }
-                null
-            } else {
-                workerJob.also { workerJob = null }
-            }
-        }
-        jobToCancel?.cancelAndJoin()
-    }
-
     suspend fun clearCache() {
-        val jobToCancel = queueLock.withLock {
-            pendingQueue.clear()
-            queuedOrInFlight.clear()
-            workerJob.also { workerJob = null }
-        }
-        jobToCancel?.cancelAndJoin()
+        consecutiveQuotaHits = 0
         rateLimitedUntilMs = 0L
         cacheLock.withLock {
             memoryCache.clear()
@@ -180,166 +154,75 @@ class OfflineArtistImageService(
         database.clearArtistImages()
     }
 
-    suspend fun close() {
-        setActive(false)
-        scopeJob.cancelAndJoin()
-    }
-
     private fun isRateLimitedNow(): Boolean = offlineNowMs() < rateLimitedUntilMs
 
-    private suspend fun enqueue(artistId: String, artistName: String) {
-        if (isSkippedArtistName(artistName) || isRateLimitedNow()) return
-        queueLock.withLock {
-            if (pendingQueue.size >= MAX_PREFETCH_QUEUE_SIZE) return
-            if (!queuedOrInFlight.add(artistId)) return
-            pendingQueue.addLast(artistId to artistName)
-            if (isActive && (workerJob == null || workerJob?.isActive != true)) {
-                workerJob = launchWorker()
-            }
-        }
-    }
-
-    private fun launchWorker(): Job = scope.launch {
-        var resolvedSinceNotify = 0
-        var consecutiveQuotaHits = 0
-        var lastNotifyMs = offlineNowMs()
-        try {
-            while (isEnabled() && isOnline() && !isRateLimitedNow()) {
-                val next = queueLock.withLock { pendingQueue.removeFirstOrNull() } ?: break
-                val outcome = processQueuedArtist(next.first, next.second)
-                if (outcome.rateLimited) {
-                    consecutiveQuotaHits++
-                    if (consecutiveQuotaHits >= MAX_CONSECUTIVE_QUOTA_ERRORS) {
-                        rateLimitedUntilMs = offlineNowMs() + QUOTA_COOLDOWN_MS
-                        clearPendingQueue()
-                        break
-                    }
-                    delay((QUOTA_BACKOFF_BASE_MS * consecutiveQuotaHits).milliseconds)
-                    continue
-                }
-                consecutiveQuotaHits = 0
-                if (outcome.updated) {
-                    resolvedSinceNotify++
-                    val now = offlineNowMs()
-                    val shouldNotify = resolvedSinceNotify >= NOTIFY_BATCH_SIZE &&
-                        (now - lastNotifyMs) >= MIN_NOTIFY_INTERVAL_MS
-                    if (shouldNotify) {
-                        resolvedSinceNotify = 0
-                        lastNotifyMs = now
-                        runCatchingNonCancellation { onImagesUpdated() }
-                    }
-                }
-                delay(REQUEST_PACING_MS.milliseconds)
-            }
-            if (!isEnabled() || !isOnline()) {
-                clearPendingQueue()
-            }
-        } finally {
-            if (resolvedSinceNotify > 0 && this@OfflineArtistImageService.isActive) {
-                runCatchingNonCancellation { onImagesUpdated() }
-            }
-        }
-    }
-
-    private data class ArtistFetchOutcome(
+    private class ArtistFetchOutcome(
         val entry: CachedArtistImage? = null,
         val rateLimited: Boolean = false,
-    ) {
-        val updated: Boolean
-            get() = entry != null && (entry.coverKey != null || entry.imageUrl != null)
-    }
-
-    private suspend fun processQueuedArtist(artistId: String, artistName: String): ArtistFetchOutcome = try {
-        fetchAndCacheArtist(artistId, artistName)
-    } finally {
-        withContext(NonCancellable) {
-            queueLock.withLock { queuedOrInFlight.remove(artistId) }
-        }
-    }
-
-    private suspend fun clearPendingQueue() {
-        withContext(NonCancellable) {
-            queueLock.withLock {
-                pendingQueue.clear()
-                queuedOrInFlight.clear()
-            }
-        }
-    }
+    )
 
     private suspend fun fetchAndCacheArtist(artistId: String, artistName: String): ArtistFetchOutcome {
         val client = httpClient ?: return ArtistFetchOutcome()
-        val lookup = queryDeezerArtistImageUrl(client, artistName)
-        return when (lookup) {
+        return when (val lookup = queryDeezerArtistImageUrl(client, artistName)) {
             DeezerLookupOutcome.RateLimited -> ArtistFetchOutcome(rateLimited = true)
             DeezerLookupOutcome.Failed -> ArtistFetchOutcome()
-            is DeezerLookupOutcome.Resolved -> {
-                val now = offlineNowMs()
-                val imageUrl = lookup.imageUrl
-                val coverKey = if (imageUrl != null) downloadAndCachePortrait(client, imageUrl) else null
-                val entry = CachedArtistImage(
-                    artistId = artistId,
-                    artistName = artistName,
-                    imageUrl = imageUrl,
-                    coverKey = coverKey,
-                    fetchedAtMs = now,
-                )
-                cacheLock.withLock { memoryCache[artistId] = entry }
-                runCatchingNonCancellation { database.upsertArtistImage(entry) }
-                ArtistFetchOutcome(entry = entry)
-            }
+            is DeezerLookupOutcome.Resolved -> persistResolvedArtistPortrait(client, artistId, artistName, lookup.imageUrl)
         }
     }
 
-    private suspend fun resolveCachedSource(entry: CachedArtistImage): ImageSource? {
+    private suspend fun persistResolvedArtistPortrait(
+        client: HttpClient,
+        artistId: String,
+        artistName: String,
+        imageUrl: String?,
+    ): ArtistFetchOutcome {
+        val now = offlineNowMs()
+        val coverKey = if (imageUrl != null) downloadAndCachePortrait(client, imageUrl) else null
+        return try {
+            val entry = CachedArtistImage(
+                artistId = artistId,
+                artistName = artistName,
+                imageUrl = imageUrl,
+                coverKey = coverKey,
+                fetchedAtMs = now,
+            )
+            cacheLock.withLock { memoryCache[artistId] = entry }
+            runCatchingNonCancellation { database.upsertArtistImage(entry) }
+            ArtistFetchOutcome(entry = entry)
+        } finally {
+            releasePendingCoverKey(coverKey)
+        }
+    }
+
+    private suspend fun releasePendingCoverKey(coverKey: String?) {
+        if (coverKey == null) return
+        withContext(NonCancellable) {
+            cacheLock.withLock { pendingCoverKeys.remove(coverKey) }
+        }
+    }
+
+    private suspend fun resolveCachedSource(
+        entry: CachedArtistImage,
+        preparedCovers: OfflineCoverCache.PreparedCovers? = null,
+    ): ImageSource? {
         val key = entry.coverKey
-        if (key != null && coverCache.exists(key)) {
-            coverCache.resolveImageSource(key)?.let { return it }
+        if (key != null) {
+            coverCache.resolveImageSource(key, preparedCovers)?.let { return it }
         }
         val url = entry.imageUrl?.takeIf { isValidDeezerArtistImageUrl(it) } ?: return null
         return ImageSource.Url(url)
     }
 
-    private suspend fun downloadAndCachePortrait(client: HttpClient, imageUrl: String): String? {
-        return runCatchingNonCancellation {
-            val bytes = client.prepareGet(imageUrl).execute { response ->
-                if (!response.status.isSuccess()) return@execute null
-                val declaredLen = response.contentLength()
-                if (declaredLen != null && (declaredLen <= 0L || declaredLen > MAX_PORTRAIT_BYTES.toLong())) {
-                    return@execute null
-                }
-                readBoundedBytes(response.bodyAsChannel(), MAX_PORTRAIT_BYTES)
-            } ?: return@runCatchingNonCancellation null
-            if (bytes.isEmpty()) return@runCatchingNonCancellation null
-            val mime = detectImageMimeTypeOrNull(bytes) ?: return@runCatchingNonCancellation null
-            val hash = "$ARTIST_COVER_PREFIX${fnv1a64Hex(bytes)}"
-            coverCache.putIfAbsent(ExtractedArtwork(bytes = bytes, mimeType = mime, contentHash = hash))
-        }.getOrNull()
-    }
-
-    private suspend fun readBoundedBytes(
-        channel: ByteReadChannel,
-        maxBytes: Int,
-    ): ByteArray? {
-        val chunks = mutableListOf<ByteArray>()
-        val scratch = ByteArray(16 * 1024)
-        var total = 0
-        while (true) {
-            val n = channel.readAvailable(scratch, 0, scratch.size)
-            if (n < 0) break
-            if (n == 0) continue
-            if (total + n > maxBytes) return null
-            chunks += scratch.copyOf(n)
-            total += n
-        }
-        if (total == 0) return null
-        val out = ByteArray(total)
-        var offset = 0
-        for (chunk in chunks) {
-            chunk.copyInto(out, offset)
-            offset += chunk.size
-        }
-        return out
-    }
+    private suspend fun downloadAndCachePortrait(client: HttpClient, imageUrl: String): String? =
+        downloadAndCacheOnlineImage(
+            client = client,
+            imageUrl = imageUrl,
+            coverPrefix = ARTIST_COVER_PREFIX,
+            maxBytes = MAX_PORTRAIT_BYTES,
+            coverCache = coverCache,
+            onReserveKey = { key -> cacheLock.withLock { pendingCoverKeys += key } },
+            onReleaseUnusedKey = { key -> cacheLock.withLock { pendingCoverKeys.remove(key) } },
+        )
 
     private sealed interface DeezerLookupOutcome {
         data class Resolved(val imageUrl: String?) : DeezerLookupOutcome
@@ -378,14 +261,14 @@ class OfflineArtistImageService(
     }
 
     @Serializable
-    internal data class DeezerError(
+    internal class DeezerError(
         val type: String? = null,
         val message: String? = null,
         val code: Int? = null,
     )
 
     @Serializable
-    internal data class DeezerArtistHit(
+    internal class DeezerArtistHit(
         val id: Long = 0L,
         val name: String = "",
         @SerialName("picture_xl")
@@ -399,20 +282,15 @@ class OfflineArtistImageService(
     )
 
     @Serializable
-    internal data class DeezerArtistSearchResponse(
+    internal class DeezerArtistSearchResponse(
         val data: List<DeezerArtistHit> = emptyList(),
         val error: DeezerError? = null,
     )
 
     companion object {
         private const val ARTIST_COVER_PREFIX: String = "artist_"
-        private const val REQUEST_PACING_MS: Long = 140L
         private const val ON_DEMAND_TIMEOUT_MS: Long = 2_500L
-        private const val NOTIFY_BATCH_SIZE: Int = 16
-        private const val MIN_NOTIFY_INTERVAL_MS: Long = 30_000L
-        private const val MAX_PREFETCH_QUEUE_SIZE: Int = 200
         private const val MAX_CONSECUTIVE_QUOTA_ERRORS: Int = 3
-        private const val QUOTA_BACKOFF_BASE_MS: Long = 5_000L
         private const val QUOTA_COOLDOWN_MS: Long = 5L * 60 * 1000
         private const val MAX_PORTRAIT_BYTES: Int = 2 * 1024 * 1024
         private const val NEGATIVE_CACHE_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000
@@ -470,22 +348,6 @@ class OfflineArtistImageService(
             return candidates.firstOrNull { isValidDeezerArtistImageUrl(it) }
         }
 
-        internal fun normalizeArtistMatchKey(raw: String): String {
-            val sb = StringBuilder(raw.length)
-            var lastWasSpace = true
-            for (ch in raw.lowercase().replace("&", " and ")) {
-                if (ch.isLetterOrDigit()) {
-                    sb.append(ch)
-                    lastWasSpace = false
-                } else if (!lastWasSpace && isMatchSeparator(ch)) {
-                    sb.append(' ')
-                    lastWasSpace = true
-                }
-            }
-            return sb.toString().trim()
-        }
-
-        private fun isMatchSeparator(ch: Char): Boolean =
-            ch.isWhitespace() || ch == '-' || ch == '_' || ch == '.'
+        internal fun normalizeArtistMatchKey(raw: String): String = normalizeArtworkMatchKey(raw)
     }
 }
