@@ -229,6 +229,7 @@ internal class PlayerTrackInfoController(
 
     private fun trackRelatedCacheBinding(accountId: String?, track: Track): FeedCacheBinding = FeedCacheBinding(
         repository = extensionComponent.database.feedCache,
+        preferences = extensionComponent.database.feedPreferences,
         key = FeedCacheKey.of(
             extensionId = extensionId,
             accountId = accountId,

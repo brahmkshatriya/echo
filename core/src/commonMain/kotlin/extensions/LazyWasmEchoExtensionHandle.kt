@@ -11,6 +11,7 @@ import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.ByteChunkReader
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.Chapter
@@ -34,6 +35,7 @@ import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.Radio
@@ -133,6 +135,7 @@ internal class LazyWasmEchoExtensionHandle(
     override val customActions: List<CustomActionSpec> get() = metadata.customActions
     override val trackerScope: TrackerScope? get() = metadata.trackerScope
     override val trackerProgressIntervalMs: Long? get() = metadata.trackerProgressIntervalMs
+    override val backgroundScope: BackgroundScope? get() = metadata.backgroundScope
     override val playerEngineDescriptor: EchoPlayerEngineDescriptor? get() = metadata.playerEngineDescriptor
     override val cliCommands: List<CliCommandSpec> get() = metadata.cliCommands
     override val hasSettingChangeListeners: Boolean get() = metadata.hasSettingChangeListeners
@@ -266,6 +269,7 @@ internal class LazyWasmEchoExtensionHandle(
                 customActions = loaded.customActions,
                 trackerScope = loaded.trackerScope,
                 trackerProgressIntervalMs = loaded.trackerProgressIntervalMs,
+                backgroundScope = loaded.backgroundScope,
                 playerEngineDescriptor = loaded.playerEngineDescriptor,
                 cliCommands = loaded.cliCommands,
                 hasSettingChangeListeners = loaded.hasSettingChangeListeners,
@@ -839,6 +843,12 @@ internal class LazyWasmEchoExtensionHandle(
         withAwake { it.searchLyrics(query, cursor) }
     override suspend fun loadLyrics(lyrics: Lyrics): Lyrics =
         withAwake { it.loadLyrics(lyrics) }
+
+    // Backgrounds
+    override suspend fun backgroundsForTrack(track: Track, extensionId: String): List<PlayerBackground> =
+        withAwake { it.backgroundsForTrack(track, extensionId) }
+    override suspend fun loadBackground(background: PlayerBackground): PlayerBackground =
+        withAwake { it.loadBackground(background) }
 
     // Declarative UI
     override suspend fun loadUiSurface(surfaceId: String, payload: String?): EchoUiSurface? =

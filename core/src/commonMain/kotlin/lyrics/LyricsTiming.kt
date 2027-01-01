@@ -333,9 +333,20 @@ private constructor(
 
     fun lineIndexAtOrBefore(positionMs: Long): Int = upperBound(lineStarts, positionMs) - 1
 
-    fun currentLineIndex(positionMs: Long): Int {
+    private fun latestActiveAnchorIndex(positionMs: Long): Int {
+        val lastStarted = lineIndexAtOrBefore(positionMs)
+        if (lastStarted < 0) return -1
         val active = activeLineIndices(positionMs)
-        if (active.isNotEmpty()) return active.first()
+        if (active.isEmpty()) return -1
+        val latestStartMs = lines[lastStarted].line.startMs
+        // Anchor on the newest active start group rather than staying pinned to an older
+        // long-running line that still overlaps subsequent lines.
+        return active.firstOrNull { lines[it].line.startMs == latestStartMs } ?: -1
+    }
+
+    fun currentLineIndex(positionMs: Long): Int {
+        val anchor = latestActiveAnchorIndex(positionMs)
+        if (anchor >= 0) return anchor
         return lineIndexAtOrBefore(positionMs).coerceAtLeast(0)
     }
 
@@ -409,8 +420,8 @@ private constructor(
         if (lines.isEmpty()) return -1
         val lookAheadMs = if (lines.firstOrNull() is LineTiming) 250L else 0L
         val anticipatedPosition = positionMs + lookAheadMs
-        val active = activeLineIndices(anticipatedPosition)
-        if (active.isNotEmpty()) return active.first()
+        val anchor = latestActiveAnchorIndex(anticipatedPosition)
+        if (anchor >= 0) return anchor
 
         val previousIndex = lineIndexAtOrBefore(anticipatedPosition)
         if (previousIndex < 0) return 0

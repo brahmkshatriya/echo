@@ -14,6 +14,7 @@ import dev.brahmkshatriya.echo.models.Track
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_album
 import echo.client.generated.resources.ic_artist
+import echo.client.generated.resources.ic_headphones
 import echo.client.generated.resources.ic_library_music
 import echo.client.generated.resources.ic_music
 import echo.client.generated.resources.ic_sensors
@@ -134,25 +135,179 @@ internal fun mediaTypeIcon(item: MediaItem): DrawableResource = when (item) {
 internal fun mediaTitleInlineIcon(item: MediaItem): DrawableResource? = when (item) {
     is Playlist -> Res.drawable.ic_library_music
     is Radio -> Res.drawable.ic_sensors
-    is Album -> Res.drawable.ic_album
+    is Album -> when (item.type) {
+        Album.Type.Audiobook, Album.Type.Book -> Res.drawable.ic_headphones
+        else -> Res.drawable.ic_album
+    }
     is Track, is Artist -> null
 }
+
+private val SUBTITLE_SEGMENT_SPLIT_REGEX = Regex("""\s*[•·|/,–—-]\s*""")
+private val YEAR_ONLY_REGEX = Regex("""^\d{4}$""")
+private val TRACK_COUNT_UNITS = listOf("song", "track", "episode", "chapter")
 
 internal fun formatMediaSubtitle(
     item: MediaItem,
     omitDuration: Boolean = false,
+    omitSortDuration: Boolean = omitDuration,
+    omitAlbum: Boolean = false,
+    subtitleContext: LocalTransformSubtitleContext? = null,
 ): String? {
-    if (item is Track && item.playability != Playability.Playable) {
-        return playabilityReason(item.playability)
+    val isUnavailableTrack = item is Track && item.playability != Playability.Playable
+    val base = if (isUnavailableTrack) {
+        playabilityReason(item.playability)
+    } else {
+        when (item) {
+            is Track -> item.subtitle?.takeIf { it.isNotBlank() } ?: buildTrackDefaultSubtitle(item, omitDuration)
+            is MediaList -> item.subtitle?.takeIf { it.isNotBlank() } ?: buildListDefaultSubtitle(item)
+            is Artist -> item.subtitle?.takeIf { it.isNotBlank() }
+        }
     }
+    val decorated = appendLocalTransformSubtitleContext(
+        item = item,
+        baseSubtitle = base,
+        omitSortDuration = omitSortDuration,
+        omitAlbum = omitAlbum,
+        subtitleContext = subtitleContext,
+    )
+    if (isUnavailableTrack) return decorated
     val explicitPrefix = if (item.isExplicit) "\uD83C\uDD74 " else ""
-    val raw = when (item) {
-        is Track -> item.subtitle?.takeIf { it.isNotBlank() } ?: buildTrackDefaultSubtitle(item, omitDuration)
-        is MediaList -> item.subtitle?.takeIf { it.isNotBlank() } ?: buildListDefaultSubtitle(item)
-        is Artist -> item.subtitle?.takeIf { it.isNotBlank() }
-    }
-    return raw?.let { "$explicitPrefix$it" }
+    return decorated?.let { "$explicitPrefix$it" }
 }
+
+private fun appendLocalTransformSubtitleContext(
+    item: MediaItem,
+    baseSubtitle: String?,
+    omitSortDuration: Boolean,
+    omitAlbum: Boolean,
+    subtitleContext: LocalTransformSubtitleContext?,
+): String? {
+    if (subtitleContext == null) return baseSubtitle
+    val prefixes = mutableListOf<String>()
+
+    subtitleContext.sortOption?.let { sortOption ->
+        val sortTag = formatLocalSortSubtitleTag(
+            item = item,
+            sortOption = sortOption,
+            omitDuration = omitSortDuration,
+            omitAlbum = omitAlbum,
+        )
+        if (sortTag != null && !subtitleAlreadyContainsSortTag(item, baseSubtitle, sortTag, sortOption)) {
+            prefixes += sortTag
+        }
+    }
+
+    if (subtitleContext.showTypeTag) {
+        val typeLabel = mediaTypeLabel(item)
+        if (!subtitleAlreadyContainsSegment(baseSubtitle, typeLabel) &&
+            prefixes.none { subtitleAlreadyContainsSegment(it, typeLabel) }
+        ) {
+            prefixes += typeLabel
+        }
+    }
+
+    if (prefixes.isEmpty()) return baseSubtitle
+    return buildList {
+        addAll(prefixes)
+        baseSubtitle?.takeIf { it.isNotBlank() }?.let(::add)
+    }.joinToString(" • ")
+}
+
+private fun formatLocalSortSubtitleTag(
+    item: MediaItem,
+    sortOption: LocalFeedSortOption,
+    omitDuration: Boolean,
+    omitAlbum: Boolean,
+): String? = when (sortOption) {
+    LocalFeedSortOption.Title,
+    LocalFeedSortOption.Subtitle,
+    -> null
+    LocalFeedSortOption.Duration -> {
+        if (omitDuration && item is Track) {
+            null
+        } else {
+            val ms = when (item) {
+                is Track -> item.durationMs
+                is MediaList -> item.durationMs
+                is Artist -> null
+            }
+            formatDurationMs(ms)
+        }
+    }
+    LocalFeedSortOption.Date -> {
+        val date = when (item) {
+            is Track -> item.releaseDate
+            is MediaList -> item.date
+            is Artist -> null
+        }
+        formatPartialDate(date)
+    }
+    LocalFeedSortOption.DateAdded -> {
+        val added = (item as? Track)?.playlistAddedDate ?: return null
+        formatPartialDate(added)?.let { "Added $it" }
+    }
+    LocalFeedSortOption.Artists -> {
+        val artists = when (item) {
+            is Track -> item.artists
+            is MediaList -> item.artists
+            is Artist -> emptyList()
+        }
+        artists.joinToString(", ") { it.name }.takeIf { it.isNotBlank() }
+    }
+    LocalFeedSortOption.Album -> {
+        if (omitAlbum && item is Track) null else (item as? Track)?.album?.title?.takeIf { it.isNotBlank() }
+    }
+    LocalFeedSortOption.Tracks -> {
+        val list = item as? MediaList ?: return null
+        val count = list.trackCount ?: return null
+        "$count ${trackCountUnitLabel(list, count)}"
+    }
+}
+
+private fun subtitleAlreadyContainsSortTag(
+    item: MediaItem,
+    baseSubtitle: String?,
+    tag: String,
+    sortOption: LocalFeedSortOption,
+): Boolean = !baseSubtitle.isNullOrBlank() && when (sortOption) {
+    LocalFeedSortOption.Date -> if (YEAR_ONLY_REGEX.matches(tag)) {
+        subtitleAlreadyContainsSegment(baseSubtitle, tag)
+    } else {
+        baseSubtitle.contains(tag, ignoreCase = true)
+    }
+    LocalFeedSortOption.Artists -> {
+        val firstArtist = when (item) {
+            is Track -> item.artists.firstOrNull()?.name
+            is MediaList -> item.artists.firstOrNull()?.name
+            is Artist -> null
+        }
+        baseSubtitle.contains(tag, ignoreCase = true) ||
+            (firstArtist != null && baseSubtitle.contains(firstArtist, ignoreCase = true))
+    }
+    LocalFeedSortOption.Tracks -> {
+        val count = (item as? MediaList)?.trackCount
+        baseSubtitle.contains(tag, ignoreCase = true) ||
+            (count != null && subtitleHasTrackCount(baseSubtitle, count))
+    }
+    LocalFeedSortOption.Title,
+    LocalFeedSortOption.Subtitle,
+    LocalFeedSortOption.Duration,
+    LocalFeedSortOption.DateAdded,
+    LocalFeedSortOption.Album,
+    -> baseSubtitle.contains(tag, ignoreCase = true)
+}
+
+private fun subtitleHasTrackCount(subtitle: String, count: Long): Boolean {
+    val lower = subtitle.lowercase()
+    return TRACK_COUNT_UNITS.any { unit ->
+        lower.contains("$count $unit")
+    }
+}
+
+private fun subtitleAlreadyContainsSegment(subtitle: String?, token: String): Boolean =
+    !subtitle.isNullOrBlank() && subtitle.split(SUBTITLE_SEGMENT_SPLIT_REGEX).any { segment ->
+        segment.trim().equals(token, ignoreCase = true)
+    }
 
 internal fun trackPlayedProgressFraction(track: Track): Float? {
     val played = track.playedDurationMs ?: return null

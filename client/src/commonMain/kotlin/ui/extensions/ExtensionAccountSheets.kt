@@ -20,6 +20,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme.colorScheme
@@ -31,7 +33,6 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -299,7 +300,6 @@ private fun ExtensionAccountSwitcherContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .alpha(if (isBusy) 0.55f else 1f)
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(MaterialGroupDefaults.CardGap),
         ) {
@@ -313,6 +313,7 @@ private fun ExtensionAccountSwitcherContent(
                     subtitle = account.subtitle?.takeIf { it.isNotBlank() },
                     enabled = !isBusy,
                     onClick = { onSelectAccount(account.id) },
+                    onSignOut = { onSignOut(account) },
                 )
             }
 
@@ -325,16 +326,14 @@ private fun ExtensionAccountSwitcherContent(
                 subtitle = "Browse without an account",
                 enabled = !isBusy,
                 onClick = { onSelectAccount(null) },
+                onSignOut = null,
             )
         }
 
         Spacer(Modifier.height(16.dp))
 
         AccountSwitcherFooterActions(
-            activeAccount = activeAccount,
             canAddAccount = extension.isLoaded && extension.authMethods.isNotEmpty() && !isBusy,
-            isBusy = isBusy,
-            onSignOut = onSignOut,
             onAddAccount = onAddAccount,
         )
     }
@@ -342,52 +341,25 @@ private fun ExtensionAccountSwitcherContent(
 
 @Composable
 private fun AccountSwitcherFooterActions(
-    activeAccount: Account?,
     canAddAccount: Boolean,
-    isBusy: Boolean,
-    onSignOut: (Account) -> Unit,
     onAddAccount: () -> Unit,
 ) {
-    Row(
+    Button(
+        onClick = onAddAccount,
+        enabled = canAddAccount,
+        shapes = ButtonDefaults.shapes(),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 20.dp)
+            .heightIn(min = 52.dp),
     ) {
-        if (activeAccount != null) {
-            FilledTonalButton(
-                onClick = { onSignOut(activeAccount) },
-                enabled = !isBusy,
-                shapes = ButtonDefaults.shapes(),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp),
-            ) {
-                Icon(
-                    painter = painterResource(Res.drawable.ic_logout),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("Sign out")
-            }
-        }
-        Button(
-            onClick = onAddAccount,
-            enabled = canAddAccount,
-            shapes = ButtonDefaults.shapes(),
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 52.dp),
-        ) {
-            Icon(
-                painter = painterResource(Res.drawable.ic_add),
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text("Add account")
-        }
+        Icon(
+            painter = painterResource(Res.drawable.ic_add),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text("Add account")
     }
 }
 
@@ -401,6 +373,7 @@ private fun AccountSwitcherOptionRow(
     subtitle: String?,
     enabled: Boolean,
     onClick: () -> Unit,
+    onSignOut: (() -> Unit)?,
 ) {
     EchoSelectableOptionRow(
         title = title,
@@ -409,10 +382,51 @@ private fun AccountSwitcherOptionRow(
         selected = selected,
         shape = shape,
         minHeight = 64.dp,
-        contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = if (onSignOut != null) 8.dp else 16.dp,
+            top = 8.dp,
+            bottom = 8.dp,
+        ),
         leadingContent = {
             AccountAvatar(account = account, incognito = incognito, size = 40.dp)
         },
+        trailingContent = onSignOut?.let { signOut ->
+            {
+                AccountSignOutIconButton(
+                    accountName = title,
+                    selected = selected,
+                    enabled = enabled,
+                    onClick = signOut,
+                )
+            }
+        },
+        enabled = enabled,
         onClick = { if (enabled) onClick() },
     )
+}
+
+@Composable
+private fun AccountSignOutIconButton(
+    accountName: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        shapes = IconButtonDefaults.shapes(),
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.ic_logout),
+            contentDescription = "Sign out of $accountName",
+            tint = if (selected) {
+                colorScheme.onSecondaryContainer
+            } else {
+                colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(20.dp),
+        )
+    }
 }

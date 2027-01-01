@@ -3,6 +3,7 @@ package dev.brahmkshatriya.echo.host
 import android.content.Context
 import android.net.Uri
 import android.view.Surface
+import android.view.TextureView
 
 /**
  * Tiny, ABI-stable contract implemented by barebones Android `.dex` / `.apk` drivers bundled inside
@@ -20,6 +21,17 @@ public interface EchoAndroidDriver {
 
     /** Optional direct hardware video surface binding for player drivers (Media3, libmpv, etc.). */
     public fun attachVideoSurface(deckId: String, surface: Surface?, scale: String = "fit"): Boolean = false
+
+    /**
+     * Optional direct [TextureView] binding for player drivers that apply view-level aspect-ratio
+     * transforms (e.g., Media3 ExoPlayer, whose `videoScalingMode` only applies to `SurfaceView`).
+     * Return `false` when the driver prefers raw [Surface] delivery via [attachVideoSurface].
+     */
+    public fun attachVideoTextureView(
+        deckId: String,
+        textureView: TextureView?,
+        scale: String = "fit",
+    ): Boolean = false
 
     /**
      * Optional direct state/event push registration for player drivers.

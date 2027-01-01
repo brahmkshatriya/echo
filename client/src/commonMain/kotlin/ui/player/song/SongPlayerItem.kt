@@ -311,7 +311,15 @@ private fun SongPlayerItemContent(
         val trackSubtitlesState = rememberTrackSubtitlesState(media = media)
         val selectedLyrics = trackLyricsState.selectedLyrics
         val hasSelectedLyrics = selectedLyrics != null
-        val canOpenKinetic = LocalKineticShapesEnabled.current.value || shaderMode || hasSelectedLyrics
+        val backgroundController = LocalTrackBackgroundController.current
+        val effectiveShowAbstractShapes =
+            backgroundController?.effectiveShowAbstractShapes ?: LocalKineticShapesEnabled.current.value
+        val effectiveShowKineticLyrics =
+            backgroundController?.effectiveShowKineticLyrics ?: true
+        val canOpenKinetic = effectiveShowAbstractShapes ||
+            shaderMode ||
+            (backgroundController?.isCustomBackgroundActive == true) ||
+            (hasSelectedLyrics && effectiveShowKineticLyrics)
         LaunchedEffect(presentation, isCurrentItem, hasSelectedLyrics) {
             if (isCurrentItem) {
                 presentation.currentSongHasSelectedLyrics = hasSelectedLyrics
@@ -367,8 +375,11 @@ private fun SongPlayerItemContent(
         }
         val heroInViewport by
         remember(landscape, desktop) { derivedStateOf { heroScrollProgress < 1f } }
+        var wasHeroInViewport by remember(i) { mutableStateOf(heroInViewport) }
         LaunchedEffect(heroInViewport, isCurrentItem) {
-            if (heroInViewport && isCurrentItem) onLyricsChromeInteraction()
+            val returnedToHero = !wasHeroInViewport && heroInViewport
+            wasHeroInViewport = heroInViewport
+            if (returnedToHero && isCurrentItem) onLyricsChromeInteraction()
         }
         SongPlayerBackHandler(
             back = back,
@@ -418,10 +429,13 @@ private fun SongPlayerItemContent(
             }
         }
         val kineticOpacity = if (landscape || desktop) landscapeKineticOpacity.value else null
-        val shapeFieldOpacity = kineticOpacity?.takeIf { LocalKineticShapesEnabled.current.value }
+        val kineticMediaBackground = backgroundController?.activeKineticMediaBackground
+        val shapeFieldOpacity = kineticOpacity?.takeIf { effectiveShowAbstractShapes }
+        val mediaFieldOpacity = kineticOpacity?.takeIf { kineticMediaBackground != null }
+        val hasKineticBackdrop = shapeFieldOpacity != null || mediaFieldOpacity != null
         // The full-width field already fades at the window edges, and desktop layout
         // already positions its content strictly inside safeDrawing insets.
-        val insetMask = if (shapeFieldOpacity == null && !desktop) {
+        val insetMask = if (!hasKineticBackdrop && !desktop) {
             Modifier.paddingMask(safeDrawing, playerItemBackgroundColor, gradient = false) {
                 playerSheet?.expansionProgress?.value ?: 0f
             }
@@ -450,6 +464,23 @@ private fun SongPlayerItemContent(
                     }
                 }
         ) {
+            if (mediaFieldOpacity != null && kineticMediaBackground != null) {
+                val expandedForVideo by remember(playerSheet) {
+                    derivedStateOf { (playerSheet?.progressState?.value ?: 1f) > 0.05f }
+                }
+                LandscapeKineticMedia(
+                    background = kineticMediaBackground,
+                    playerEngine = controls.engine.activeEngine,
+                    isCurrentItem = isCurrentItem,
+                    isPlaying = controls.isPlaying,
+                    expandedForVideo = expandedForVideo,
+                    opacity = {
+                        mediaFieldOpacity() * (playerSheet?.expandedControlsAlpha?.value ?: 1f)
+                    },
+                    windowPadding = safeDrawing,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
             if (shapeFieldOpacity != null) {
                 val immersiveContentVisible = immersiveContentVisibleState.value
                 val positionMs = rememberMotionLyricsPosition(
@@ -552,14 +583,18 @@ private fun SongPlayerItemContent(
                         if (showInfo) leaveInfo() else presentation.showCover()
                     } else if (canOpenKinetic) {
                         verticalPagerState.requestProgress(0f)
-                        presentation.show(PlayerPresentationMode.Kinetic)
-                        setLyricsChromeCollapsed(false)
+                        presentation.showKinetic(preserveChrome = true)
                         chrome.restartTimeout()
                     }
                 }
             }
             val onAudioSettingsVisibilityChanged: (Boolean) -> Unit = {
-                desktopChrome?.state?.audioSettingsOpen = it
+                desktopChrome?.state?.audioSettingsOpen = it || presentation.openAudioSettingsTab != null
+            }
+            LaunchedEffect(desktopChrome, presentation.openAudioSettingsTab) {
+                if (desktopChrome != null && isCurrentItem) {
+                    desktopChrome.state.audioSettingsOpen = presentation.openAudioSettingsTab != null
+                }
             }
             val heroTimelineContent:
                 @Composable (ExpandedTimelineGeometry, Boolean, Boolean, () -> Float) -> Unit =
@@ -621,6 +656,10 @@ private fun SongPlayerItemContent(
                     onPlayingFromClick = onPlayingFromClick,
                     queueContent = heroQueueContent,
                     showKineticShapes = showKineticShapes,
+                    showAbstractShapes = effectiveShowAbstractShapes,
+                    showKineticLyrics = effectiveShowKineticLyrics,
+                    kineticMediaBackground = kineticMediaBackground,
+                    playerEngine = controls.engine.activeEngine,
                     pageActive = pageVisible,
                     isCurrentItem = isCurrentItem,
                     immersiveContentActive =
@@ -649,7 +688,9 @@ private fun SongPlayerItemContent(
                 lyricsTransition.close()
                 verticalPagerState.requestProgress(0f)
                 listState.requestScrollToItem(0)
-                setLyricsChromeCollapsed(false)
+                if (showLyrics) {
+                    setLyricsChromeCollapsed(false)
+                }
                 chrome.restartTimeout()
                 presentation.showCover()
             }
@@ -773,6 +814,7 @@ private fun SongPlayerItemContent(
                             lyricsError = trackLyricsState.loadError,
                             timelineState = timelineState,
                             motionLyricsTiming = motionLyricsTiming,
+                            showKineticLyrics = effectiveShowKineticLyrics,
                             kineticOpacity = kineticOpacity,
                             transformModifier = transformModifier,
                             onTimerClick = onTimerClick,
@@ -911,12 +953,17 @@ private fun SongPlayerItemContent(
                         onOffsetPreview = trackLyricsState.onOffsetPreview,
                         onOffsetCommit = trackLyricsState.onOffsetCommit,
                         interactive = interactive,
+                        pastSelectedItems = trackLyricsState.pastSelectedItems,
+                        searchHistory = trackLyricsState.searchHistory,
                         searchItems = trackLyricsState.searchItems,
                         isLoadingInitial = trackLyricsState.isLoadingInitial,
                         loadError = trackLyricsState.loadError,
                         isSearching = trackLyricsState.isSearching,
                         onRemoteSearch = trackLyricsState.onSearch,
                         onClearRemoteSearch = trackLyricsState.onClearSearch,
+                        onDeleteSearchHistory = trackLyricsState.onDeleteSearchHistory,
+                        onDeletePastSelected = trackLyricsState.onDeletePastSelected,
+                        onSelectorClosed = trackLyricsState.onSelectorClosed,
                         onSelect = trackLyricsState.onSelect,
                         onClearSelection = trackLyricsState.onClearSelection,
                         onBack = { lyricsTransition.close() },
@@ -971,6 +1018,7 @@ private fun DesktopSongPlayerPanel(
     lyricsError: String?,
     timelineState: PlayerTimelineState,
     motionLyricsTiming: MotionLyricsTiming,
+    showKineticLyrics: Boolean,
     kineticOpacity: (() -> Float)?,
     @Suppress("ModifierParameter") transformModifier: Modifier,
     onTimerClick: () -> Unit,
@@ -1001,7 +1049,7 @@ private fun DesktopSongPlayerPanel(
                 infoList = infoList,
             )
         }
-        if (kineticOpacity != null) {
+        if (kineticOpacity != null && showKineticLyrics) {
             val positionMs = rememberMotionLyricsPosition(
                 timelineState,
                 active = interactive && pageVisible,

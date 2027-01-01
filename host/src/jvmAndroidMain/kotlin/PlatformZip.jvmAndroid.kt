@@ -1,7 +1,9 @@
 package dev.brahmkshatriya.echo.host
 
+import java.io.ByteArrayOutputStream
 import java.util.zip.CRC32
 import java.util.zip.DataFormatException
+import java.util.zip.Deflater
 import java.util.zip.Inflater
 
 private const val JVM_INFLATE_GROW_STEP_BYTES: Long = 65_536L
@@ -76,4 +78,25 @@ private fun inflateJvmLoop(
         }
     }
     return if (totalOut == out.size) out else out.copyOf(totalOut)
+}
+
+internal actual fun deflateZlibPlatform(data: ByteArray): ByteArray {
+    val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, false)
+    try {
+        deflater.setInput(data)
+        deflater.finish()
+        val out = ByteArrayOutputStream(maxOf(64, data.size / 2))
+        val buf = ByteArray(16 * 1024)
+        while (!deflater.finished()) {
+            val count = deflater.deflate(buf)
+            if (count > 0) {
+                out.write(buf, 0, count)
+            } else if (deflater.needsInput()) {
+                break
+            }
+        }
+        return out.toByteArray()
+    } finally {
+        deflater.end()
+    }
 }

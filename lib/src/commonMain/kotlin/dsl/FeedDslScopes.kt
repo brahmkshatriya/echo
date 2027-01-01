@@ -20,8 +20,7 @@ internal interface BoundFeed<in A> {
  *
  * - **Required:** [page] returning a [FeedPage] (via [toFeedPage][dev.brahmkshatriya.echo.models.toFeedPage] / [toMediaFeedPage][dev.brahmkshatriya.echo.models.toMediaFeedPage])
  * - **Optional:** [tabs] (static pairs, [Tab]s with `extras`, or async loader)
- * - **Items:** [FeedItem.Section], [FeedItem.TrackList], [FeedItem.Categories], [FeedItem.Category],
- *   [FeedItem.Media], [FeedItem.Header], [FeedItem.Custom]
+ * - **Items:** [FeedItem.Section], [FeedItem.Media], [FeedItem.Category], [FeedItem.Header], [FeedItem.Custom]
  *
  * Parameterized `feed { arg -> ... }` blocks validate [page] on first use and maintain an LRU
  * cache of up to 16 arguments across `tabs()`/`page()` calls; keep setup outside `tabs`/`page`
@@ -135,8 +134,8 @@ public interface FeedFeatureScope : EchoServices {
 /**
  * Capability DSL for dynamic child feeds opened via [FeedRef] ([EchoScope.feeds]).
  *
- * Triggered by [FeedItem.Section.more], [FeedItem.TrackList.more], [FeedItem.Categories.more],
- * [FeedItem.Category.feed], [FeedButtons.customFeed][dev.brahmkshatriya.echo.models.FeedButtons.customFeed],
+ * Triggered by [FeedItem.Section.more], [FeedItem.Category.feed],
+ * [FeedButtons.customFeed][dev.brahmkshatriya.echo.models.FeedButtons.customFeed],
  * and [FeedButtons.customTracks][dev.brahmkshatriya.echo.models.FeedButtons.customTracks].
  *
  * ```kotlin

@@ -174,6 +174,17 @@ internal class ExtensionPackageScanner(
         ext != null && ext.source == source && ext.sourceLocation == displayLocation
     }
 
+    suspend fun syncSingleInstalledFileLocked(
+        fileName: String,
+        existingRecord: InstalledExtensionRecord?,
+    ): Boolean {
+        val outcome = syncSingleFilePackageLocked(fileName, existingRecord)
+        if (outcome.registryDirty) {
+            registryStore.persistInstalledRecords(component.installedFileRecords.values)
+        }
+        return outcome.changed
+    }
+
     suspend fun syncInstalledFilePackagesLocked(): FileSyncResult {
         val actualFiles = packageLoader.packageFiles.list(KmpStorageArea.Persistent)
             .filter { EchoPackageFormat.fromFileName(it) != null }
@@ -560,8 +571,13 @@ internal class ExtensionPackageScanner(
             return SingleFileOutcome(changed = false, registryDirty = false)
         }
 
-        packageLoader.unloadPackageEntriesLocked(manifest.packageId)
+        val preservedEntryIds = manifest.extensions
+            .filter { entry -> packageLoader.canReuseBootstrappedFileEntryLocked(fileName, archive, entry) }
+            .mapTo(linkedSetOf()) { it.id }
+
+        packageLoader.unloadPackageEntriesLocked(manifest.packageId, excludeExtensionIds = preservedEntryIds)
         for (entry in manifest.extensions) {
+            if (entry.id in preservedEntryIds) continue
             component.extensionMap[entry.id]?.let { existing ->
                 packageLoader.unloadSingleExtensionLocked(existing.id)
             }
@@ -590,6 +606,7 @@ internal class ExtensionPackageScanner(
             sourceLocation = fileName,
             canUninstall = true,
             rawArchiveBytes = bytes,
+            preserveEntryIds = preservedEntryIds,
         )
         loadedFilePackages[fileName] = LoadedOriginRecord(
             fingerprint = fingerprint,

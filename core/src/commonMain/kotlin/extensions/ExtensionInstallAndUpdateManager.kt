@@ -629,6 +629,9 @@ internal class ExtensionInstallAndUpdateManager(
                 }
                 component.extensionWebViewProfiles.remove(id)?.let { profilesToDelete.addAll(it) }
                 runCatchingNonCancellation { component.database.feedCache.clearExtension(id) }
+                runCatchingNonCancellation { component.database.feedPreferences.clearExtension(id) }
+                runCatchingNonCancellation { component.database.trackPreferences.clearExtension(id) }
+                runCatchingNonCancellation { component.backgrounds.clearExtensionCache(id) }
                 runCatchingNonCancellation { component.database.lyricsCache.clearExtension(id) }
             }
             if (removedCachedWasm) {

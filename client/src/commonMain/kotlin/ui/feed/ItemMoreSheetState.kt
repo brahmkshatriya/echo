@@ -23,7 +23,7 @@ import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.Capability
-import dev.brahmkshatriya.echo.models.CategoryColor
+import dev.brahmkshatriya.echo.models.CardColor
 import dev.brahmkshatriya.echo.models.CustomActionSpec
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.FeedRef
@@ -200,14 +200,14 @@ internal class ItemMoreSheetController(
 
     val accentHexColor: String?
         get() = when (val t = currentTarget) {
-            is MoreSheetTarget.Category -> (t.category.backgroundColor as? CategoryColor.Custom)?.hex
+            is MoreSheetTarget.Category -> (t.category.backgroundColor as? CardColor.Custom)?.hex
             is MoreSheetTarget.Feed -> t.accentHexColor
             is MoreSheetTarget.Media -> null
         }
 
     val feedAccentSeedKey: String?
         get() = when (val t = currentTarget) {
-            is MoreSheetTarget.Category -> if (t.category.backgroundColor is CategoryColor.Auto) {
+            is MoreSheetTarget.Category -> if (t.category.backgroundColor is CardColor.Auto) {
                 "${t.category.id}:${t.category.title}"
             } else {
                 null

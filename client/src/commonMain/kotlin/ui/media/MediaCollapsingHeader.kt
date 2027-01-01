@@ -820,7 +820,7 @@ private fun MediaHeaderMorphingCover(
                         contentDescription = item.title,
                         modifier = Modifier.fillMaxSize(),
                         extensionPackageId = extensionPackageId,
-                        contentScale = ContentScale.Crop,
+                        contentScale = if (isArtist) ContentScale.Crop else ContentScale.Fit,
                         fallbackIcon = mediaTypeIcon(item),
                         extractColorKey = extractColorKey,
                         extractTopFraction = null,

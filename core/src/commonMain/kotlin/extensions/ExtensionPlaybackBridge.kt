@@ -18,6 +18,7 @@ import dev.brahmkshatriya.echo.app.playback.sanitizeMediaQualityId
 import dev.brahmkshatriya.echo.app.playback.withUpdatedTrackMetadata
 import dev.brahmkshatriya.echo.app.settings.StreamQualityPreference
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LyricsSelectionItem
+import dev.brahmkshatriya.echo.app.storage.PersistedTrackQualityPreference
 import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -351,6 +353,7 @@ class ExtensionPlaybackBridge(
         if (remoteBridge != null) return
 
         session.mediaResolver = ::resolvePlayableMedia
+        session.onQualityPreferenceChanged = ::persistTrackQualityPreference
         session.onRadioRequest = ::handleRadioRequest
         extensions.pinnedExtensionIdsProvider = ::collectPinnedPlaybackExtensionIds
 
@@ -590,16 +593,99 @@ class ExtensionPlaybackBridge(
         )
     }
 
+    private fun persistTrackQualityPreference(
+        media: PlayableMedia,
+        preference: PersistedTrackQualityPreference,
+    ) {
+        val extId = media.extensionId ?: return
+        val trackId = media.sourceTrack?.id ?: return
+        scope.launch(extensions.dispatcher) {
+            runCatchingNonCancellation {
+                extensions.database.trackPreferences.saveQuality(extId, trackId, preference)
+            }
+        }
+    }
+
+    private suspend fun restoreSavedTrackQuality(
+        extId: String,
+        trackId: String,
+        mediaId: String,
+        candidates: List<Streamable>,
+        sanitizedIds: List<String>,
+    ): Int? {
+        val savedQuality = runCatchingNonCancellation {
+            extensions.database.trackPreferences.readQuality(extId, trackId)
+        }.getOrNull() ?: return null
+        if (savedQuality.isManual) {
+            val savedIdx = savedQuality.streamableId?.let { sId ->
+                candidates.indexOfFirst { it.id == sId }.takeIf { it >= 0 }
+            } ?: savedQuality.qualityId?.let { qId ->
+                sanitizedIds.indexOf(qId).takeIf { it >= 0 }
+            } ?: return null
+            val restoredQualityId = sanitizedIds[savedIdx]
+            withContext(extensions.uiDispatcher) {
+                session.restorePersistedManualQuality(mediaId, restoredQualityId)
+            }
+            return savedIdx
+        }
+        if (savedQuality.isAuto) {
+            withContext(extensions.uiDispatcher) {
+                session.restorePersistedAutoQuality(mediaId)
+            }
+        }
+        return null
+    }
+
+    private fun isNonFallbackResolveError(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            val echoError = (current as? EchoException)?.error
+            if (
+                echoError == EchoError.LoginRequired ||
+                echoError == EchoError.Unauthorized ||
+                echoError == EchoError.RegionLocked
+            ) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
+    }
+
+    private fun isHlsStreamable(streamable: Streamable): Boolean =
+        streamable.mimeType?.contains("mpegurl", ignoreCase = true) == true ||
+            streamable.id.contains("hls", ignoreCase = true) ||
+            streamable.label?.contains("hls", ignoreCase = true) == true
+
+    private fun buildCandidateAttemptOrder(
+        candidates: List<Streamable>,
+        sanitizedIds: List<String>,
+        initialIndex: Int,
+        excludedQualityIds: Set<String>,
+    ): List<Int> {
+        val remaining = candidates.indices.filter { sanitizedIds[it] !in excludedQualityIds }
+        if (remaining.isEmpty()) return listOf(initialIndex)
+        val start = if (initialIndex in remaining) initialIndex else remaining.first()
+        val others = remaining.filter { it != start }
+        val orderedOthers = if (isHlsStreamable(candidates[start])) {
+            others.filterNot { isHlsStreamable(candidates[it]) } + others.filter { isHlsStreamable(candidates[it]) }
+        } else {
+            others
+        }
+        return listOf(start) + orderedOthers
+    }
+
     /**
      * Resolves an extension-backed [PlayableMedia] by checking [Track.playability], calling
      * `loadTrack` when needed (skipping redundant calls on quality switches unless [forceRefresh]
-     * is requested), re-checking [Track.playability], and calling `resolveStream` for
-     * [requestedQuality].
+     * is requested), restoring any saved per-track quality preference on initial load, and
+     * exhaustively trying available streamables if the preferred quality fails to resolve.
      */
     suspend fun resolvePlayableMedia(
         media: PlayableMedia,
         requestedQuality: MediaQuality? = null,
         forceRefresh: Boolean = false,
+        excludedQualityIds: Set<String> = emptySet(),
     ): PlayableMedia = withContext(extensions.dispatcher) {
         val extId = media.extensionId
             ?: error("Cannot resolve stream for '${media.title}': missing extensionId")
@@ -635,22 +721,57 @@ class ExtensionPlaybackBridge(
         val sanitizedIds = candidates.mapIndexed { index, candidate ->
             sanitizeMediaQualityId(candidate.id, index, usedIds)
         }
-        val chosenIndex = requestedQuality?.id?.let { reqId ->
+        var initialIndex = requestedQuality?.id?.let { reqId ->
             sanitizedIds.indexOf(reqId).takeIf { it >= 0 }
         } ?: requestedQuality?.streamableId?.let { targetId ->
             candidates.indexOfFirst { it.id == targetId }.takeIf { it >= 0 }
-        } ?: 0
+        }
+
+        if (initialIndex == null && requestedQuality == null && excludedQualityIds.isEmpty()) {
+            initialIndex = restoreSavedTrackQuality(
+                extId = extId,
+                trackId = fullTrack.id,
+                mediaId = media.id,
+                candidates = candidates,
+                sanitizedIds = sanitizedIds,
+            )
+        }
+
+        val attemptOrder = buildCandidateAttemptOrder(
+            candidates = candidates,
+            sanitizedIds = sanitizedIds,
+            initialIndex = initialIndex ?: 0,
+            excludedQualityIds = excludedQualityIds,
+        )
+
+        var chosenIndex = attemptOrder.first()
+        var resolved: ResolvedStreamDescriptor? = null
+        var firstError: Throwable? = null
+        for (candidateIdx in attemptOrder) {
+            val candidateStreamable = candidates[candidateIdx]
+            try {
+                val resolvedStream = handle.resolveStream(fullTrack, candidateStreamable)
+                resolved = adaptiveQuality.resolveStreamDescriptor(
+                    stream = resolvedStream,
+                    extId = extId,
+                    trackId = fullTrack.id,
+                    streamableId = candidateStreamable.id,
+                    fallbackMimeType = candidateStreamable.mimeType,
+                )
+                chosenIndex = candidateIdx
+                break
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                if (isNonFallbackResolveError(err)) throw err
+                if (firstError == null) firstError = err
+            }
+        }
+        val winningResolved = resolved
+            ?: throw (firstError ?: IllegalStateException("Unable to resolve any stream for '${fullTrack.title}'"))
         val chosenStreamable = candidates[chosenIndex]
 
-        val resolvedStream = handle.resolveStream(fullTrack, chosenStreamable)
-        val resolved = adaptiveQuality.resolveStreamDescriptor(
-            stream = resolvedStream,
-            extId = extId,
-            trackId = fullTrack.id,
-            streamableId = chosenStreamable.id,
-            fallbackMimeType = chosenStreamable.mimeType,
-        )
-        val kind = if (resolved.isVideo || chosenStreamable.kind == Streamable.Kind.Video) {
+        val kind = if (winningResolved.isVideo || chosenStreamable.kind == Streamable.Kind.Video) {
             MediaKind.Video
         } else {
             MediaKind.Audio
@@ -659,7 +780,7 @@ class ExtensionPlaybackBridge(
         val updatedQualities = adaptiveQuality.buildResolvedMediaQualities(
             candidates = candidates,
             chosenIndex = chosenIndex,
-            resolved = resolved,
+            resolved = winningResolved,
             existingQualities = media.qualities,
             forceRefresh = forceRefresh,
         )
@@ -676,13 +797,13 @@ class ExtensionPlaybackBridge(
             fallbackCover = resolvedTrackCover,
             updateUnresolvedHeaders = false,
         ).copy(
-            uri = resolved.uri,
+            uri = winningResolved.uri,
             kind = kind,
-            mimeType = resolved.audioMimeType ?: resolved.mimeType,
+            mimeType = winningResolved.audioMimeType ?: winningResolved.mimeType,
             qualities = updatedQualities,
-            headers = resolved.headers,
+            headers = winningResolved.headers,
             isStreamResolved = true,
-            source = resolved.playableSource,
+            source = winningResolved.playableSource,
         )
     }
 
@@ -1114,7 +1235,62 @@ class ExtensionPlaybackBridge(
         trackId: String,
         item: LyricsSelectionItem?,
         offsetMs: Long = 0L,
-    ) = lyrics.saveLyricsSelection(trackExtensionId, trackId, item, offsetMs)
+        recordInHistory: Boolean = false,
+    ) = lyrics.saveLyricsSelection(trackExtensionId, trackId, item, offsetMs, recordInHistory)
+
+    /**
+     * Records [item] in the per-track past selected lyrics history.
+     */
+    suspend fun recordLyricsSelectionHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        item: LyricsSelectionItem,
+        offsetMs: Long = 0L,
+    ) = lyrics.recordLyricsSelectionHistory(trackExtensionId, trackId, item, offsetMs)
+
+    /**
+     * Fire-and-forget variant of [recordLyricsSelectionHistory] safe to call from disposal hooks
+     * after a UI coroutine scope has been cancelled.
+     */
+    fun enqueueLyricsSelectionHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        item: LyricsSelectionItem,
+        offsetMs: Long = 0L,
+    ) {
+        scope.launch(extensions.dispatcher) {
+            lyrics.recordLyricsSelectionHistory(trackExtensionId, trackId, item, offsetMs)
+        }
+    }
+
+    /**
+     * Removes [item] from the per-track past selected lyrics history.
+     */
+    suspend fun deleteLyricsSelectionHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        item: LyricsSelectionItem,
+    ) = lyrics.deleteLyricsSelectionHistory(trackExtensionId, trackId, item)
+
+    /**
+     * Records a manual lyrics search [query] for a track.
+     */
+    suspend fun recordLyricsSearchHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        query: String,
+        extensionId: String? = null,
+        extensionName: String? = null,
+    ) = lyrics.recordLyricsSearchHistory(trackExtensionId, trackId, query, extensionId, extensionName)
+
+    /**
+     * Removes a manual lyrics search [query] from a track's history.
+     */
+    suspend fun deleteLyricsSearchHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        query: String,
+    ) = lyrics.deleteLyricsSearchHistory(trackExtensionId, trackId, query)
 
     /**
      * Searches active lyrics-capable extensions (or only [extensionIdFilter] when specified)

@@ -7,6 +7,7 @@ import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.Chapter
 import dev.brahmkshatriya.echo.models.CliCommandInput
@@ -32,6 +33,7 @@ import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.Radio
@@ -98,6 +100,7 @@ public class EchoRuntimeInstance private constructor(
     override val customActions: List<CustomActionSpec> = runtime.customActions
     override val trackerScope: TrackerScope? = runtime.trackerScope
     override val trackerProgressIntervalMs: Long? = runtime.trackerProgressIntervalMs
+    override val backgroundScope: BackgroundScope? = runtime.backgroundScope
     override val playerEngineDescriptor: EchoPlayerEngineDescriptor? = runtime.playerReg?.descriptor
     override val cliCommands: List<CliCommandSpec> = runtime.cliCommands
     override val hasSettingChangeListeners: Boolean
@@ -445,6 +448,16 @@ public class EchoRuntimeInstance private constructor(
     override suspend fun trackerMark(details: TrackPlaybackDetails) {
         runtime.trackerReg?.markHandler.requireSupported()(details)
     }
+
+    /** Returns candidate player backgrounds registered via `background { forTrack { ... } }`. */
+    override suspend fun backgroundsForTrack(track: Track, extensionId: String): List<PlayerBackground> =
+        runtime.backgroundReg?.forTrackHandler.requireSupported()(track, extensionId)
+
+    /** Resolves [PlayerBackground.media] via `background { load { ... } }`, or returns [background] if already resolved. */
+    override suspend fun loadBackground(background: PlayerBackground): PlayerBackground =
+        runtime.backgroundReg?.loadHandler?.invoke(background)
+            ?: background.takeIf { it.media != null }
+            ?: unsupported()
 
     /** Opens a persistent background [ExtensionEventReader][dev.brahmkshatriya.echo.models.ExtensionEventReader] registered via `backgroundEvents { ... }`. */
     public suspend fun openBackgroundEvents(): ExtensionEventReader =

@@ -131,6 +131,7 @@ fun EchoSelectableOptionRow(
     minHeight: Dp = 58.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
 ) {
     val containerColor by animateColorAsState(
@@ -176,6 +177,15 @@ fun EchoSelectableOptionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                enabled = enabled,
+                colors = RadioButtonDefaults.colors(
+                    selectedColor = colorScheme.onSecondaryContainer,
+                    unselectedColor = colorScheme.onSurfaceVariant,
+                ),
+            )
             leadingContent?.invoke()
             Column(
                 modifier = Modifier.weight(1f),
@@ -198,15 +208,7 @@ fun EchoSelectableOptionRow(
                     )
                 }
             }
-            RadioButton(
-                selected = selected,
-                onClick = null,
-                enabled = enabled,
-                colors = RadioButtonDefaults.colors(
-                    selectedColor = colorScheme.onSecondaryContainer,
-                    unselectedColor = colorScheme.onSurfaceVariant,
-                ),
-            )
+            trailingContent?.invoke()
         }
     }
 }

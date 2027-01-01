@@ -13,3 +13,12 @@ internal actual fun PlatformWasmDriverVideoSurface(
 ) {
     Box(modifier = modifier)
 }
+
+@Composable
+internal actual fun PlatformWasmDriverBackgroundVideoSurface(
+    deck: WasmPlayerDeck,
+    scale: VideoScale,
+    modifier: Modifier,
+) {
+    Box(modifier = modifier)
+}

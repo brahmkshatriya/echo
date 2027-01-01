@@ -7,6 +7,7 @@ import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.Chapter
 import dev.brahmkshatriya.echo.models.CliCommandInput
@@ -31,6 +32,7 @@ import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.Radio
@@ -56,6 +58,8 @@ public interface EchoExtensionRuntime {
     public val customActions: List<CustomActionSpec>
     public val trackerScope: TrackerScope?
     public val trackerProgressIntervalMs: Long?
+    public val backgroundScope: BackgroundScope?
+        get() = null
     public val playerEngineDescriptor: EchoPlayerEngineDescriptor?
         get() = null
     public val cliCommands: List<CliCommandSpec>
@@ -148,6 +152,9 @@ public interface EchoExtensionRuntime {
     public suspend fun trackerProgress(details: TrackPlaybackDetails)
     public suspend fun trackerMarkThresholdMs(details: TrackPlaybackDetails): Long
     public suspend fun trackerMark(details: TrackPlaybackDetails)
+
+    public suspend fun backgroundsForTrack(track: Track, extensionId: String): List<PlayerBackground> = emptyList()
+    public suspend fun loadBackground(background: PlayerBackground): PlayerBackground = background
 
     public fun openBackgroundEventsFlow(): Flow<ExtensionEvent>
 

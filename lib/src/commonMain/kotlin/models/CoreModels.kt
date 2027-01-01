@@ -418,6 +418,8 @@ public enum class Capability {
     Tracker,
     /** Advertised by `tracker { mark { ... } }`; receives scrobble/play-mark callbacks. */
     TrackerMark,
+    /** Advertised by `background { forTrack { ... } }`; supplies custom video, image, or shader player backgrounds. */
+    Background,
     /**
      * Advertised by `backgroundEvents { ... }`; opens a persistent background stream of
      * [ExtensionEvent][dev.brahmkshatriya.echo.models.ExtensionEvent]s and keeps the extension

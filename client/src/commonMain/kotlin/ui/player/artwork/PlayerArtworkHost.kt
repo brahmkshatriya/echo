@@ -266,6 +266,7 @@ fun PlayerArtworkHost(
     listScrollProgress: () -> Float = { 0f },
     queueOriginProgress: Float = 0f,
     backgroundActive: Boolean = true,
+    customBackgroundContent: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val appScheme = LocalAppColorScheme.current ?: colorScheme
@@ -277,22 +278,17 @@ fun PlayerArtworkHost(
         .takeIf { themeMode == SongItemTheme.Surface && useArtworkColors }
     val prepared = rememberPlayerArtwork(
         artworkModel, artworkMaxSize, surfaceScheme, useArtworkColors,
-        prepareFluidBackground = themeMode == SongItemTheme.Shader,
+        prepareFluidBackground = themeMode == SongItemTheme.Shader && customBackgroundContent == null,
     )
     val artwork = prepared?.bitmap
     val fluidArtwork = if (dark) prepared?.fluidBitmap else prepared?.lightFluidBitmap
     val theme = prepared?.takeIf { useArtworkColors && it.bitmap != null }?.themes
         ?.get(ArtworkThemeKey(dark, surfaceScheme))
-    val normalizeAppContainer = !useArtworkColors || themeMode != SongItemTheme.Surface
     val scheme =
-        remember(theme?.scheme, appTargetScheme, normalizeAppContainer, amoled, dark, themeMode) {
+        remember(theme?.scheme, appTargetScheme, amoled, dark, themeMode) {
             val artworkScheme = theme?.scheme
             when {
-                artworkScheme == null && normalizeAppContainer -> appTargetScheme.withPlayerPrimaryContainer(
-                    dark
-                )
-
-                artworkScheme == null -> appTargetScheme
+                artworkScheme == null -> appTargetScheme.withPlayerPrimaryContainer(dark)
                 amoled && themeMode != SongItemTheme.Surface -> artworkScheme.withAmoledSurfaces(
                     dark
                 )
@@ -300,7 +296,6 @@ fun PlayerArtworkHost(
                 else -> artworkScheme
             }
         }
-    val favouriteAccent = theme?.favouriteAccent ?: appScheme.tertiary
     val sheet = LocalPlayerSheet.current
     // Choose motion when the palette changes, not when the sheet moves. Recreating the
     // displayed ColorScheme on every open/close invalidates all themed player controls.
@@ -318,16 +313,17 @@ fun PlayerArtworkHost(
     }
     // Follow the app theme directly while artwork is missing, including live theme changes.
     val baseDisplayedScheme = when {
-        theme == null && normalizeAppContainer -> remember(appScheme, dark) {
+        theme == null || animatedScheme == null -> remember(appScheme, dark) {
             appScheme.withPlayerPrimaryContainer(dark)
         }
 
-        theme == null || animatedScheme == null -> appScheme
         themeMode == SongItemTheme.Surface -> remember(appScheme, animatedScheme) {
             appScheme.withArtworkAccents(animatedScheme)
         }
+
         else -> animatedScheme
     }
+    val favouriteAccent = theme?.favouriteAccent ?: baseDisplayedScheme.tertiary
     val displayedScheme = remember(baseDisplayedScheme, themeMode) {
         if (themeMode == SongItemTheme.Shader)
             baseDisplayedScheme.copy(surface = baseDisplayedScheme.surface.copy(alpha = 0.40f))
@@ -351,15 +347,20 @@ fun PlayerArtworkHost(
             }
         }
     val showShaderBackground = coloredBackground && themeMode == SongItemTheme.Shader && backgroundActive
-    val shaderBackground: (@Composable () -> Unit)? = if (showShaderBackground) {
-        {
-            PlayerArtworkShaderBackground(
-                fluidArtwork = fluidArtwork,
-                useArtworkColors = useArtworkColors,
-                sheet = sheet,
-            )
+    val hostBackgroundLayer: (@Composable () -> Unit)? = when {
+        !coloredBackground || !backgroundActive -> null
+        customBackgroundContent != null -> customBackgroundContent
+        showShaderBackground -> {
+            {
+                PlayerArtworkShaderBackground(
+                    fluidArtwork = fluidArtwork,
+                    useArtworkColors = useArtworkColors,
+                    sheet = sheet,
+                )
+            }
         }
-    } else null
+        else -> null
+    }
     CompositionLocalProvider(
         LocalPlayerItemTheme provides themeMode,
         LocalPlayerSurfaceContainerProgress provides surfaceContainerProgress,
@@ -369,7 +370,7 @@ fun PlayerArtworkHost(
         MaterialExpressiveTheme(displayedScheme) {
             val hostBackgroundColor = when {
                 !coloredBackground -> null
-                themeMode == SongItemTheme.Shader -> baseDisplayedScheme.surface
+                themeMode == SongItemTheme.Shader || customBackgroundContent != null -> baseDisplayedScheme.surface
                 else -> playerItemBackgroundColor
             }
             PlayerItemHost(
@@ -377,7 +378,7 @@ fun PlayerArtworkHost(
                 outlineColor =
                     if (coloredBackground && themeMode != SongItemTheme.Surface)
                         colorScheme.primary.copy(alpha = 0.1f) else null,
-                backgroundContent = shaderBackground,
+                backgroundContent = hostBackgroundLayer,
             ) {
                 content()
             }

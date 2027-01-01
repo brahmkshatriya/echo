@@ -9,9 +9,12 @@ import dev.brahmkshatriya.echo.dsl.InMemoryEchoAccounts
 import dev.brahmkshatriya.echo.dsl.RemoteExtension
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
 import dev.brahmkshatriya.echo.models.Account
+import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.Capability
+import dev.brahmkshatriya.echo.models.Chapter
+import dev.brahmkshatriya.echo.models.DeepLinkTarget
 import dev.brahmkshatriya.echo.models.EchoFileRoot
 import dev.brahmkshatriya.echo.models.EchoFileScanChunk
 import dev.brahmkshatriya.echo.models.EchoFileSliceResult
@@ -21,8 +24,10 @@ import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
+import dev.brahmkshatriya.echo.models.Radio
 import dev.brahmkshatriya.echo.models.RemoteExtensionInfo
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
@@ -388,11 +393,32 @@ private class TestRemoteExtensionAdapter(
     private suspend inline fun <T> guarded(crossinline block: suspend () -> T): T =
         EchoCrossExtensionGuard.withCrossExtensionHop(callerId, target.info.id) { block() }
 
+    override suspend fun homeTabs(): List<Tab> =
+        guarded { target.homeTabs() }
+
+    override suspend fun homePage(tab: Tab?, cursor: String?): FeedPage<FeedItem> =
+        guarded { target.homePage(tab, cursor) }
+
+    override suspend fun libraryTabs(): List<Tab> =
+        guarded { target.libraryTabs() }
+
+    override suspend fun libraryPage(tab: Tab?, cursor: String?): FeedPage<FeedItem> =
+        guarded { target.libraryPage(tab, cursor) }
+
+    override suspend fun searchTabs(query: String): List<Tab> =
+        guarded { target.searchTabs(query) }
+
     override suspend fun search(query: String, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
         guarded { target.searchResults(query, tab, cursor) }
 
     override suspend fun quickSearch(query: String): List<QuickSearchItem> =
         guarded { target.quickSearch(query) }
+
+    override suspend fun loadFeedTabs(ref: FeedRef): List<Tab> =
+        guarded { target.loadFeedTabs(ref) }
+
+    override suspend fun loadFeed(ref: FeedRef, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
+        guarded { target.loadFeed(ref, tab, cursor) }
 
     override suspend fun loadTrack(track: Track): Track =
         guarded { target.loadTrack(track) }
@@ -400,14 +426,53 @@ private class TestRemoteExtensionAdapter(
     override suspend fun resolveStream(track: Track, streamable: Streamable): StreamMedia =
         guarded { target.resolveStream(track, streamable) }
 
+    override suspend fun loadTrackChapters(track: Track): List<Chapter> =
+        guarded { target.loadTrackChapters(track) }
+
+    override suspend fun loadTrackFeedTabs(track: Track): List<Tab> =
+        guarded { target.loadTrackFeedTabs(track) }
+
+    override suspend fun loadTrackFeed(track: Track, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
+        guarded { target.loadTrackFeed(track, tab, cursor) }
+
     override suspend fun loadAlbum(album: Album): Album =
         guarded { target.loadAlbum(album) }
+
+    override suspend fun loadAlbumTracks(album: Album, cursor: String?): FeedPage<Track> =
+        guarded { target.loadAlbumTracks(album, cursor) }
+
+    override suspend fun loadAlbumFeedTabs(album: Album): List<Tab> =
+        guarded { target.loadAlbumFeedTabs(album) }
+
+    override suspend fun loadAlbumFeed(album: Album, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
+        guarded { target.loadAlbumFeed(album, tab, cursor) }
 
     override suspend fun loadArtist(artist: Artist): Artist =
         guarded { target.loadArtist(artist) }
 
+    override suspend fun loadArtistFeedTabs(artist: Artist): List<Tab> =
+        guarded { target.loadArtistFeedTabs(artist) }
+
+    override suspend fun loadArtistFeed(artist: Artist, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
+        guarded { target.loadArtistFeed(artist, tab, cursor) }
+
     override suspend fun loadPlaylist(playlist: Playlist): Playlist =
         guarded { target.loadPlaylist(playlist) }
+
+    override suspend fun loadPlaylistTracks(playlist: Playlist, cursor: String?): FeedPage<Track> =
+        guarded { target.loadPlaylistTracks(playlist, cursor) }
+
+    override suspend fun loadPlaylistFeedTabs(playlist: Playlist): List<Tab> =
+        guarded { target.loadPlaylistFeedTabs(playlist) }
+
+    override suspend fun loadPlaylistFeed(playlist: Playlist, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
+        guarded { target.loadPlaylistFeed(playlist, tab, cursor) }
+
+    override suspend fun radioFrom(item: Actionable, context: Actionable?): Radio =
+        guarded { target.radioFrom(item, context) }
+
+    override suspend fun loadRadioTracks(radio: Radio, cursor: String?): FeedPage<Track> =
+        guarded { target.loadRadioTracks(radio, cursor) }
 
     override suspend fun searchLyrics(query: String, cursor: String?): FeedPage<Lyrics> =
         guarded { target.searchLyrics(query, cursor) }
@@ -418,8 +483,35 @@ private class TestRemoteExtensionAdapter(
     override suspend fun loadLyrics(lyrics: Lyrics): Lyrics =
         guarded { target.loadLyrics(lyrics) }
 
-    override suspend fun loadFeed(ref: FeedRef, tab: Tab?, cursor: String?): FeedPage<FeedItem> =
-        guarded { target.loadFeed(ref, tab, cursor) }
+    override suspend fun backgroundsForTrack(track: Track, extensionId: String): List<PlayerBackground> =
+        guarded { target.backgroundsForTrack(track, extensionId) }
+
+    override suspend fun loadBackground(background: PlayerBackground): PlayerBackground =
+        guarded { target.loadBackground(background) }
+
+    override suspend fun shareUrl(item: Actionable): String =
+        guarded { target.shareUrl(item) }
+
+    override suspend fun resolveLink(url: String): DeepLinkTarget? =
+        guarded { target.resolveLink(url) }
+
+    override suspend fun loadImage(id: String): ImageSource? =
+        guarded { target.loadImage(id)?.takeUnless { it is ImageSource.Custom } }
+
+    override suspend fun isLiked(item: Actionable): Boolean =
+        guarded { target.isLiked(item) }
+
+    override suspend fun isSaved(item: Actionable): Boolean =
+        guarded { target.isSaved(item) }
+
+    override suspend fun isFollowing(item: Actionable): Boolean =
+        guarded { target.isFollowing(item) }
+
+    override suspend fun followCount(item: Actionable): Long? =
+        guarded { target.followCount(item) }
+
+    override suspend fun isHidden(item: Actionable): Boolean =
+        guarded { target.isHidden(item) }
 }
 
 /** Builds a JSON [EchoTestHttpResponse] (`Content-Type: application/json`). See [EchoTestConfig.http]. */

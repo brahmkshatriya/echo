@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import dev.brahmkshatriya.echo.app.settings.ReplayGainMode
+import dev.brahmkshatriya.echo.app.ui.errors.findEchoException
 import dev.brahmkshatriya.echo.models.Album
+import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.ReplayGain
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Track
@@ -39,6 +41,7 @@ import kotlin.time.TimeSource
 internal const val MAX_AUDIO_FADE_DURATION_MS = 10_000L
 private const val PRELOAD_FADE_HEADROOM_MS = 5_000L
 private val STUCK_PRELOAD_RELOAD_THRESHOLD = 5.seconds
+private val CANCELLED_JOB_DRAIN_TIMEOUT = 50.milliseconds
 internal const val MAX_CONSECUTIVE_AUTO_SKIPS = 2
 private const val AUTO_SKIP_RESET_PLAYED_MS = 2_000L
 private val AUTO_SKIP_RESET_ELAPSED = 3.seconds
@@ -444,12 +447,15 @@ class PlaybackEngine(
     private val completedEntries = mutableSetOf<Int>()
     private val failedPreloads = mutableSetOf<String>()
     private var generation = 0L
+    private var preloadSequence = 0L
+    private var transitionSequence = 0L
     private var closed = false
     private var pendingPlayWaitingForEngine = false
     private var reportingFailure = false
     private var preparingIncoming = false
     private var consecutiveAutoSkips = 0
     private val autoSkippedEntryIds = mutableSetOf<Int>()
+    private val runtimeFailedQualityIds = mutableMapOf<Int, MutableSet<String>>()
     private var ducking = 1f
     private var dismissalGain = 1f
     var audioFadeDurationMs: Long = 0L
@@ -587,10 +593,15 @@ class PlaybackEngine(
         else {
             // A cached/preloading deck must not keep the old encoding of this item.
             if (incoming?.entry?.media?.id == mediaId) cancelAutomaticTransition()
+            ++preloadSequence
             preloadJob?.cancel()
             preloadEntry = null
             scheduleNextPreload()
         }
+    }
+
+    internal fun clearRuntimeFailedQualities(entryId: Int) {
+        runtimeFailedQualityIds.remove(entryId)
     }
 
     private fun resetAutoSkipStreak() {
@@ -599,6 +610,7 @@ class PlaybackEngine(
     }
 
     fun select(id: Int, forceReload: Boolean = false) {
+        runtimeFailedQualityIds.remove(id)
         selectInternal(id = id, forceReload = forceReload, resetAutoSkipStreak = true)
     }
 
@@ -606,6 +618,7 @@ class PlaybackEngine(
         id: Int,
         forceReload: Boolean = false,
         resetAutoSkipStreak: Boolean = true,
+        initialExcludedQualityIds: Set<String> = emptySet(),
     ) {
         if (closed) return
         if (resetAutoSkipStreak) {
@@ -642,6 +655,8 @@ class PlaybackEngine(
             session.timelineFor(id).resetPosition(entry.media.startPositionMs)
         }
         val epoch = ++generation
+        ++preloadSequence
+        ++transitionSequence
         val oldSwitch = switchJob
         val oldPreload = preloadJob
         val oldTransition = transitionJob
@@ -669,18 +684,22 @@ class PlaybackEngine(
             }
         }
         applyVolumes()
+        val isCurrentSwitch: () -> Boolean = { !closed && generation == epoch }
         switchJob =
             scope.launch {
                 var failureTitle = "Could not create the media player"
                 try {
-                    oldSwitch?.join()
-                    oldPreload?.join()
-                    oldTransition?.join()
+                    drainCancelledJobs(oldSwitch, oldPreload, oldTransition)
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentSwitch()) return@launch
                     pruneReleasedDecks()
-                    if (decks.isEmpty()) initializeDecks()
+                    if (decks.isEmpty()) initializeDecks(epoch)
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentSwitch() || decks.isEmpty()) return@launch
                     failureTitle = "Could not play media"
                     val deck =
-                        decks.firstOrNull { it.entry?.id == id }
+                        decks.firstOrNull { it.entry?.id == id && it.ready() }
+                            ?: (if (!forceReload) decks.firstOrNull { it.entry?.id == id } else null)
                             ?: decks.firstOrNull { it !== selected }
                             ?: decks.first()
                     decks.filter { it !== deck }.forEach { it.stop() }
@@ -689,13 +708,21 @@ class PlaybackEngine(
                     selected = deck
                     deck.gain = 0f
                     applyVolumes()
-                    if (!prepare(deck, entry)) {
-                        if (generation == epoch) loading.value = false
+                    if (!prepare(
+                            deck = deck,
+                            entry = entry,
+                            forceRefreshInitial = forceReload,
+                            forceReloadUnready = true,
+                            isStillCurrent = isCurrentSwitch,
+                            initialExcludedQualityIds = initialExcludedQualityIds,
+                        )
+                    ) {
+                        if (isCurrentSwitch()) loading.value = false
                         return@launch
                     }
                     restorePosition(deck)
                     currentCoroutineContext().ensureActive()
-                    if (generation != epoch) return@launch
+                    if (!isCurrentSwitch()) return@launch
                     deck.timeline?.beginSelection()
                     deck.playbackConfirmMark = null
                     deck.playbackConfirmPositionMs = 0L
@@ -709,12 +736,22 @@ class PlaybackEngine(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (generation == epoch) fail(failureTitle, error, id)
+                    if (isCurrentSwitch()) fail(failureTitle, error, id)
                 }
             }
     }
 
-    private suspend fun initializeDecks() {
+    private suspend fun drainCancelledJobs(vararg jobs: Job?) {
+        val active = jobs.filter { it != null && it.isActive }
+        if (active.isEmpty()) return
+        withTimeoutOrNull(CANCELLED_JOB_DRAIN_TIMEOUT) {
+            for (job in active) {
+                job?.join()
+            }
+        }
+    }
+
+    private suspend fun initializeDecks(expectedEpoch: Long) {
         val engine = activeEngineState ?: run {
             pendingPlayWaitingForEngine = true
             throw NoPlayerEngineException()
@@ -731,6 +768,9 @@ class PlaybackEngine(
                 ensureActive()
                 engine.createDeck(config)
             }
+            if (closed || generation != expectedEpoch || decks.isNotEmpty() || activeEngineState !== engine) {
+                return
+            }
             val primary = Deck(unboundPlayer)
             unboundPlayer = null
             createdDeck = primary
@@ -744,6 +784,29 @@ class PlaybackEngine(
                 try { createdDeck.close() } catch (_: Throwable) {}
             }
         }
+    }
+
+    private fun tryFallbackQualityOnError(
+        deck: Deck,
+        state: PlayerDeckState,
+    ): Boolean {
+        val failedEntry = deck.entry ?: return false
+        val failedSource = deck.source ?: return false
+        if (state.status != PlayerMediaStatus.Error || failedEntry.id != session.currentEntryId) {
+            return false
+        }
+        val tried = runtimeFailedQualityIds.getOrPut(failedEntry.id) { mutableSetOf() }
+        tried += failedSource.id
+        val fallback = pickFallbackQuality(failedEntry.media, failedSource, tried) ?: return false
+        savePosition(deck)
+        session.selectFallbackQuality(failedEntry.media.id, fallback.id)
+        selectInternal(
+            id = failedEntry.id,
+            forceReload = true,
+            resetAutoSkipStreak = false,
+            initialExcludedQualityIds = tried.toSet(),
+        )
+        return true
     }
 
     private fun pruneReleasedDecks() {
@@ -856,31 +919,53 @@ class PlaybackEngine(
     private suspend fun prepare(
         deck: Deck,
         entry: QueueEntry,
+        forceRefreshInitial: Boolean = false,
         forceReloadUnready: Boolean = false,
+        isStillCurrent: () -> Boolean = { true },
+        initialExcludedQualityIds: Set<String> = emptySet(),
     ): Boolean {
         val initialSource = session.qualityFor(entry.id) ?: run {
-            clearDeckBinding(deck)
+            if (isStillCurrent()) clearDeckBinding(deck)
             return false
         }
         var activeEntry = entry
-        var candidate = initialSource
-        val triedQualityIds = mutableSetOf<String>()
+        val triedQualityIds = initialExcludedQualityIds.toMutableSet()
+        var candidate = if (initialSource.id in triedQualityIds) {
+            pickFallbackQuality(activeEntry.media, initialSource, triedQualityIds) ?: initialSource
+        } else {
+            initialSource
+        }
         val hadCachedInitial =
-            entry.media.isStreamResolved && initialSource.isResolved && session.mediaResolver != null
+            entry.media.isStreamResolved && candidate.isResolved && session.mediaResolver != null
+        val initialDeckState = deck.player.state.value
+        val initialSameEntry = deck.entry?.id == entry.id
+        val initialLoadAge = deck.loadStartedMark?.elapsedNow() ?: Duration.ZERO
+        val initialWedgedPreload = forceReloadUnready &&
+            initialSameEntry &&
+            (initialDeckState.status == PlayerMediaStatus.Opening || initialDeckState.isBuffering) &&
+            initialLoadAge >= STUCK_PRELOAD_RELOAD_THRESHOLD
         var forceRefresh =
-            hadCachedInitial &&
-                deck.entry?.id == entry.id &&
-                deck.player.state.value.status == PlayerMediaStatus.Error
+            hadCachedInitial && (
+                forceRefreshInitial ||
+                    initialWedgedPreload ||
+                    (initialSameEntry && initialDeckState.status == PlayerMediaStatus.Error)
+                )
         var refreshedCurrent = forceRefresh
         var lastError: Throwable? = null
 
         while (true) {
+            currentCoroutineContext().ensureActive()
+            if (!isStillCurrent()) return false
+            val excludedForResolve = triedQualityIds - candidate.id
             triedQualityIds += candidate.id
-            val resolved = resolveQualityForPrepare(activeEntry, candidate, forceRefresh)
+            val resolved = resolveQualityForPrepare(activeEntry, candidate, forceRefresh, excludedForResolve)
+            currentCoroutineContext().ensureActive()
+            if (!isStillCurrent()) return false
             val resolvedPair = resolved.getOrNull()
             if (resolvedPair == null) {
                 val resolveErr = resolved.exceptionOrNull()
                 if (resolveErr is CancellationException) throw resolveErr
+                if (resolveErr != null && isNonFallbackStreamError(resolveErr)) throw resolveErr
                 lastError = lastError ?: resolveErr
                 val nextFallback = pickFallbackQuality(activeEntry.media, candidate, triedQualityIds)
                     ?: throw (lastError ?: IllegalStateException("Unable to resolve ${activeEntry.media.title}"))
@@ -901,7 +986,10 @@ class PlaybackEngine(
                 source = source,
                 forceRefresh = forceRefresh,
                 forceReloadUnready = forceReloadUnready,
+                isStillCurrent = isStillCurrent,
             )
+            currentCoroutineContext().ensureActive()
+            if (!isStillCurrent()) return false
             val openedState = openResult.getOrNull()
             if (openedState == null) {
                 val err = openResult.exceptionOrNull()
@@ -918,15 +1006,16 @@ class PlaybackEngine(
                     openedState.errorMessage ?: "Unable to open ${media.title}",
                     openedState.errorCause,
                 )
-                val canRefreshStale = !refreshedCurrent &&
-                    source.id == initialSource.id &&
-                    hadCachedInitial &&
-                    session.mediaResolver != null
-                if (canRefreshStale) {
-                    forceRefresh = true
-                    refreshedCurrent = true
-                    continue
-                }
+            }
+
+            val canRefreshStale = !refreshedCurrent &&
+                source.id == initialSource.id &&
+                hadCachedInitial &&
+                session.mediaResolver != null
+            if (canRefreshStale) {
+                forceRefresh = true
+                refreshedCurrent = true
+                continue
             }
 
             val nextFallback = pickFallbackQuality(media, source, triedQualityIds) ?: throw lastError
@@ -941,12 +1030,20 @@ class PlaybackEngine(
         entry: QueueEntry,
         candidate: MediaQuality,
         forceRefresh: Boolean,
+        excludedQualityIds: Set<String> = emptySet(),
     ): Result<Pair<PlayableMedia, MediaQuality>> {
-        if (!forceRefresh && entry.media.isStreamResolved && candidate.isResolved) {
+        if (!forceRefresh && excludedQualityIds.isEmpty() && entry.media.isStreamResolved && candidate.isResolved) {
             return Result.success(entry.media to candidate)
         }
         return try {
-            Result.success(session.resolveEntryMedia(entry.id, candidate, forceRefresh = forceRefresh))
+            Result.success(
+                session.resolveEntryMedia(
+                    entryId = entry.id,
+                    requestedQuality = candidate,
+                    forceRefresh = forceRefresh,
+                    excludedQualityIds = excludedQualityIds,
+                ),
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -960,7 +1057,10 @@ class PlaybackEngine(
         source: MediaQuality,
         forceRefresh: Boolean,
         forceReloadUnready: Boolean,
+        isStillCurrent: () -> Boolean = { true },
     ): Result<PlayerDeckState?> {
+        currentCoroutineContext().ensureActive()
+        if (!isStillCurrent()) return Result.success(null)
         val state = deck.player.state.value
         val resolvedTimeline = session.timelineForOrNull(entry.id)
         if (resolvedTimeline == null) {
@@ -991,6 +1091,8 @@ class PlaybackEngine(
             )
 
         if (needsLoad) {
+            currentCoroutineContext().ensureActive()
+            if (!isStillCurrent()) return Result.success(null)
             deck.setPlaying(false)
             deck.entry = entry
             deck.source = source
@@ -1015,6 +1117,8 @@ class PlaybackEngine(
                             (it.status == PlayerMediaStatus.Ready && !it.isBuffering)))
             }
         } ?: return Result.failure(IllegalStateException("Timed out opening ${entry.media.title}"))
+        currentCoroutineContext().ensureActive()
+        if (!isStillCurrent()) return Result.success(null)
         return Result.success(ready)
     }
 
@@ -1039,7 +1143,6 @@ class PlaybackEngine(
         failed: MediaQuality,
         triedIds: Set<String>,
     ): MediaQuality? {
-        if (session.isQualityManuallyPinned(media.id)) return null
         val untried = media.availableQualities.filter { it.id !in triedIds }
         if (untried.isEmpty()) return null
         if (isHlsQuality(failed)) {
@@ -1186,7 +1289,8 @@ class PlaybackEngine(
                 isSeekingNow,
             )
             if (state.status == PlayerMediaStatus.Error || state.status == PlayerMediaStatus.Released) {
-                if (!failed)
+                if (!failed) {
+                    if (tryFallbackQualityOnError(deck, state)) return
                     fail(
                         "Playback failed",
                         IllegalStateException(
@@ -1195,24 +1299,30 @@ class PlaybackEngine(
                         ),
                         deck.entry?.id,
                     )
+                }
                 return
             }
             if (
-                consecutiveAutoSkips > 0 &&
                 state.status == PlayerMediaStatus.Ready &&
                 !state.isBuffering &&
                 state.isPlaying &&
                 session.isPlaying
             ) {
-                val startMark = deck.playbackConfirmMark
-                if (startMark == null) {
-                    deck.playbackConfirmMark = TimeSource.Monotonic.markNow()
-                    deck.playbackConfirmPositionMs = state.positionMs
-                } else if (
-                    abs(state.positionMs - deck.playbackConfirmPositionMs) >= AUTO_SKIP_RESET_PLAYED_MS ||
-                    startMark.elapsedNow() >= AUTO_SKIP_RESET_ELAPSED
-                ) {
-                    resetAutoSkipStreak()
+                val entryIdForConfirm = deck.entry?.id
+                val needsConfirm = consecutiveAutoSkips > 0 ||
+                    (entryIdForConfirm != null && entryIdForConfirm in runtimeFailedQualityIds)
+                if (needsConfirm) {
+                    val startMark = deck.playbackConfirmMark
+                    if (startMark == null) {
+                        deck.playbackConfirmMark = TimeSource.Monotonic.markNow()
+                        deck.playbackConfirmPositionMs = state.positionMs
+                    } else if (
+                        abs(state.positionMs - deck.playbackConfirmPositionMs) >= AUTO_SKIP_RESET_PLAYED_MS ||
+                        startMark.elapsedNow() >= AUTO_SKIP_RESET_ELAPSED
+                    ) {
+                        if (consecutiveAutoSkips > 0) resetAutoSkipStreak()
+                        if (entryIdForConfirm != null) runtimeFailedQualityIds.remove(entryIdForConfirm)
+                    }
                 }
             }
             val timeline = deck.timeline ?: return
@@ -1353,6 +1463,7 @@ class PlaybackEngine(
                 it == session.currentEntryId || session.repeatMode == RepeatMode.One
             }
         if (preloadEntry != null && preloadEntry != id) {
+            ++preloadSequence
             preloadJob?.cancel()
             preloadJob = null
             preloadEntry = null
@@ -1408,29 +1519,40 @@ class PlaybackEngine(
     }
 
     private fun preloadNext(current: Deck, entry: QueueEntry) {
+        val expectedEpoch = generation
+        val preloadToken = ++preloadSequence
         val previousPreload = preloadJob
         previousPreload?.cancel()
         preloadEntry = entry.id
+        val isCurrentPreload: () -> Boolean = {
+            !closed && generation == expectedEpoch && preloadSequence == preloadToken
+        }
         preloadJob =
             scope.launch {
                 var standby: Deck? = null
                 try {
-                    previousPreload?.join()
+                    drainCancelledJobs(previousPreload)
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentPreload()) return@launch
                     standby = ensureStandbyDeck(current) ?: run {
-                        preloadEntry = null
+                        if (isCurrentPreload()) preloadEntry = null
                         return@launch
                     }
+                    if (!isCurrentPreload()) return@launch
                     standby.gain = 0f
                     applyVolumes()
-                    if (!prepare(standby, entry)) {
-                        preloadEntry = null
+                    if (!prepare(standby, entry, isStillCurrent = isCurrentPreload)) {
+                        if (isCurrentPreload()) preloadEntry = null
                         return@launch
                     }
                     restorePosition(standby)
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentPreload()) return@launch
                     scheduleAutomaticTransition()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
+                    if (!isCurrentPreload() || !currentCoroutineContext().isScopeActive) return@launch
                     failedPreloads += entry.media.id
                     try {
                         standby?.stop()
@@ -1518,6 +1640,9 @@ class PlaybackEngine(
         autoStartJob = null
         preloadStartJob?.cancel()
         preloadStartJob = null
+        val expectedEpoch = generation
+        val transitionToken = ++transitionSequence
+        ++preloadSequence
         val previousPreload = preloadJob
         previousPreload?.cancel()
         preloadJob = null
@@ -1527,24 +1652,40 @@ class PlaybackEngine(
         if (outgoingAlreadyEnded && !standby.ready()) {
             loading.value = true
         }
+        val isCurrentTransition: () -> Boolean = {
+            !closed &&
+                generation == expectedEpoch &&
+                transitionSequence == transitionToken &&
+                incoming === standby
+        }
         transitionJob =
             scope.launch {
                 try {
-                    previousPreload?.join()
+                    drainCancelledJobs(previousPreload)
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentTransition()) return@launch
                     standby.gain = 0f
                     applyVolumes()
                     preparingIncoming = true
                     val prepared = try {
-                        prepare(standby, entry, forceReloadUnready = outgoingAlreadyEnded)
+                        prepare(
+                            deck = standby,
+                            entry = entry,
+                            forceReloadUnready = outgoingAlreadyEnded,
+                            isStillCurrent = isCurrentTransition,
+                        )
                     } finally {
-                        preparingIncoming = false
+                        if (isCurrentTransition()) preparingIncoming = false
                     }
+                    if (!isCurrentTransition()) return@launch
                     if (!prepared) {
                         if (outgoingAlreadyEnded && selected === outgoing) loading.value = false
                         cancelAutomaticTransition()
                         return@launch
                     }
                     restorePosition(standby)
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentTransition()) return@launch
                     val latest = outgoing.player.state.value
                     val ended = latest.status == PlayerMediaStatus.Ended
                     if (latest.isLive && !ended) {
@@ -1569,9 +1710,12 @@ class PlaybackEngine(
                         runFade(outgoing, standby)
                     }
                 } catch (cancelled: CancellationException) {
-                    if (outgoingAlreadyEnded && selected === outgoing) loading.value = false
+                    if (isCurrentTransition() && outgoingAlreadyEnded && selected === outgoing) {
+                        loading.value = false
+                    }
                     throw cancelled
                 } catch (error: Exception) {
+                    if (!isCurrentTransition() || !currentCoroutineContext().isScopeActive) return@launch
                     if (outgoingAlreadyEnded && selected === outgoing) loading.value = false
                     handleIncomingTransitionFailure(
                         outgoing = outgoing,
@@ -1682,6 +1826,7 @@ class PlaybackEngine(
     }
 
     private fun cancelAutomaticTransition() {
+        ++transitionSequence
         preloadStartJob?.cancel()
         preloadStartJob = null
         autoStartJob?.cancel()
@@ -1777,13 +1922,25 @@ class PlaybackEngine(
         }
     }
 
+    private fun isNonFallbackStreamError(error: Throwable): Boolean =
+        when (findEchoException(error)?.error) {
+            EchoError.LoginRequired, EchoError.Unauthorized, EchoError.RegionLocked -> true
+            else -> false
+        }
+
+    private fun isAuthPlaybackError(error: Throwable): Boolean =
+        when (findEchoException(error)?.error) {
+            EchoError.LoginRequired, EchoError.Unauthorized -> true
+            else -> false
+        }
+
     private fun tryAutoSkipFailedEntry(
         failedEntryId: Int?,
         error: Throwable,
         outgoingToComplete: Deck? = null,
     ): Boolean {
         if (closed || !session.autoSkipUnplayableTracks || !session.isPlaying) return false
-        if (error is NoPlayerEngineException) return false
+        if (error is NoPlayerEngineException || isAuthPlaybackError(error)) return false
         val targetId = failedEntryId ?: return false
         val media = session.mediaFor(targetId) ?: return false
         if (!media.isAutoSkipEligibleSong()) return false
@@ -1854,6 +2011,9 @@ class PlaybackEngine(
     }
 
     private fun cancelAllJobsAndResetState() {
+        ++preloadSequence
+        ++transitionSequence
+        runtimeFailedQualityIds.clear()
         switchJob?.cancel()
         switchJob = null
         preloadJob?.cancel()

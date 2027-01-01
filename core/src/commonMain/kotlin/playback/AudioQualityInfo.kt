@@ -148,6 +148,8 @@ fun resolveAudioQualityInfo(
         null
     }
 
+    val canGuesstimate = allowGuesstimate &&
+        (quality.isResolved || liveInfo != null || quality.uri.isNotBlank() || quality.source != null)
     val [bitrateBps, bitrateEstimated] = resolveEffectiveBitrate(
         codec = codec,
         mimeType = liveInfo?.mimeType ?: quality.mimeType,
@@ -157,7 +159,7 @@ fun resolveAudioQualityInfo(
         sampleRateHz = sampleRate,
         bitDepth = bitDepth,
         channelCount = channels,
-        allowGuesstimate = allowGuesstimate,
+        allowGuesstimate = canGuesstimate,
     )
 
     val protocolTag = detectProtocolTag(quality)

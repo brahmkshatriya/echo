@@ -108,15 +108,16 @@ internal fun HttpClientConfig<*>.configureEchoProxyClientDefaults(
 ) {
     expectSuccess = false
     this.followRedirects = followRedirects
-    install(HttpTimeout) {
-        connectTimeoutMillis = connectTimeoutMs
-        socketTimeoutMillis = socketTimeoutMs
-        if (requestTimeoutMs != null) {
-            requestTimeoutMillis = requestTimeoutMs
-        }
-    }
     if (installWebSockets) {
         install(WebSockets)
+    } else {
+        install(HttpTimeout) {
+            connectTimeoutMillis = connectTimeoutMs
+            socketTimeoutMillis = socketTimeoutMs
+            if (requestTimeoutMs != null) {
+                requestTimeoutMillis = requestTimeoutMs
+            }
+        }
     }
 }
 

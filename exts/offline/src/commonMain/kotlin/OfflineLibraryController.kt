@@ -374,18 +374,23 @@ class OfflineLibraryController(
         val storedVersion = database.getMeta(KEY_PARSER_VERSION)?.toIntOrNull()
         val hasOlderSchemaTracks = trackCount > 0L &&
             (storedVersion == null || storedVersion < OfflineMetadataNormalizer.METADATA_PARSER_VERSION)
+        val storedPlaylistVersion = database.getMeta(KEY_EXTERNAL_PLAYLIST_SCAN_VERSION)?.toIntOrNull()
+        val needsExternalPlaylistScan = trackCount > 0L &&
+            _settings.value.importM3uPlaylists &&
+            (storedPlaylistVersion == null || storedPlaylistVersion < EXTERNAL_PLAYLIST_SCAN_VERSION)
         val changedOnDisk = source.pollWatchChanges()
         val hasMissingCovers = trackCount > 0L && hasMissingCachedCovers()
         if (
             scanWasInterrupted ||
             legacyMissingAggregates ||
             hasOlderSchemaTracks ||
+            needsExternalPlaylistScan ||
             changedOnDisk ||
             trackCount == 0L ||
             hasMissingCovers
         ) {
             // Incremental scan reuses already-migrated tracks via per-track parserVersion,
-            // re-extracts any missing cached covers, and rebuilds aggregates if interrupted (E2).
+            // re-extracts any missing cached covers, discovers .m3u playlists, and rebuilds aggregates if interrupted (E2).
             startRescanAsync(forceReparse = false, notifyEvenIfUnchanged = hasMissingCovers)
         }
     }
@@ -425,6 +430,10 @@ class OfflineLibraryController(
             database.putMeta(
                 KEY_PARSER_VERSION,
                 OfflineMetadataNormalizer.METADATA_PARSER_VERSION.toString(),
+            )
+            database.putMeta(
+                KEY_EXTERNAL_PLAYLIST_SCAN_VERSION,
+                EXTERNAL_PLAYLIST_SCAN_VERSION.toString(),
             )
         }
         val rootsAfter = refreshRootsState()
@@ -1141,18 +1150,48 @@ class OfflineLibraryController(
             ?: resolvedTracks.firstOrNull()?.let { first ->
                 resolveTrackCoverSource(first, first.albumId?.let { database.getAlbum(it) })
             }
+        val externalSource = playlist.externalSource
+        val rootLabelOverride = if (externalSource != null && _roots.value.isEmpty()) {
+            database.listRoots().firstOrNull { it.id == externalSource.rootId }?.label
+        } else {
+            null
+        }
+        val extras = if (externalSource != null) {
+            mapOf(
+                EXTRA_PLAYLIST_EXTERNAL to "true",
+                EXTRA_PLAYLIST_FORMAT to externalSource.format,
+                EXTRA_PLAYLIST_PATH to externalSource.relativePath,
+                EXTRA_PLAYLIST_ROOT_ID to externalSource.rootId,
+            )
+        } else {
+            emptyMap()
+        }
         return Playlist(
             id = playlist.id,
             title = playlist.title,
             subtitle = "${resolvedTracks.size} ${if (resolvedTracks.size == 1) "song" else "songs"}",
-            description = playlist.description,
+            description = formatPlaylistDescription(playlist, rootLabelOverride),
             cover = cover,
             trackCount = resolvedTracks.size.toLong(),
             durationMs = resolvedTracks.sumOf { it.durationMs ?: 0L }.takeIf { it > 0L },
-            isEditable = playlist.id != LIKED_PLAYLIST_ID,
+            isEditable = playlist.id != LIKED_PLAYLIST_ID && !playlist.isExternal,
             isPrivate = true,
             actions = setOf(ItemAction.Play, ItemAction.Radio),
+            extras = extras,
         )
+    }
+
+    internal fun formatPlaylistDescription(
+        playlist: IndexedPlaylist,
+        rootLabelOverride: String? = null,
+    ): String? {
+        val base = playlist.description?.trim()?.takeIf(String::isNotEmpty)
+        val src = playlist.externalSource ?: return base
+        val rootLabel = (rootLabelOverride ?: _roots.value.firstOrNull { it.id == src.rootId }?.label)
+            ?.takeIf(String::isNotBlank)
+        val displayPath = if (rootLabel != null) "$rootLabel/${src.relativePath}" else src.relativePath
+        val externalDetail = "External .${src.format} playlist • $displayPath"
+        return if (base != null) "$base\n\n$externalDetail" else externalDetail
     }
 
     internal suspend fun getAdHocTrack(trackId: String): IndexedTrack? = adHocLock.withLock {
@@ -1530,7 +1569,13 @@ class OfflineLibraryController(
     companion object {
         const val KEY_SETTINGS_JSON: String = "offline_settings_v1"
         const val KEY_PARSER_VERSION: String = "offline_parser_version"
+        const val KEY_EXTERNAL_PLAYLIST_SCAN_VERSION: String = "offline_external_playlist_scan_version"
+        const val EXTERNAL_PLAYLIST_SCAN_VERSION: Int = 1
         const val ORIGIN_LOCAL_ONLY: String = "__local_only__"
+        const val EXTRA_PLAYLIST_EXTERNAL: String = "offline_external_playlist"
+        const val EXTRA_PLAYLIST_FORMAT: String = "offline_external_playlist_format"
+        const val EXTRA_PLAYLIST_PATH: String = "offline_external_playlist_path"
+        const val EXTRA_PLAYLIST_ROOT_ID: String = "offline_external_playlist_root_id"
         const val EXTRA_TRACK_ID: String = "offline_track_id"
         const val EXTRA_ROOT_ID: String = "offline_root_id"
         const val EXTRA_RELATIVE_PATH: String = "offline_relative_path"

@@ -34,15 +34,14 @@ actual suspend fun readLocalImageSourceBytes(
     maxBytes: Int,
 ): ImageSource.Bytes? = withContext(Dispatchers.IO) {
     if (maxBytes <= 0) return@withContext null
-    val raw = readRawAndroidUriBytes(uri, maxBytes)
-        ?: return@withContext compressAndroidCoverFromUri(uri, maxBytes)
+    val rawCap = minOf(maxBytes, TRACKER_IMAGE_RESIZE_THRESHOLD_BYTES)
+    val raw = readRawAndroidUriBytes(uri, rawCap)
+        ?: compressAndroidCoverFromUri(uri, maxBytes)?.let { return@withContext it }
+        ?: (if (maxBytes > rawCap) readRawAndroidUriBytes(uri, maxBytes) else null)
+        ?: return@withContext null
     val bytes = raw.bytes
     val contentMime = raw.contentMime
     if (bytes.isEmpty()) return@withContext null
-    if (bytes.size > TRACKER_IMAGE_RESIZE_THRESHOLD_BYTES) {
-        val shrunk = compressAndroidCoverForTracker(bytes, maxBytes)
-        if (shrunk != null) return@withContext shrunk
-    }
     if (bytes.size > maxBytes) return@withContext null
     val mime = contentMime?.takeIf { it.startsWith("image/", ignoreCase = true) }
         ?: detectLocalImageMimeType(bytes, uri)
@@ -53,7 +52,9 @@ private fun readRawAndroidUriBytes(rawUri: String, maxBytes: Int): RawLocalImage
     when {
         rawUri.startsWith("file://", ignoreCase = true) -> {
             val localPath = fileUriToLocalPath(rawUri) ?: return null
-            val bytes = readFileBounded(File(localPath), maxBytes) ?: return null
+            val file = File(localPath)
+            if (!file.isFile || file.length() > maxBytes.toLong()) return null
+            val bytes = readFileBounded(file, maxBytes) ?: return null
             RawLocalImage(bytes, guessLocalImageMimeType(localPath))
         }
         rawUri.startsWith("content://", ignoreCase = true) -> {
@@ -95,29 +96,13 @@ private fun compressAndroidCoverFromUri(rawUri: String, maxBytes: Int): ImageSou
     ) {
         sampleSize *= 2
     }
-    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.RGB_565
+    }
     val decoded = openAndroidLocalImageStream(rawUri)?.use {
         BitmapFactory.decodeStream(it, null, decodeOpts)
     } ?: return null
-    compressDecodedBitmapForTracker(decoded, maxBytes)
-} catch (_: Throwable) {
-    null
-}
-
-private fun compressAndroidCoverForTracker(rawBytes: ByteArray, maxBytes: Int): ImageSource.Bytes? = try {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-    var sampleSize = 1
-    while (
-        bounds.outWidth / (sampleSize * 2) >= TRACKER_IMAGE_MAX_EDGE_PX &&
-        bounds.outHeight / (sampleSize * 2) >= TRACKER_IMAGE_MAX_EDGE_PX
-    ) {
-        sampleSize *= 2
-    }
-    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
     compressDecodedBitmapForTracker(decoded, maxBytes)
 } catch (_: Throwable) {
     null

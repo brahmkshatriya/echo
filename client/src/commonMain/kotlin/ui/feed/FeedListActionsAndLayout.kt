@@ -71,11 +71,13 @@ import dev.brahmkshatriya.echo.app.ui.errors.ensureSharedErrorMetadata
 import dev.brahmkshatriya.echo.app.ui.errors.formatExtensionSubtitle
 import dev.brahmkshatriya.echo.app.ui.extensions.LocalExtensionAuthController
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
-import dev.brahmkshatriya.echo.models.CategoryColor
+import dev.brahmkshatriya.echo.models.CardColor
+import dev.brahmkshatriya.echo.models.CategoryStyle
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedQuery
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
+import dev.brahmkshatriya.echo.models.MediaCardStyle
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playability
 import dev.brahmkshatriya.echo.models.Radio
@@ -91,15 +93,19 @@ internal val FeedCardCornerRadius: Dp = MaterialGroupDefaults.OuterRadius
 internal val FeedGroupEndSpacerHeight: Dp = 4.dp
 internal val WideMediaGridGap: Dp = 8.dp
 internal val WideVideoGridGap: Dp = 12.dp
-internal val SectionGridGap: Dp = 6.dp
-private val WideMediaGridBreakpoint: Dp = 520.dp
+internal val SectionGridGap: Dp = 8.dp
+internal val TileGridGap: Dp = 6.dp
+private val WideDesktopBreakpoint: Dp = 600.dp
 private val WideTrackTableBreakpoint: Dp = 720.dp
-private val WideMediaGridMinCellWidth: Dp = 152.dp
-private val WideVideoGridMinCellWidth: Dp = 260.dp
-private val WideCategoryGridMinCellWidth: Dp = 148.dp
-private val SectionGridMinCellWidth: Dp = 148.dp
-private val TrackGridTwoColBreakpoint: Dp = 600.dp
-private val TrackGridThreeColBreakpoint: Dp = 1040.dp
+private val SquareGridMinCellWidth: Dp = 136.dp
+private val TileGridMinCellWidth: Dp = 104.dp
+private val PortraitGridMinCellWidth: Dp = 152.dp
+private val WideGridMinCellWidth: Dp = 280.dp
+private val RichGridMinCellWidth: Dp = 340.dp
+private val RowGridMinCellWidth: Dp = 160.dp
+private val CategoryGridMinCellWidth: Dp = 148.dp
+private val CategoryWideTileMinCellWidth: Dp = 260.dp
+private val CategoryChipGridMinCellWidth: Dp = 112.dp
 
 /**
  * Applies `Scaffold` top inset and bottom safe-drawing + extra padding in the layout phase
@@ -181,8 +187,8 @@ internal data class FeedActions(
 
     fun openCategory(category: FeedItem.Category) {
         val feedRef = category.feed ?: return
-        val accentHex = (category.backgroundColor as? CategoryColor.Custom)?.hex
-        val accentSeed = if (category.backgroundColor is CategoryColor.Auto) {
+        val accentHex = (category.backgroundColor as? CardColor.Custom)?.hex
+        val accentSeed = if (category.backgroundColor is CardColor.Auto) {
             "${category.id}:${category.title}"
         } else {
             null
@@ -284,13 +290,17 @@ internal class FeedListLayoutContext(
 
     val layoutConfigKey: Any
         get() = FeedLayoutConfigKey(
+            isWideDesktopWidth = isWideDesktopWidth,
             useWideTrackTable = useWideTrackTable,
-            mediaGridColumns = mediaGridColumns,
-            videoGridColumns = videoGridColumns,
+            squareGridColumns = squareGridColumns,
+            tileGridColumns = tileGridColumns,
+            portraitGridColumns = portraitGridColumns,
+            wideGridColumns = wideGridColumns,
+            richGridColumns = richGridColumns,
+            rowGridColumns = rowGridColumns,
             categoryGridColumns = categoryGridColumns,
-            sectionGridColumns = sectionGridColumns,
-            shelfCategoryGridColumns = shelfCategoryGridColumns,
-            trackListGridColumns = trackListGridColumns,
+            categoryWideTileGridColumns = categoryWideTileGridColumns,
+            categoryChipGridColumns = categoryChipGridColumns,
         )
 
     val pinHeaders: Boolean get() = headerPinning?.pinned ?: true
@@ -304,45 +314,77 @@ internal class FeedListLayoutContext(
     var viewportHeightPx: Int by mutableIntStateOf(0)
         internal set
 
-    private val wideMediaThresholdPx = with(density) { WideMediaGridBreakpoint.roundToPx() }
+    private val wideDesktopThresholdPx = with(density) { WideDesktopBreakpoint.roundToPx() }
     private val wideTrackTableThresholdPx = with(density) { WideTrackTableBreakpoint.roundToPx() }
-    private val mediaMinCellPx = with(density) { WideMediaGridMinCellWidth.roundToPx() }
+    private val squareMinCellPx = with(density) { SquareGridMinCellWidth.roundToPx() }
+    private val tileMinCellPx = with(density) { TileGridMinCellWidth.roundToPx() }
+    private val portraitMinCellPx = with(density) { PortraitGridMinCellWidth.roundToPx() }
+    private val wideMinCellPx = with(density) { WideGridMinCellWidth.roundToPx() }
+    private val richMinCellPx = with(density) { RichGridMinCellWidth.roundToPx() }
+    private val rowMinCellPx = with(density) { RowGridMinCellWidth.roundToPx() }
+    private val categoryMinCellPx = with(density) { CategoryGridMinCellWidth.roundToPx() }
+    private val categoryWideTileMinCellPx = with(density) { CategoryWideTileMinCellWidth.roundToPx() }
+    private val categoryChipMinCellPx = with(density) { CategoryChipGridMinCellWidth.roundToPx() }
     private val mediaGridGapPx = with(density) { WideMediaGridGap.roundToPx() }
-    private val videoMinCellPx = with(density) { WideVideoGridMinCellWidth.roundToPx() }
     private val videoGridGapPx = with(density) { WideVideoGridGap.roundToPx() }
-    private val categoryMinCellPx = with(density) { WideCategoryGridMinCellWidth.roundToPx() }
-    private val sectionGridMinCellPx = with(density) { SectionGridMinCellWidth.roundToPx() }
+    private val tileGridGapPx = with(density) { TileGridGap.roundToPx() }
     private val sectionGridGapPx = with(density) { SectionGridGap.roundToPx() }
-    private val trackGridTwoColPx = with(density) { TrackGridTwoColBreakpoint.roundToPx() }
-    private val trackGridThreeColPx = with(density) { TrackGridThreeColBreakpoint.roundToPx() }
     private val gridOuterPadPx = with(density) { (FeedCardHorizontalPadding * 2 + 24.dp).roundToPx() }
     private val sectionGridOuterPadPx = with(density) { (FeedCardHorizontalPadding * 2 + 16.dp).roundToPx() }
     private var lastViewportWidthPx: Int = initialViewportWidthPx
     private var transitionTargetWidthPx: Int = 0
 
     /** Responsive column counts updated only at discrete width breakpoints (zero snapshot writes per pixel). */
+    var isWideDesktopWidth: Boolean by mutableStateOf(initialViewportWidthPx >= wideDesktopThresholdPx)
+        private set
+
     var useWideTrackTable: Boolean by mutableStateOf(initialViewportWidthPx >= wideTrackTableThresholdPx)
         private set
 
-    var mediaGridColumns: Int by mutableIntStateOf(computeMediaColumns(initialViewportWidthPx))
+    var squareGridColumns: Int by mutableIntStateOf(computeSquareColumns(initialViewportWidthPx))
         private set
 
-    var videoGridColumns: Int by mutableIntStateOf(computeVideoColumns(initialViewportWidthPx))
+    var tileGridColumns: Int by mutableIntStateOf(computeTileColumns(initialViewportWidthPx))
+        private set
+
+    var portraitGridColumns: Int by mutableIntStateOf(computePortraitColumns(initialViewportWidthPx))
+        private set
+
+    var wideGridColumns: Int by mutableIntStateOf(computeWideColumns(initialViewportWidthPx))
+        private set
+
+    var richGridColumns: Int by mutableIntStateOf(computeRichColumns(initialViewportWidthPx))
+        private set
+
+    var rowGridColumns: Int by mutableIntStateOf(computeRowColumns(initialViewportWidthPx))
         private set
 
     var categoryGridColumns: Int by mutableIntStateOf(computeCategoryColumns(initialViewportWidthPx))
         private set
 
-    var sectionGridColumns: Int by mutableIntStateOf(computeSectionColumns(initialViewportWidthPx))
+    var categoryWideTileGridColumns: Int by mutableIntStateOf(computeCategoryWideTileColumns(initialViewportWidthPx))
         private set
 
-    var shelfCategoryGridColumns: Int by mutableIntStateOf(computeShelfCategoryColumns(initialViewportWidthPx))
+    var categoryChipGridColumns: Int by mutableIntStateOf(computeCategoryChipColumns(initialViewportWidthPx))
         private set
 
-    var trackListGridColumns: Int by mutableIntStateOf(
-        computeTrackGridColumns(initialViewportWidthPx, trackGridTwoColPx, trackGridThreeColPx),
-    )
-        private set
+    fun gridColumnsFor(style: MediaCardStyle): Int = when (style) {
+        MediaCardStyle.Row -> rowGridColumns
+        MediaCardStyle.Square, MediaCardStyle.Auto -> squareGridColumns
+        MediaCardStyle.Tile -> tileGridColumns
+        MediaCardStyle.Portrait -> portraitGridColumns
+        MediaCardStyle.Wide -> wideGridColumns
+        MediaCardStyle.Rich -> richGridColumns
+    }
+
+    fun categoryGridColumnsFor(
+        style: CategoryStyle,
+        wide: Boolean = false,
+    ): Int = when {
+        style == CategoryStyle.Chip -> categoryChipGridColumns
+        wide -> categoryWideTileGridColumns
+        else -> categoryGridColumns
+    }
 
     /**
      * Locks grid column counts to [targetWidthPx] while a multi-pane transition is animating,
@@ -357,68 +399,119 @@ internal class FeedListLayoutContext(
         }
     }
 
-    private fun computeMediaColumns(width: Int): Int = computeResponsiveColumns(
+    private fun computeSquareColumns(width: Int): Int = computeResponsiveColumns(
         viewportWidthPx = width,
-        thresholdPx = wideMediaThresholdPx,
+        thresholdPx = 0,
         outerPadPx = gridOuterPadPx,
-        minCellPx = mediaMinCellPx,
+        minCellPx = squareMinCellPx,
         gapPx = mediaGridGapPx,
         maxColumns = 6,
+        minColumnsWhenActive = 2,
     )
 
-    private fun computeVideoColumns(width: Int): Int = computeResponsiveColumns(
+    private fun computeTileColumns(width: Int): Int = computeResponsiveColumns(
         viewportWidthPx = width,
-        thresholdPx = wideMediaThresholdPx,
+        thresholdPx = 0,
         outerPadPx = gridOuterPadPx,
-        minCellPx = videoMinCellPx,
-        gapPx = videoGridGapPx,
+        minCellPx = tileMinCellPx,
+        gapPx = tileGridGapPx,
+        maxColumns = 6,
+        minColumnsWhenActive = 3,
+    )
+
+    private fun computePortraitColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = 0,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = portraitMinCellPx,
+        gapPx = mediaGridGapPx,
         maxColumns = 5,
+        minColumnsWhenActive = 2,
+    )
+
+    private fun computeWideColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = 0,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = wideMinCellPx,
+        gapPx = videoGridGapPx,
+        maxColumns = 4,
+        minColumnsWhenActive = 1,
+    )
+
+    private fun computeRichColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = 0,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = richMinCellPx,
+        gapPx = videoGridGapPx,
+        maxColumns = 3,
+        minColumnsWhenActive = 1,
+    )
+
+    private fun computeRowColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = 0,
+        outerPadPx = sectionGridOuterPadPx,
+        minCellPx = rowMinCellPx,
+        gapPx = sectionGridGapPx,
+        maxColumns = 4,
+        minColumnsWhenActive = 2,
     )
 
     private fun computeCategoryColumns(width: Int): Int = computeResponsiveColumns(
         viewportWidthPx = width,
-        thresholdPx = wideMediaThresholdPx,
-        outerPadPx = gridOuterPadPx,
-        minCellPx = categoryMinCellPx,
-        gapPx = mediaGridGapPx,
-        maxColumns = 4,
-    )
-
-    private fun computeSectionColumns(width: Int): Int = computeResponsiveColumns(
-        viewportWidthPx = width,
-        thresholdPx = 0,
-        outerPadPx = sectionGridOuterPadPx,
-        minCellPx = sectionGridMinCellPx,
-        gapPx = sectionGridGapPx,
-        maxColumns = 4,
-        minColumnsWhenActive = 1,
-    )
-
-    private fun computeShelfCategoryColumns(width: Int): Int = computeResponsiveColumns(
-        viewportWidthPx = width,
         thresholdPx = 0,
         outerPadPx = gridOuterPadPx,
         minCellPx = categoryMinCellPx,
         gapPx = mediaGridGapPx,
         maxColumns = 5,
+        minColumnsWhenActive = 2,
+    )
+
+    private fun computeCategoryWideTileColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = 0,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = categoryWideTileMinCellPx,
+        gapPx = mediaGridGapPx,
+        maxColumns = 4,
         minColumnsWhenActive = 1,
     )
 
+    private fun computeCategoryChipColumns(width: Int): Int = computeResponsiveColumns(
+        viewportWidthPx = width,
+        thresholdPx = 0,
+        outerPadPx = gridOuterPadPx,
+        minCellPx = categoryChipMinCellPx,
+        gapPx = mediaGridGapPx,
+        maxColumns = 6,
+        minColumnsWhenActive = 2,
+    )
+
     private fun applyColumnsForWidth(width: Int) {
+        val nextWideDesktop = width >= wideDesktopThresholdPx
+        if (isWideDesktopWidth != nextWideDesktop) isWideDesktopWidth = nextWideDesktop
         val nextWideTrack = width >= wideTrackTableThresholdPx
         if (useWideTrackTable != nextWideTrack) useWideTrackTable = nextWideTrack
-        val nextMedia = computeMediaColumns(width)
-        if (mediaGridColumns != nextMedia) mediaGridColumns = nextMedia
-        val nextVideo = computeVideoColumns(width)
-        if (videoGridColumns != nextVideo) videoGridColumns = nextVideo
+        val nextSquare = computeSquareColumns(width)
+        if (squareGridColumns != nextSquare) squareGridColumns = nextSquare
+        val nextTile = computeTileColumns(width)
+        if (tileGridColumns != nextTile) tileGridColumns = nextTile
+        val nextPortrait = computePortraitColumns(width)
+        if (portraitGridColumns != nextPortrait) portraitGridColumns = nextPortrait
+        val nextWide = computeWideColumns(width)
+        if (wideGridColumns != nextWide) wideGridColumns = nextWide
+        val nextRich = computeRichColumns(width)
+        if (richGridColumns != nextRich) richGridColumns = nextRich
+        val nextRow = computeRowColumns(width)
+        if (rowGridColumns != nextRow) rowGridColumns = nextRow
         val nextCategory = computeCategoryColumns(width)
         if (categoryGridColumns != nextCategory) categoryGridColumns = nextCategory
-        val nextSectionGrid = computeSectionColumns(width)
-        if (sectionGridColumns != nextSectionGrid) sectionGridColumns = nextSectionGrid
-        val nextShelfCategory = computeShelfCategoryColumns(width)
-        if (shelfCategoryGridColumns != nextShelfCategory) shelfCategoryGridColumns = nextShelfCategory
-        val nextTrackGrid = computeTrackGridColumns(width, trackGridTwoColPx, trackGridThreeColPx)
-        if (trackListGridColumns != nextTrackGrid) trackListGridColumns = nextTrackGrid
+        val nextWideCategory = computeCategoryWideTileColumns(width)
+        if (categoryWideTileGridColumns != nextWideCategory) categoryWideTileGridColumns = nextWideCategory
+        val nextChip = computeCategoryChipColumns(width)
+        if (categoryChipGridColumns != nextChip) categoryChipGridColumns = nextChip
     }
 
     /** Modifier applied to the host `LazyColumn` to publish its viewport size outside measure. */
@@ -436,13 +529,17 @@ internal class FeedListLayoutContext(
 }
 
 private data class FeedLayoutConfigKey(
+    val isWideDesktopWidth: Boolean,
     val useWideTrackTable: Boolean,
-    val mediaGridColumns: Int,
-    val videoGridColumns: Int,
+    val squareGridColumns: Int,
+    val tileGridColumns: Int,
+    val portraitGridColumns: Int,
+    val wideGridColumns: Int,
+    val richGridColumns: Int,
+    val rowGridColumns: Int,
     val categoryGridColumns: Int,
-    val sectionGridColumns: Int,
-    val shelfCategoryGridColumns: Int,
-    val trackListGridColumns: Int,
+    val categoryWideTileGridColumns: Int,
+    val categoryChipGridColumns: Int,
 )
 
 @Composable
@@ -486,16 +583,6 @@ internal fun computeResponsiveColumns(
     if (viewportWidthPx < thresholdPx) return 1
     val inner = (viewportWidthPx - outerPadPx).coerceAtLeast(1)
     return ((inner + gapPx) / (minCellPx + gapPx)).coerceIn(minColumnsWhenActive, maxColumns)
-}
-
-internal fun computeTrackGridColumns(
-    viewportWidthPx: Int,
-    twoColPx: Int,
-    threeColPx: Int,
-): Int = when {
-    viewportWidthPx >= threeColPx -> 3
-    viewportWidthPx >= twoColPx -> 2
-    else -> 1
 }
 
 @Composable
@@ -1010,6 +1097,10 @@ internal fun EchoFeedListHost(
     SideEffect {
         layout.updateTransitionTargetWidth(transitionTargetWidthPx)
     }
+    KeepFeedAnchoredAtTopEffect(
+        listState = listState,
+        pullToRefreshState = pullToRefreshState,
+    )
 
     EchoPullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -1039,5 +1130,64 @@ internal fun EchoFeedListHost(
                     .padding(vertical = 4.dp),
             )
         }
+    }
+}
+
+private data class FeedTopAnchorSnapshot(
+    val firstVisibleIndex: Int,
+    val firstVisibleOffset: Int,
+    val firstVisibleKey: Any?,
+    val isScrolling: Boolean,
+    val inlineSlotActive: Boolean,
+)
+
+/**
+ * Keeps a `LazyColumn` resting at `(0, 0)` anchored to index `0` when new leading items (such as
+ * tabs, feed buttons, stale-cache banners, or revalidated top shelves) are prepended above the
+ * previously anchored first item key.
+ */
+@Composable
+private fun KeepFeedAnchoredAtTopEffect(
+    listState: LazyListState,
+    pullToRefreshState: EchoPullToRefreshState,
+) {
+    LaunchedEffect(listState, pullToRefreshState) {
+        var wasAnchoredAtTop = false
+        var previousTopItemKey: Any? = null
+        snapshotFlow {
+            val index = listState.firstVisibleItemIndex
+            val offset = listState.firstVisibleItemScrollOffset
+            val key = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
+            FeedTopAnchorSnapshot(
+                firstVisibleIndex = index,
+                firstVisibleOffset = offset,
+                firstVisibleKey = key,
+                isScrolling = listState.isScrollInProgress,
+                inlineSlotActive = pullToRefreshState.isInlineSlotActive,
+            )
+        }
+            .distinctUntilChanged()
+            .collect { snap ->
+                if (snap.inlineSlotActive) return@collect
+                val prependedAboveTopAnchor = wasAnchoredAtTop &&
+                    !snap.isScrolling &&
+                    snap.firstVisibleIndex > 0 &&
+                    snap.firstVisibleOffset == 0 &&
+                    previousTopItemKey != null &&
+                    snap.firstVisibleKey == previousTopItemKey
+                if (prependedAboveTopAnchor) {
+                    listState.requestScrollToItem(0, 0)
+                    return@collect
+                }
+                if (snap.firstVisibleIndex == 0 && snap.firstVisibleOffset == 0) {
+                    wasAnchoredAtTop = true
+                    if (snap.firstVisibleKey != null) {
+                        previousTopItemKey = snap.firstVisibleKey
+                    }
+                } else {
+                    wasAnchoredAtTop = false
+                    previousTopItemKey = null
+                }
+            }
     }
 }

@@ -15,6 +15,8 @@ internal expect fun inflateRawDeflatePlatform(
     maxBytes: Long,
 ): ByteArray
 
+internal expect fun deflateZlibPlatform(data: ByteArray): ByteArray
+
 internal interface PlatformSocketDriver : NanoWasmSocketHandler, AutoCloseable
 
 internal expect fun createPlatformSocketDriver(): PlatformSocketDriver

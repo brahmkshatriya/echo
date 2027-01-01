@@ -12,6 +12,7 @@ import dev.brahmkshatriya.echo.manifest.EchoRuntimeKind
 import dev.brahmkshatriya.echo.manifest.canonicalizeLinkRules
 import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.CliCommandSpec
 import dev.brahmkshatriya.echo.models.CustomActionSpec
@@ -89,6 +90,7 @@ data class CachedWasmHandshakeMetadata(
     val customActions: List<CustomActionSpec>,
     val trackerScope: TrackerScope? = null,
     val trackerProgressIntervalMs: Long? = null,
+    val backgroundScope: BackgroundScope? = null,
     val playerEngineDescriptor: EchoPlayerEngineDescriptor? = null,
     val cliCommands: List<CliCommandSpec> = emptyList(),
     val hasSettingChangeListeners: Boolean = false,

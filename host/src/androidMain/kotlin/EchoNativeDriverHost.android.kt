@@ -5,6 +5,7 @@ package dev.brahmkshatriya.echo.host
 import android.content.Context
 import android.os.Build
 import android.view.Surface
+import android.view.TextureView
 import dalvik.system.DexClassLoader
 import dev.brahmkshatriya.echo.manifest.EchoDriverArtifact
 import dev.brahmkshatriya.echo.manifest.EchoDriverKind
@@ -159,7 +160,7 @@ private class InProcessAndroidDriverHost(
         driverDeckId: String,
         surface: Any?,
         scale: String,
-    ): Boolean = !closed && driver.attachVideoSurface(driverDeckId, surface as? Surface, scale)
+    ): Boolean = !closed && attachAndroidDriverVideoSurface(driver, driverDeckId, surface, scale)
 
     override suspend fun closeAsync() {
         if (closed) return
@@ -272,7 +273,7 @@ internal class AndroidDexDriverHost(
         scale: String,
     ): Boolean {
         val driver = synchronized(stateLock) { if (closed) null else instance } ?: return false
-        return driver.attachVideoSurface(driverDeckId, surface as? Surface, scale)
+        return attachAndroidDriverVideoSurface(driver, driverDeckId, surface, scale)
     }
 
     override suspend fun closeAsync() {
@@ -651,6 +652,30 @@ private class AndroidDeckPushHub {
             decoded
         }
     }
+}
+
+private fun attachAndroidDriverVideoSurface(
+    driver: EchoAndroidDriver,
+    driverDeckId: String,
+    surface: Any?,
+    scale: String,
+): Boolean {
+    if (surface is TextureView) {
+        return try {
+            driver.attachVideoTextureView(driverDeckId, surface, scale)
+        } catch (_: LinkageError) {
+            false
+        }
+    }
+    if (surface == null) {
+        val detachedTexture = try {
+            driver.attachVideoTextureView(driverDeckId, null, scale)
+        } catch (_: LinkageError) {
+            false
+        }
+        return detachedTexture || driver.attachVideoSurface(driverDeckId, null, scale)
+    }
+    return driver.attachVideoSurface(driverDeckId, surface as? Surface, scale)
 }
 
 // DesktopProcess helpers (unused on Android, required by socketMain expect declarations).

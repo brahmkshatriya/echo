@@ -3,20 +3,26 @@
 package dev.brahmkshatriya.echo.extensions.kmplayer.driver
 
 import android.content.Context
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
+import android.view.TextureView
+import android.view.View
 import androidx.annotation.OptIn as AndroidOptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -49,6 +55,7 @@ public class KmPlayerAndroidDriver : EchoAndroidDriver {
     private var deckUpdateListener: EchoAndroidDeckUpdateListener? = null
 
     private val playersByDeckId = ConcurrentHashMap<String, KMPlayer>()
+    private val textureBindings = ConcurrentHashMap<String, TextureViewBinding>()
 
     private val engine = KmPlayerDriverEngine(
         platformName = "android",
@@ -61,7 +68,10 @@ public class KmPlayerAndroidDriver : EchoAndroidDriver {
         customLoadHandler = ::loadWithAndroidMedia3,
         supportsVideoOutput = true,
         onDeckCreated = { id, player -> playersByDeckId[id] = player },
-        onDeckClosed = { id -> playersByDeckId.remove(id) },
+        onDeckClosed = { id ->
+            playersByDeckId.remove(id)
+            textureBindings.remove(id)?.detach(clearExoView = false)
+        },
         onDeckUpdate = ::publishDeckUpdate,
     )
 
@@ -77,23 +87,48 @@ public class KmPlayerAndroidDriver : EchoAndroidDriver {
     override fun attachVideoSurface(deckId: String, surface: Surface?, scale: String): Boolean {
         val player = playersByDeckId[deckId] ?: return false
         val exo = player.exoPlayer ?: return false
+        if (surface != null) {
+            textureBindings.remove(deckId)?.detach(clearExoView = true)
+        }
         val scalingMode = when (scale.lowercase()) {
             "crop" -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
             else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
         }
-        val looper = exo.applicationLooper
-        val apply = {
+        runOnLooper(exo.applicationLooper) {
             try {
                 exo.videoScalingMode = scalingMode
                 exo.setVideoSurface(surface)
             } catch (_: Throwable) {
             }
         }
-        if (Looper.myLooper() == looper) {
-            apply()
-        } else {
-            Handler(looper).post(apply)
+        return true
+    }
+
+    override fun attachVideoTextureView(
+        deckId: String,
+        textureView: TextureView?,
+        scale: String,
+    ): Boolean {
+        if (textureView == null) {
+            val previous = textureBindings.remove(deckId) ?: return false
+            previous.detach(clearExoView = true)
+            return true
         }
+        val player = playersByDeckId[deckId] ?: return false
+        val exo = player.exoPlayer ?: return false
+        val existing = textureBindings[deckId]
+        if (existing != null && existing.view === textureView) {
+            existing.updateScale(scale)
+            return true
+        }
+        existing?.detach(clearExoView = true)
+        val binding = TextureViewBinding(
+            view = textureView,
+            exo = exo,
+            scale = scale,
+        )
+        textureBindings[deckId] = binding
+        binding.attach()
         return true
     }
 
@@ -104,6 +139,11 @@ public class KmPlayerAndroidDriver : EchoAndroidDriver {
 
     override fun close() {
         deckUpdateListener = null
+        val activeBindings = textureBindings.values.toList()
+        textureBindings.clear()
+        for (binding in activeBindings) {
+            binding.detach(clearExoView = false)
+        }
         runBlocking { engine.closeAll() }
         playersByDeckId.clear()
     }
@@ -263,4 +303,197 @@ private class HttpMethodOverrideDataSource(
     override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
 
     override fun close() = delegate.close()
+}
+
+private fun runOnLooper(looper: Looper, block: () -> Unit) {
+    if (Looper.myLooper() == looper) {
+        block()
+    } else {
+        Handler(looper).post(block)
+    }
+}
+
+@AndroidOptIn(UnstableApi::class)
+private class TextureViewBinding(
+    val view: TextureView,
+    val exo: ExoPlayer,
+    @Volatile
+    private var scale: String,
+) {
+    private val mainLooper = Looper.getMainLooper()
+
+    @Volatile
+    private var detached = false
+
+    @Volatile
+    private var videoWidth = 0
+
+    @Volatile
+    private var videoHeight = 0
+
+    @Volatile
+    private var pixelWidthHeightRatio = 1f
+
+    private val layoutListener = View.OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+        if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT) || videoWidth > 0) {
+            applyTransformOnMain()
+        }
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            updateVideoSize(videoSize)
+        }
+
+        override fun onRenderedFirstFrame() {
+            val current = exo.videoSize
+            if (current.width > 0 && current.height > 0) {
+                updateVideoSize(current)
+            } else {
+                revealViewOnMain()
+            }
+        }
+    }
+
+    fun attach() {
+        runOnLooper(mainLooper) {
+            if (!detached) {
+                view.addOnLayoutChangeListener(layoutListener)
+            }
+        }
+        runOnLooper(exo.applicationLooper) {
+            if (detached) return@runOnLooper
+            try {
+                // TextureView applies its own aspect-preserving matrix; disable MediaCodec cropping.
+                exo.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                exo.addListener(playerListener)
+                exo.setVideoTextureView(view)
+                val current = exo.videoSize
+                if (current.width > 0 && current.height > 0) {
+                    updateVideoSize(current)
+                } else {
+                    hideUntilSizedOnMain()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun updateScale(newScale: String) {
+        scale = newScale
+        applyTransformOnMain()
+    }
+
+    fun detach(clearExoView: Boolean) {
+        if (detached) return
+        detached = true
+        runOnLooper(exo.applicationLooper) {
+            try {
+                exo.removeListener(playerListener)
+                if (clearExoView) {
+                    exo.clearVideoTextureView(view)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        runOnLooper(mainLooper) {
+            view.removeOnLayoutChangeListener(layoutListener)
+            view.setTransform(null)
+            view.alpha = 1f
+        }
+    }
+
+    fun updateVideoSize(videoSize: VideoSize) {
+        if (detached || videoSize.width <= 0 || videoSize.height <= 0) return
+        videoWidth = videoSize.width
+        videoHeight = videoSize.height
+        pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio
+            .takeIf { it > 0f && it.isFinite() } ?: 1f
+        applyTransformOnMain()
+    }
+
+    private fun hideUntilSizedOnMain() {
+        runOnLooper(mainLooper) {
+            if (!detached && videoWidth <= 0) {
+                view.alpha = 0f
+            }
+        }
+    }
+
+    fun revealViewOnMain() {
+        runOnLooper(mainLooper) {
+            if (!detached && view.alpha < 1f) {
+                view.alpha = 1f
+            }
+        }
+    }
+
+    private fun applyTransformOnMain() {
+        runOnLooper(mainLooper) {
+            if (detached) return@runOnLooper
+            val vw = view.width
+            val vh = view.height
+            val w = videoWidth
+            val h = videoHeight
+            if (vw <= 0 || vh <= 0 || w <= 0 || h <= 0) return@runOnLooper
+            view.setTransform(
+                computeTextureViewMatrix(
+                    viewWidth = vw,
+                    viewHeight = vh,
+                    videoWidth = w,
+                    videoHeight = h,
+                    pixelWidthHeightRatio = pixelWidthHeightRatio,
+                    scale = scale,
+                ),
+            )
+            view.invalidate()
+            if (view.alpha < 1f) {
+                view.alpha = 1f
+            }
+        }
+    }
+}
+
+internal fun computeTextureViewMatrix(
+    viewWidth: Int,
+    viewHeight: Int,
+    videoWidth: Int,
+    videoHeight: Int,
+    pixelWidthHeightRatio: Float,
+    scale: String,
+): Matrix {
+    val vw = viewWidth.toFloat()
+    val vh = viewHeight.toFloat()
+    val effectiveVideoWidth = videoWidth.toFloat() * pixelWidthHeightRatio
+    val videoAspect = effectiveVideoWidth / videoHeight.toFloat()
+    val viewAspect = vw / vh
+    val scaleX: Float
+    val scaleY: Float
+    when (scale.lowercase()) {
+        "fill" -> {
+            scaleX = 1f
+            scaleY = 1f
+        }
+        "crop" -> {
+            if (videoAspect > viewAspect) {
+                scaleX = videoAspect / viewAspect
+                scaleY = 1f
+            } else {
+                scaleX = 1f
+                scaleY = viewAspect / videoAspect
+            }
+        }
+        else -> {
+            if (videoAspect > viewAspect) {
+                scaleX = 1f
+                scaleY = viewAspect / videoAspect
+            } else {
+                scaleX = videoAspect / viewAspect
+                scaleY = 1f
+            }
+        }
+    }
+    return Matrix().apply {
+        setScale(scaleX, scaleY, vw * 0.5f, vh * 0.5f)
+    }
 }

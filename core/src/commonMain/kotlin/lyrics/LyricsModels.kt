@@ -68,6 +68,14 @@ fun formatLyricsAttribution(source: String?, extensionName: String): String {
     return "$cleanSource • $cleanExtension"
 }
 
+@Immutable
+data class LyricsSearchHistoryItem(
+    val query: String,
+    val extensionId: String? = null,
+    val extensionName: String? = null,
+    val lastUsedAtMs: Long = 0L,
+)
+
 data class LyricsSelectionItem(
     val title: String,
     val subtitle: String,

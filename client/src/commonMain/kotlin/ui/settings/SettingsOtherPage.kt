@@ -375,7 +375,9 @@ private fun LazyListScope.settingsOtherStorageGroup(
     } else {
         "$totalCached items · ${formatStorageSize(feedCacheStats.totalBytes)}"
     }
-    val totalLyricsCached = lyricsCacheStats.entryCount + lyricsCacheStats.selectionCount
+    val totalLyricsCached = lyricsCacheStats.entryCount +
+        lyricsCacheStats.selectionCount +
+        lyricsCacheStats.historyCount
     val lyricsCacheSubtitle = if (totalLyricsCached == 0L) {
         "Empty"
     } else {

@@ -416,6 +416,97 @@ internal fun allowsReverseForSort(sort: FeedSort, sortId: String?): Boolean = wh
     }
 }
 
+private val LOCAL_MEDIA_TYPE_IDS: Set<String> = setOf("track", "album", "artist", "playlist", "radio")
+private val LOCAL_CONTENT_FILTER_IDS: Set<String> = setOf("explicit", "clean")
+
+internal fun isSameFilterSortSelection(
+    a: FeedFilterSortSelection,
+    b: FeedFilterSortSelection,
+): Boolean = a.sortId == b.sortId &&
+    a.isReversed == b.isReversed &&
+    normalizedFilterMap(a.filters) == normalizedFilterMap(b.filters) &&
+    normalizedFilterMap(a.excludedFilters) == normalizedFilterMap(b.excludedFilters)
+
+internal fun sanitizeFilterSortSelection(
+    selection: FeedFilterSortSelection,
+    buttons: FeedButtons,
+    defaults: FeedFilterSortSelection,
+): FeedFilterSortSelection {
+    val sortId = when (val sort = buttons.sort) {
+        FeedSort.Disabled -> null
+        FeedSort.Local -> selection.sortId?.takeIf { id ->
+            LocalFeedSortOption.entries.any { it.name == id }
+        }
+        is FeedSort.Custom -> when {
+            selection.sortId == null -> null
+            sort.options.any { it.id == selection.sortId } -> selection.sortId
+            else -> defaults.sortId
+        }
+    }
+    val isReversed = selection.isReversed && allowsReverseForSort(buttons.sort, sortId)
+    val [filters, excludedFilters] = when (val filter = buttons.filter) {
+        FeedFilter.Disabled -> emptyMap<String, List<String>>() to emptyMap()
+        FeedFilter.Local -> sanitizeLocalFilters(selection.filters, selection.excludedFilters)
+        is FeedFilter.Custom -> sanitizeCustomFilters(
+            filter = filter,
+            selected = selection.filters,
+            excluded = selection.excludedFilters,
+            defaults = defaults,
+        )
+    }
+    return FeedFilterSortSelection(
+        sortId = sortId,
+        isReversed = isReversed,
+        filters = normalizedFilterMap(filters),
+        excludedFilters = normalizedFilterMap(excludedFilters),
+    )
+}
+
+private fun sanitizeLocalFilters(
+    selected: Map<String, List<String>>,
+    excluded: Map<String, List<String>>,
+): Pair<Map<String, List<String>>, Map<String, List<String>>> {
+    val nextIncluded = linkedMapOf<String, List<String>>()
+    val nextExcluded = linkedMapOf<String, List<String>>()
+    val incTypes = selected[LOCAL_FILTER_TYPE_ID].orEmpty().filter { it in LOCAL_MEDIA_TYPE_IDS }.distinct()
+    if (incTypes.isNotEmpty()) nextIncluded[LOCAL_FILTER_TYPE_ID] = incTypes
+    val excTypes = excluded[LOCAL_FILTER_TYPE_ID].orEmpty()
+        .filter { it in LOCAL_MEDIA_TYPE_IDS && it !in incTypes }
+        .distinct()
+    if (excTypes.isNotEmpty()) nextExcluded[LOCAL_FILTER_TYPE_ID] = excTypes
+    val content = selected[LOCAL_FILTER_CONTENT_ID].orEmpty().firstOrNull { it in LOCAL_CONTENT_FILTER_IDS }
+    if (content != null) nextIncluded[LOCAL_FILTER_CONTENT_ID] = listOf(content)
+    if (selected[LOCAL_FILTER_PLAYABLE_ID]?.contains(FeedQuery.TOGGLE_TRUE) == true) {
+        nextIncluded[LOCAL_FILTER_PLAYABLE_ID] = listOf(FeedQuery.TOGGLE_TRUE)
+    }
+    return nextIncluded to nextExcluded
+}
+
+private fun sanitizeCustomFilters(
+    filter: FeedFilter.Custom,
+    selected: Map<String, List<String>>,
+    excluded: Map<String, List<String>>,
+    defaults: FeedFilterSortSelection,
+): Pair<Map<String, List<String>>, Map<String, List<String>>> {
+    val nextIncluded = linkedMapOf<String, List<String>>()
+    val nextExcluded = linkedMapOf<String, List<String>>()
+    for (group in filter.groups) {
+        val keptInc = keepValidOptionIds(group, selected[group.id].orEmpty())
+        val finalInc = if (keptInc.isEmpty() && group is FeedFilterGroup.Single && group.required) {
+            defaults.filters[group.id].orEmpty()
+        } else {
+            keptInc
+        }
+        if (finalInc.isNotEmpty()) nextIncluded[group.id] = finalInc
+        if (group is FeedFilterGroup.Multi && group.supportsExclude) {
+            val keptExc = keepValidOptionIds(group, excluded[group.id].orEmpty())
+                .filterNot { it in finalInc }
+            if (keptExc.isNotEmpty()) nextExcluded[group.id] = keptExc
+        }
+    }
+    return nextIncluded to nextExcluded
+}
+
 internal fun normalizedFilterMap(raw: Map<String, List<String>>): Map<String, List<String>> =
     raw.mapNotNull { [key, values] ->
         val clean = values.distinct()
@@ -426,9 +517,11 @@ private fun flattenMediaItems(items: List<FeedItem>): List<MediaItem> = buildLis
     for (entry in items) {
         when (entry) {
             is FeedItem.Media -> add(entry.item)
-            is FeedItem.TrackList -> addAll(entry.tracks)
-            is FeedItem.Section -> addAll(entry.items)
-            is FeedItem.Categories,
+            is FeedItem.Section -> {
+                for (card in entry.items) {
+                    if (card is FeedItem.Media) add(card.item)
+                }
+            }
             is FeedItem.Category,
             is FeedItem.Header,
             is FeedItem.Custom,
@@ -440,9 +533,7 @@ private fun flattenMediaItems(items: List<FeedItem>): List<MediaItem> = buildLis
 internal fun countFlattenedMedia(items: List<FeedItem>): Int =
     items.sumOf { entry ->
         when (entry) {
-            is FeedItem.TrackList -> entry.tracks.size
             is FeedItem.Section -> entry.items.size
-            is FeedItem.Categories -> entry.categories.size
             is FeedItem.Media,
             is FeedItem.Category,
             is FeedItem.Header,

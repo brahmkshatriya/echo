@@ -5,6 +5,7 @@ import dev.brahmkshatriya.echo.dsl.EchoCliSession
 import dev.brahmkshatriya.echo.dsl.EchoEventEmitter
 import dev.brahmkshatriya.echo.dsl.EchoFiles
 import dev.brahmkshatriya.echo.dsl.EchoHostServices
+import dev.brahmkshatriya.echo.dsl.EchoImageProcessor
 import dev.brahmkshatriya.echo.dsl.EchoLogger
 import dev.brahmkshatriya.echo.dsl.EchoMessages
 import dev.brahmkshatriya.echo.dsl.EchoNativeDriver
@@ -15,14 +16,17 @@ import dev.brahmkshatriya.echo.dsl.EchoWebView
 import dev.brahmkshatriya.echo.dsl.ExtensionDefinition
 import dev.brahmkshatriya.echo.dsl.NonInteractiveEchoCliSession
 import dev.brahmkshatriya.echo.dsl.UnsupportedEchoFiles
+import dev.brahmkshatriya.echo.dsl.UnsupportedEchoImageProcessor
 import dev.brahmkshatriya.echo.dsl.UnsupportedEchoNativeDriver
 import dev.brahmkshatriya.echo.manifest.EchoCrossExtensionPermission
 import dev.brahmkshatriya.echo.manifest.EchoExtensionPermissions
 import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.AuthResult
 import dev.brahmkshatriya.echo.models.EchoError
+import dev.brahmkshatriya.echo.models.EncodedImage
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.ExtensionInfo
+import dev.brahmkshatriya.echo.models.ImageEncodeOptions
 import dev.brahmkshatriya.echo.models.NetworkState
 import dev.brahmkshatriya.echo.models.PlatformKind
 import dev.brahmkshatriya.echo.models.RuntimeTier
@@ -192,6 +196,7 @@ public class EchoTestConfig internal constructor() {
     internal var customCliSession: EchoCliSession? = null
     internal var customDriver: EchoNativeDriver? = null
     internal var customFiles: EchoFiles? = null
+    internal var customImageProcessor: EchoImageProcessor? = null
     internal val siblings = mutableListOf<SiblingExtensionRegistration>()
 
     /**
@@ -370,6 +375,23 @@ public class EchoTestConfig internal constructor() {
     /** Configures a custom [EchoFiles] implementation for testing local file extensions. */
     public fun files(service: EchoFiles) {
         customFiles = service
+    }
+
+    /** Configures a custom [EchoImageProcessor] implementation for testing image re-encoding. */
+    public fun imageProcessor(processor: EchoImageProcessor) {
+        customImageProcessor = processor
+    }
+
+    /** Configures an [EchoImageProcessor] handler lambda for testing image re-encoding calls. */
+    public fun imageProcessor(
+        handler: suspend (bytes: ByteArray, options: ImageEncodeOptions) -> EncodedImage,
+    ) {
+        customImageProcessor = object : EchoImageProcessor {
+            override suspend fun reencode(
+                bytes: ByteArray,
+                options: ImageEncodeOptions,
+            ): EncodedImage = handler(bytes, options)
+        }
     }
 
     /**
@@ -700,6 +722,7 @@ public class EchoTestRuntime internal constructor(
                     driver = driverService,
                     cliSession = cfg.customCliSession ?: NonInteractiveEchoCliSession,
                     files = filesService,
+                    imageProcessor = cfg.customImageProcessor ?: UnsupportedEchoImageProcessor,
                 )
 
                 val instance = definition.instantiate(services)

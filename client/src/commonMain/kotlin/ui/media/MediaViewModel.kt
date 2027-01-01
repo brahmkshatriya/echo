@@ -43,9 +43,11 @@ import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
+import dev.brahmkshatriya.echo.models.SectionLayout
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.extractTracks
+import dev.brahmkshatriya.echo.models.toSection
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -512,6 +514,7 @@ internal class MediaViewModel(
 
     private fun mediaCacheBinding(scope: FeedCacheScope, feedId: String): FeedCacheBinding = FeedCacheBinding(
         repository = extensionComponent.database.feedCache,
+        preferences = extensionComponent.database.feedPreferences,
         key = FeedCacheKey.of(
             extensionId = extensionId,
             accountId = extensionComponent.get(extensionId)?.activeAccountId,
@@ -762,12 +765,11 @@ internal fun buildTrackContextFeedItems(track: Track): List<FeedItem> = buildLis
     }
     if (track.artists.isNotEmpty()) {
         add(
-            FeedItem.Section(
+            track.artists.toSection(
                 id = "track-artists",
                 title = if (track.artists.size == 1) "Artist" else "Artists",
-                layout = FeedItem.Layout.Horizontal,
-                items = track.artists,
-            )
+                layout = SectionLayout.Horizontal(),
+            ),
         )
     }
 }

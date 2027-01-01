@@ -11,9 +11,11 @@ import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
+import dev.brahmkshatriya.echo.models.SectionLayout
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.asException
 import dev.brahmkshatriya.echo.models.toFeedPage
+import dev.brahmkshatriya.echo.models.toSection
 import kotlin.random.Random
 
 // ---- Media Detail Loaders ----
@@ -35,10 +37,10 @@ internal suspend fun OfflineExtensionBackend.trackRelatedPage(
     if (albumId != null) {
         val albumTracks = controller.database.loadAlbumTracks(albumId).filter { it.id != indexed.id }
         if (albumTracks.isNotEmpty()) {
-            items += FeedItem.TrackList(
+            items += controller.toEchoTracks(albumTracks.take(12)).toSection(
                 id = "track:more-album",
                 title = "More from ${indexed.albumTitle ?: "this album"}",
-                tracks = controller.toEchoTracks(albumTracks.take(12)),
+                layout = SectionLayout.Horizontal(rows = 3),
             )
         }
     }
@@ -48,10 +50,10 @@ internal suspend fun OfflineExtensionBackend.trackRelatedPage(
             .filter { t -> t.id != indexed.id && t.artists.any { it.id == primaryArtist.id } }
             .take(12)
         if (artistTracks.isNotEmpty()) {
-            items += FeedItem.TrackList(
+            items += controller.toEchoTracks(artistTracks).toSection(
                 id = "track:more-artist",
                 title = "More by ${primaryArtist.name}",
-                tracks = controller.toEchoTracks(artistTracks),
+                layout = SectionLayout.Horizontal(rows = 3),
                 more = FeedRef(
                     id = FEED_ARTIST_TRACKS,
                     title = "Songs by ${primaryArtist.name}",
@@ -88,10 +90,9 @@ internal suspend fun OfflineExtensionBackend.albumRelatedPage(
         .filter { a -> a.id != indexed.id && a.artists.any { it.id == primaryArtist.id } }
     if (otherAlbums.isEmpty()) return emptyList<FeedItem>().toFeedPage()
     return listOf(
-        FeedItem.Section(
+        controller.toEchoAlbums(otherAlbums).toSection(
             id = "album:more-by-artist",
             title = "More by ${primaryArtist.name}",
-            items = controller.toEchoAlbums(otherAlbums),
         ),
     ).toFeedPage()
 }
@@ -113,10 +114,10 @@ internal suspend fun OfflineExtensionBackend.artistFeedPage(
     }
     val items = mutableListOf<FeedItem>()
     if (artistTracks.isNotEmpty()) {
-        items += FeedItem.TrackList(
+        items += controller.toEchoTracks(artistTracks.take(15)).toSection(
             id = "artist:songs",
             title = "Songs",
-            tracks = controller.toEchoTracks(artistTracks.take(15)),
+            layout = SectionLayout.Horizontal(rows = 3),
             more = if (artistTracks.size > 15) {
                 FeedRef(
                     id = FEED_ARTIST_TRACKS,
@@ -129,10 +130,9 @@ internal suspend fun OfflineExtensionBackend.artistFeedPage(
         )
     }
     if (artistAlbums.isNotEmpty()) {
-        items += FeedItem.Section(
+        items += controller.toEchoAlbums(artistAlbums).toSection(
             id = "artist:albums",
             title = "Albums",
-            items = controller.toEchoAlbums(artistAlbums),
         )
     }
     return items.toFeedPage()
@@ -170,7 +170,7 @@ internal suspend fun OfflineExtensionBackend.playlistTracksPage(
 }
 
 internal suspend fun OfflineExtensionBackend.editablePlaylists(track: Track?): List<Pair<Playlist, Boolean>> {
-    val playlists = controller.database.listPlaylists()
+    val playlists = controller.database.listPlaylists().filterNot { it.isExternal }
     val neededIds = playlists.flatMapTo(hashSetOf()) { it.trackIds }
     val tracksById = controller.database.getTracksByIds(neededIds)
     return playlists.map { indexed ->
@@ -189,6 +189,7 @@ internal suspend fun OfflineExtensionBackend.deletePlaylist(playlist: Playlist) 
     if (playlist.id == LIKED_PLAYLIST_ID) {
         throw EchoError.NotSupported.asException("Liked Songs cannot be deleted")
     }
+    requireMutablePlaylist(playlist.id, action = "Deleting")
     controller.database.deletePlaylist(playlist.id)
 }
 
@@ -200,6 +201,7 @@ internal suspend fun OfflineExtensionBackend.editPlaylistMetadata(
     if (playlist.id == LIKED_PLAYLIST_ID) {
         throw EchoError.NotSupported.asException("Liked Songs cannot be renamed")
     }
+    requireMutablePlaylist(playlist.id, action = "Editing")
     controller.database.updatePlaylistMetadata(playlist.id, title, description)
 }
 
@@ -212,7 +214,8 @@ internal suspend fun OfflineExtensionBackend.addTracksToPlaylist(
         for (t in newTracks) controller.database.setTrackLiked(t.id, liked = true)
         return
     }
-    val existing = controller.database.getPlaylist(playlist.id)?.trackIds.orEmpty().toMutableList()
+    val target = requireMutablePlaylist(playlist.id, action = "Editing")
+    val existing = target?.trackIds.orEmpty().toMutableList()
     val insertAt = index.coerceIn(0, existing.size)
     existing.addAll(insertAt, newTracks.map { it.id })
     controller.database.replacePlaylistTracks(playlist.id, existing)
@@ -231,7 +234,8 @@ internal suspend fun OfflineExtensionBackend.removeTracksFromPlaylist(
         }
         return
     }
-    val rawIds = controller.database.getPlaylist(playlist.id)?.trackIds.orEmpty()
+    val target = requireMutablePlaylist(playlist.id, action = "Editing")
+    val rawIds = target?.trackIds.orEmpty()
     val liveTracksById = controller.database.getTracksByIds(rawIds)
     val existing = rawIds.filter { it in liveTracksById }
     val dropSet = indices.toSet()
@@ -245,13 +249,28 @@ internal suspend fun OfflineExtensionBackend.movePlaylistTrack(
     toIndex: Int,
 ) {
     if (playlist.id == LIKED_PLAYLIST_ID) return
-    val rawIds = controller.database.getPlaylist(playlist.id)?.trackIds.orEmpty()
+    val target = requireMutablePlaylist(playlist.id, action = "Editing")
+    val rawIds = target?.trackIds.orEmpty()
     val liveTracksById = controller.database.getTracksByIds(rawIds)
     val existing = rawIds.filterTo(mutableListOf()) { it in liveTracksById }
     if (fromIndex !in existing.indices || toIndex !in existing.indices) return
     val moved = existing.removeAt(fromIndex)
     existing.add(toIndex, moved)
     controller.database.replacePlaylistTracks(playlist.id, existing)
+}
+
+private suspend fun OfflineExtensionBackend.requireMutablePlaylist(
+    playlistId: String,
+    action: String,
+): IndexedPlaylist? {
+    val existing = controller.database.getPlaylist(playlistId)
+    val external = existing?.externalSource
+    if (external != null) {
+        throw EchoError.NotSupported.asException(
+            "$action external .${external.format} playlists is not supported yet",
+        )
+    }
+    return existing
 }
 
 private suspend fun OfflineExtensionBackend.resolvePlaylistTrackIds(playlistId: String): List<String> =

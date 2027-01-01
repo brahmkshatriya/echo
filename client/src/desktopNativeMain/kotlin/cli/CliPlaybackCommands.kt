@@ -652,10 +652,12 @@ internal fun extractPlayableMediaItems(feedItems: List<FeedItem>): List<MediaIte
     val out = mutableListOf<MediaItem>()
     for (item in feedItems) {
         when (item) {
-            is FeedItem.Section -> out.addAll(item.items)
+            is FeedItem.Section -> {
+                for (card in item.items) {
+                    if (card is FeedItem.Media) out.add(card.item)
+                }
+            }
             is FeedItem.Media -> out.add(item.item)
-            is FeedItem.TrackList -> out.addAll(item.tracks)
-            is FeedItem.Categories,
             is FeedItem.Category,
             is FeedItem.Header,
             is FeedItem.Custom,

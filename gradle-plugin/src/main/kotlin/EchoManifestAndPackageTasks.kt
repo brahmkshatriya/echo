@@ -438,14 +438,14 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
             ## Gradle DSL (Wasm)
             ```kotlin
             plugins {
-                id("dev.brahmkshatriya.echo.wasm")
+                id("dev.brahmkshatriya.echo.wasm") version "$${sdkVersion.get()}"
             }
 
             echoExtensionRepo {
                 packageId = "com.example.provider"
                 version = "1.0.0"
                 versionCode = 1
-                minEchoVersion = "0.0.1"
+                minEchoVersion = "0.1.0"
                 extension("my_ext") {
                     name = "My Extension"
                     permissions {
@@ -483,6 +483,68 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
             }
             ```
 
+            ## Conditional Settings Visibility (`visibleWhen`)
+            Every `SettingsScope` control (`switch`, `text`, `slider`, `choice`, `multiChoice`,
+            `extensionPicker`, `action`, `category`, `custom`, `page`) accepts `visibleWhen: SettingCondition?`,
+            or wrap multiple rows in `visibleWhen(condition) { ... }` without adding a category header.
+            Evaluated live on the host without waking hibernated Wasm extensions:
+            ```kotlin
+            val mode by settings.choice("proxy_mode", "Proxy", listOf(ChoiceOption("none", "None"), ChoiceOption("custom", "Custom")), default = "none")
+            settings.visibleWhen(mode.isEqualTo("custom")) {
+                val host by text("proxy_host", "Host")
+                val port by slider("proxy_port", "Port", range = 1..65535, default = 8080)
+                val auth by switch("proxy_auth", "Use Auth")
+                val pass by text("proxy_pass", "Password", secret = true, visibleWhen = auth.isTrue() and host.isNotBlank())
+                listOf(host, port, auth, pass)
+            }
+            ```
+
+            ## Unified Feed Sections, Cards & Categories
+            `FeedItem.Section` holds `List<FeedCard>` (`FeedItem.Media` and/or `FeedItem.Category`) with
+            `SectionLayout` (`Horizontal(rows = 1..4)`, `Grid`, `Vertical`), `MediaCardStyle` (`Auto`, `Row`,
+            `Square`, `Tile`, `Portrait`, `Wide`, `Rich`), `CategoryStyle` (`Auto`, `Chip`, `Tile`, `Card`,
+            `Poster`), `CardColor` (`None`, `Auto`, `Custom("#RRGGBB")`), and `CategoryImage` (`Start`,
+            `Angled`, `Cover`):
+            ```kotlin
+            val shelf = section("featured", "Featured") {
+                layout = SectionLayout.Horizontal(rows = 1)
+                numbered = false
+                card(album, loadTracks = true) // carded MediaList with lazy paged inline tracks
+                category(
+                    id = "chill",
+                    title = "Chill",
+                    image = CategoryImage.Cover("https://cdn.example/chill.jpg".toImageSource()),
+                    backgroundColor = CardColor.Auto,
+                    feed = FeedRef("mood:chill", "Chill"),
+                )
+            }
+            ```
+
+            ## Host-Backed Image Re-encoding (`imageProcessor`)
+            Always available without extra permissions (up to 16 MiB, 16,384 px per side, 33.5 MP; proportional
+            downscaling only):
+            ```kotlin
+            val thumb = imageProcessor.reencode(
+                bytes = rawBytes,
+                format = ImageFormat.Jpeg, // Jpeg, Png, or Webp
+                quality = 80,
+                maxWidth = 512,
+                maxHeight = 512,
+            )
+            val cover = thumb.toImageSource()
+            ```
+
+            ## Custom Player Backgrounds (`background`) & Tracker `isLoaded`
+            - Register `background { scope = BackgroundScope.OwnExtension /* or AllExtensions */; forTrack { track, extId -> ... }; load { bg -> ... } }`
+              returning `PlayerBackground` items with `BackgroundMedia.Video`, `BackgroundMedia.Image`, or
+              `BackgroundMedia.Shader(sksl)` (auto-bound uniforms: `uResolution`, `uTime`, `uBeat`, `uEnergy`,
+              `uTilt`, `uIsDark`, `uColorPrimary`/`Secondary`/`Tertiary`/`Surface`, `uArtwork`, `uArtworkSize`,
+              `uArtworkMix`). Configure default overlays via `showAbstractShapes` and `showKineticLyrics`
+              (also available on `StreamMedia.BackgroundVideo`).
+            - In `tracker { onTrackChanged / onPlayingChanged }`, `TrackPlaybackDetails.isLoaded` is `false`
+              while playback starts from partial metadata and flips to `true` once `tracks { load { ... } }`
+              completes.
+
             ## Date & Time (`kotlinx-datetime`)
             Wasm extensions have `kotlinx-datetime` (including IANA time zone data via `kotlinx-datetime-zoneinfo`)
             provided out of the box by the Echo host runtime:
@@ -510,8 +572,10 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
               (close in `onStop`). For proxied audio/video playback, pass `proxyUrl` on `StreamMedia.Http` / `toStreamMedia`.
 
             ## Ktor WebSockets, TCP & UDP
-            Wasm extensions link against Ktor (`ktor-client-wasi` with `WebSockets`, plus `ktor-network`)
-            provided by the Echo host runtime (no extra dependency required):
+            Wasm extensions link against Ktor (`ktor-client-wasi` with cooperative non-blocking `WebSockets`,
+            plus `ktor-network`) provided by the Echo host runtime (no extra dependency required). WebSocket
+            sessions run concurrently alongside HTTP calls without blocking the guest VM and are decoupled from
+            host HTTP timeouts:
             ```kotlin
             // WebSockets (requires permissions { webSocket("ws.example.com") })
             val wsClient = http.config { install(WebSockets) }
@@ -528,6 +592,8 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
             ## Parallel Workers, Hibernation & Runtime Limits
             - **Parallel workers:** Set `workers = 2..4` inside `extension { ... }` to let Echo run
               independent read/feed/search/image calls across multiple isolated Wasm VMs in parallel.
+              `resolveStream` prefers secondary workers so primary worker `0` stays responsive during
+              sustained `StreamMedia.Raw` reads, and setting writes broadcast asynchronously across siblings.
               Persist shared state via `storage`, `accounts`, or `settings` rather than mutable singletons.
             - **Idle hibernation:** Echo hibernates idle workers (45 s foreground, 8 s player, 5 s background)
               unless `backgroundEvents` is registered. Hibernation also closes any launched native driver
@@ -536,10 +602,14 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
               `onSelected` replays on wake while selected.
             - **Runtime ceilings:** 128 MiB linear memory per VM on native targets (64 MiB default on Web);
               45 s per-invocation CPU timeout (paused during host HTTP and streaming chunks, WebSocket/TCP/UDP,
-              WebView, native driver, `EchoFiles`, and interactive UI waits; `backgroundEvents` uses unbounded
-              wait between events); 3.5 s `onStop` timeout; 16 MiB CBOR frame limit for non-streaming RPC
-              payloads; 256 concurrent `SeekableByteStream` handles; 56 concurrent guest async host-call slots
-              (64 host HTTP slots on native and Web; excess calls queue cleanly).
+              WebView, native driver, `EchoFiles`, `EchoImageProcessor`, and interactive UI waits;
+              `backgroundEvents` uses unbounded wait between events); 3.5 s `onStop` timeout; 16 MiB CBOR
+              frame limit for non-streaming RPC payloads; 256 concurrent `SeekableByteStream` handles; 56
+              concurrent guest async host-call slots (64 host HTTP slots on native and Web; excess calls
+              queue cleanly).
+            - **Cross-extension IPC:** `extensions.get(id)` exposes read-only feed, media, radio, lyrics,
+              background, `shareUrl`, `resolveLink`, `loadImage`, and user-state check methods enforced by a
+              host allowlist (up to 3 hops, cycle-protected).
             - **Versioned runtimes (`runtimeId`):** Each `.ewasm` records `runtimeId` in `manifest.json`. Echo
               bundles the latest runtime, keeps previously used runtimes in local storage across app updates,
               and downloads older runtimes on demand via jsDelivr / GitHub (`brahmkshatriya/echo` `runtime` branch).
@@ -550,9 +620,10 @@ abstract class GenerateEchoDocsTask : DefaultTask() {
             - `desktopProcess(platform, executable, ...)`: executable speaking 4-byte length-prefixed CBOR over
               loopback TCP (`--port`, `--parent-pid`, and `ECHO_DRIVER_TOKEN` env var).
             - `androidDex(file = ..., entryClass = ...)`: R8-shrunk DEX `.jar` implementing
-              `dev.brahmkshatriya.echo.host.EchoAndroidDriver` (built with `registerEchoAndroidDriverDexTask`
-              for KMP Android or `com.android.library` modules; `.so` files in `extraFiles` are staged on the
-              native library search path).
+              `dev.brahmkshatriya.echo.host.EchoAndroidDriver` (optional `attachVideoTextureView` /
+              `attachVideoSurface`; built with `registerEchoAndroidDriverDexTask` for KMP Android or
+              `com.android.library` modules; `.so` files in `extraFiles` are staged on the native library
+              search path and `DexClassLoader` instances are cached across hibernation cycles).
             - `webJs(file = ...)`: ES module `.mjs` exporting `call(method, arg)` and optional `close()`
               (`extraFiles` are not staged on Web; return plain strings, JSON-serializable objects, or CBOR
               `Uint8Array` when preserving whole-number floats).

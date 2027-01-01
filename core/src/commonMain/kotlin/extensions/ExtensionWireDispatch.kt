@@ -7,6 +7,7 @@ import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.Chapter
 import dev.brahmkshatriya.echo.models.CliCommandInput
@@ -31,6 +32,7 @@ import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.Radio
@@ -234,6 +236,8 @@ private suspend fun dispatchHandleRequest(
     is EchoWireRequest.LyricsForTrack -> encodeWire(handle.lyricsForTrack(req.track, req.cursor).toWire())
     is EchoWireRequest.LyricsSearch -> encodeWire(handle.searchLyrics(req.query, req.cursor).toWire())
     is EchoWireRequest.LyricsLoad -> encodeWire(handle.loadLyrics(req.lyrics))
+    is EchoWireRequest.BackgroundsForTrack -> encodeWire(handle.backgroundsForTrack(req.track, req.extensionId))
+    is EchoWireRequest.BackgroundLoad -> encodeWire(handle.loadBackground(req.background))
     is EchoWireRequest.TrackerTrackChanged -> {
         handle.trackChanged(req.details)
         ByteArray(0)
@@ -318,6 +322,7 @@ class RemoteCoreExtensionHandle(
     override val needsMaterializedLocalCovers: Boolean,
     override val trackerScope: TrackerScope? = null,
     override val trackerProgressIntervalMs: Long? = null,
+    override val backgroundScope: BackgroundScope? = null,
     override val playerEngineDescriptor: EchoPlayerEngineDescriptor? = null,
     override val cliCommands: List<CliCommandSpec> = emptyList(),
     private val invokeWire: suspend (extensionId: String, requestBytes: ByteArray) -> ByteArray,
@@ -535,6 +540,12 @@ class RemoteCoreExtensionHandle(
 
     override suspend fun loadLyrics(lyrics: Lyrics): Lyrics =
         call(EchoWireRequest.LyricsLoad(lyrics)).decodeEnvelope()
+
+    override suspend fun backgroundsForTrack(track: Track, extensionId: String): List<PlayerBackground> =
+        call(EchoWireRequest.BackgroundsForTrack(track, extensionId)).decodeEnvelope()
+
+    override suspend fun loadBackground(background: PlayerBackground): PlayerBackground =
+        call(EchoWireRequest.BackgroundLoad(background)).decodeEnvelope()
 
     override suspend fun trackChanged(details: TrackPlaybackDetails?) =
         call(EchoWireRequest.TrackerTrackChanged(details)).decodeUnitEnvelope()

@@ -15,6 +15,7 @@ import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.CliCommandSpec
 import dev.brahmkshatriya.echo.models.CustomActionSpec
@@ -107,6 +108,7 @@ data class RemoteManagedExtensionState(
     val needsMaterializedLocalCovers: Boolean = false,
     val trackerScope: TrackerScope? = null,
     val trackerProgressIntervalMs: Long? = null,
+    val backgroundScope: BackgroundScope? = null,
     val playerEngineDescriptor: EchoPlayerEngineDescriptor? = null,
     val echoVersion: String = "0.0.1",
     val platformKind: PlatformKind = PlatformKind.Linux,

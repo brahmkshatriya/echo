@@ -22,8 +22,10 @@ import dev.brahmkshatriya.echo.models.extractTracks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val MAX_TRANSFORM_PAGES = 20
@@ -65,6 +67,7 @@ internal class FeedController(
     private var transformJob: Job? = null
     private var queryJob: Job? = null
     private var searchDebounceJob: Job? = null
+    private var persistPrefsJob: Job? = null
 
     fun preloadFromCache(
         defaultButtons: FeedButtons,
@@ -101,6 +104,10 @@ internal class FeedController(
             if (gen != generation) return@launch
             val tabs = cachedPage.tabs ?: cachedTabs?.tabs.orEmpty()
             val chosenTab = tabs.firstOrNull { it.id == targetTabId } ?: tabs.firstOrNull()
+            val resolvedTabId = chosenTab?.id?.takeIf { id -> tabs.any { it.id == id } }
+                ?: tabs.firstOrNull()?.id
+            val persisted = readPersistedFilterSort(cache, resolvedTabId)
+            if (gen != generation) return@launch
             val isFresh = !cache.revalidateIfFresh && cachedPage.isFresh(cache.key.scope)
             applyCachedSnapshot(
                 defaultButtons = defaultButtons,
@@ -108,6 +115,8 @@ internal class FeedController(
                 chosenTab = chosenTab,
                 snapshot = cachedPage,
                 isRevalidating = !isFresh,
+                persistedSelection = persisted,
+                runCustomQuery = false,
             )
         }
     }
@@ -442,6 +451,8 @@ internal class FeedController(
             filters = normalizedFilterMap(selection.filters),
             excludedFilters = normalizedFilterMap(selection.excludedFilters),
         )
+        val defaults = baseSnapshot?.defaultSelection ?: state.defaultSelection
+        persistFilterSortSelection(cleaned, defaults)
         val next = state.copy(
             sortId = cleaned.sortId,
             isReversed = cleaned.isReversed,
@@ -450,6 +461,35 @@ internal class FeedController(
         )
         state = next
         syncCustomOrLocalQuery(next, overrideFeed = overrideFeed)
+    }
+
+    private fun persistFilterSortSelection(
+        selection: FeedFilterSortSelection,
+        defaults: FeedFilterSortSelection,
+    ) {
+        val activeCache = cacheBinding ?: return
+        val tabId = baseSnapshot?.tabId ?: state.selectedTabId
+        val previous = persistPrefsJob
+        val matchesDefault = isSameFilterSortSelection(selection, defaults)
+        persistPrefsJob = scope.launch {
+            withContext(NonCancellable) {
+                previous?.join()
+                if (matchesDefault) {
+                    activeCache.clearFilterSortSafe(tabId)
+                } else {
+                    activeCache.saveFilterSortSafe(tabId, selection)
+                }
+            }
+        }
+    }
+
+    private suspend fun readPersistedFilterSort(
+        activeCache: FeedCacheBinding?,
+        tabId: String?,
+    ): FeedFilterSortSelection? {
+        if (activeCache == null) return null
+        persistPrefsJob?.join()
+        return activeCache.readFilterSortSafe(tabId)
     }
 
     fun clearSortOption() = applySelectionUpdate(computeClearedSortSelection(state))
@@ -707,6 +747,12 @@ internal class FeedController(
         }
         val tabs = cachedPage.tabs ?: cachedTabs?.tabs.orEmpty()
         val chosenTab = tabs.firstOrNull { it.id == targetTabId } ?: tabs.firstOrNull()
+        val resolvedTabId = chosenTab?.id?.takeIf { id -> tabs.any { it.id == id } }
+            ?: tabs.firstOrNull()?.id
+        val persisted = readPersistedFilterSort(activeCache, resolvedTabId)
+        if (gen != generation) {
+            return CacheScratchOutcome(resolvedTabId ?: targetTabId, renderedCache = false, skipNetwork = true)
+        }
         val isFresh = !activeCache.revalidateIfFresh && cachedPage.isFresh(activeCache.key.scope)
         applyCachedSnapshot(
             defaultButtons = currentSource.defaultButtons,
@@ -714,9 +760,11 @@ internal class FeedController(
             chosenTab = chosenTab,
             snapshot = cachedPage,
             isRevalidating = !isFresh,
+            persistedSelection = persisted,
+            runCustomQuery = isFresh,
         )
         return CacheScratchOutcome(
-            resolvedTabId = chosenTab?.id ?: targetTabId,
+            resolvedTabId = resolvedTabId ?: targetTabId,
             renderedCache = true,
             skipNetwork = isFresh,
         )
@@ -740,14 +788,14 @@ internal class FeedController(
             }
             val page = currentSource.loadPage(chosenTab, cursor = null)
             if (gen != generation) return
+            val finalTabs = page.tabs ?: tabs
+            val resolvedTabId = chosenTab?.id?.takeIf { id -> finalTabs.any { it.id == id } }
+                ?: finalTabs.firstOrNull()?.id
+            val persisted = readPersistedFilterSort(activeCache, resolvedTabId)
+            if (gen != generation) return
             cachedPageCount = 1
-            applyInitialPage(currentSource, tabs, chosenTab, page)
-            if (activeCache != null) {
-                val finalTabs = page.tabs ?: tabs
-                val resolvedTabId = chosenTab?.id?.takeIf { id -> finalTabs.any { it.id == id } }
-                    ?: finalTabs.firstOrNull()?.id
-                activeCache.saveTabsAndPageAsync(scope, finalTabs, resolvedTabId, page)
-            }
+            applyInitialPage(currentSource, tabs, chosenTab, page, persistedSelection = persisted)
+            activeCache?.saveTabsAndPageAsync(scope, finalTabs, resolvedTabId, page)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -760,6 +808,8 @@ internal class FeedController(
         val activeCache = cacheBinding
         loadJob = scope.launch {
             var renderedCache = false
+            val persisted = readPersistedFilterSort(activeCache, tab.id)
+            if (gen != generation) return@launch
             if (activeCache != null) {
                 val cached = activeCache.readPageSafe(tab.id)
                 if (gen != generation) return@launch
@@ -771,6 +821,8 @@ internal class FeedController(
                         chosenTab = tab,
                         snapshot = cached,
                         isRevalidating = !isFresh,
+                        persistedSelection = persisted,
+                        runCustomQuery = isFresh,
                     )
                     renderedCache = true
                     if (isFresh) return@launch
@@ -779,8 +831,14 @@ internal class FeedController(
             try {
                 val page = currentSource.loadPage(tab, cursor = null)
                 if (gen != generation) return@launch
+                val refreshedPersisted = if (renderedCache) {
+                    persisted
+                } else {
+                    readPersistedFilterSort(activeCache, tab.id)
+                }
+                if (gen != generation) return@launch
                 cachedPageCount = 1
-                applyInitialPage(currentSource, state.tabs, tab, page)
+                applyInitialPage(currentSource, state.tabs, tab, page, persistedSelection = refreshedPersisted)
                 activeCache?.savePageAsync(scope, tab.id, page)
             } catch (e: CancellationException) {
                 throw e
@@ -819,6 +877,8 @@ internal class FeedController(
         chosenTab: Tab?,
         snapshot: CachedFeedSnapshot,
         isRevalidating: Boolean,
+        persistedSelection: FeedFilterSortSelection? = null,
+        runCustomQuery: Boolean = false,
     ) {
         cachedPageCount = snapshot.pageCount.coerceAtLeast(1)
         val recorded = recordBaseSnapshot(
@@ -831,15 +891,19 @@ internal class FeedController(
         )
         val restoredControls = pendingInitialControls
         pendingInitialControls = null
-        applyLocalTransforms(
-            buildAppliedPageState(
-                tabs = tabs,
-                snapshot = recorded,
-                isFromCache = true,
-                isRevalidating = isRevalidating,
-                restoredControls = restoredControls,
-            ),
+        val built = buildAppliedPageState(
+            tabs = tabs,
+            snapshot = recorded,
+            isFromCache = true,
+            isRevalidating = isRevalidating,
+            restoredControls = restoredControls,
+            persistedSelection = persistedSelection,
         )
+        if (runCustomQuery) {
+            syncCustomOrLocalQuery(built)
+        } else {
+            applyLocalTransforms(built)
+        }
     }
 
     private fun applyInitialPage(
@@ -847,6 +911,7 @@ internal class FeedController(
         existingTabs: List<Tab>,
         chosenTab: Tab?,
         page: FeedPage<FeedItem>,
+        persistedSelection: FeedFilterSortSelection? = null,
     ) {
         val finalTabs = page.tabs ?: existingTabs
         val recorded = recordBaseSnapshot(
@@ -866,7 +931,7 @@ internal class FeedController(
             state.rawItems == recorded.rawItems
         if (unchangedSnapshot) {
             pendingInitialControls = null
-            state = state.copy(
+            val next = state.copy(
                 nextCursor = recorded.nextCursor,
                 isInitialLoading = false,
                 isRefreshing = false,
@@ -876,7 +941,16 @@ internal class FeedController(
                 staleError = null,
                 appendError = null,
             )
-            if (state.hasActiveLocalTransform && state.nextCursor != null) {
+            state = next
+            val customRes = resolveCustomFeedQuery(
+                nextState = next,
+                baseButtons = recorded.buttons,
+                defaults = recorded.defaultSelection,
+                overrideFeed = null,
+            )
+            if (customRes.needsCustomQuery) {
+                syncCustomOrLocalQuery(next)
+            } else if (next.hasActiveLocalTransform && next.nextCursor != null) {
                 loadRemainingForTransform()
             }
             return
@@ -887,16 +961,16 @@ internal class FeedController(
             state.buttons == recorded.buttons
         val restoredControls = pendingInitialControls
         pendingInitialControls = null
-        applyLocalTransforms(
-            buildAppliedPageState(
-                tabs = finalTabs,
-                snapshot = recorded,
-                isFromCache = false,
-                isRevalidating = false,
-                preserveLocalTransforms = preserveLocalTransforms,
-                restoredControls = restoredControls,
-            ),
+        val built = buildAppliedPageState(
+            tabs = finalTabs,
+            snapshot = recorded,
+            isFromCache = false,
+            isRevalidating = false,
+            preserveLocalTransforms = preserveLocalTransforms,
+            restoredControls = restoredControls,
+            persistedSelection = persistedSelection,
         )
+        syncCustomOrLocalQuery(built)
     }
 
     private fun recordBaseSnapshot(
@@ -928,6 +1002,7 @@ internal class FeedController(
         isRevalidating: Boolean,
         preserveLocalTransforms: Boolean = false,
         restoredControls: SavedFeedControls? = null,
+        persistedSelection: FeedFilterSortSelection? = null,
     ): FeedUiState {
         val resetSearch = snapshot.buttons.search is FeedSearch.Custom ||
             snapshot.buttons.search is FeedSearch.Disabled
@@ -942,26 +1017,12 @@ internal class FeedController(
             else -> state.submittedSearchQuery
         }
         val isSearchExpanded = !resetSearch && (restoredControls?.isSearchExpanded ?: state.isSearchExpanded)
-        val sortId = when {
-            restoredControls != null -> restoredControls.sortId ?: snapshot.defaultSelection.sortId
-            preserveLocalTransforms -> state.sortId
-            else -> snapshot.defaultSelection.sortId
-        }
-        val isReversed = when {
-            restoredControls != null -> restoredControls.isReversed
-            preserveLocalTransforms -> state.isReversed
-            else -> snapshot.defaultSelection.isReversed
-        }
-        val selectedFilters = when {
-            restoredControls != null && restoredControls.selectedFilters.isNotEmpty() -> restoredControls.selectedFilters
-            preserveLocalTransforms -> state.selectedFilters
-            else -> snapshot.defaultSelection.filters
-        }
-        val excludedFilters = when {
-            restoredControls != null && restoredControls.excludedFilters.isNotEmpty() -> restoredControls.excludedFilters
-            preserveLocalTransforms -> state.excludedFilters
-            else -> snapshot.defaultSelection.excludedFilters
-        }
+        val selection = resolveAppliedSelection(
+            snapshot = snapshot,
+            preserveLocalTransforms = preserveLocalTransforms,
+            restoredControls = restoredControls,
+            persistedSelection = persistedSelection,
+        )
         return state.copy(
             tabs = tabs,
             selectedTabId = snapshot.tabId,
@@ -980,14 +1041,39 @@ internal class FeedController(
             searchQuery = searchQuery,
             submittedSearchQuery = submittedSearchQuery,
             isSearchExpanded = isSearchExpanded,
-            sortId = sortId,
-            isReversed = isReversed,
-            selectedFilters = selectedFilters,
-            excludedFilters = excludedFilters,
+            sortId = selection.sortId,
+            isReversed = selection.isReversed,
+            selectedFilters = selection.filters,
+            excludedFilters = selection.excludedFilters,
             defaultSelection = snapshot.defaultSelection,
             activeCustomFeedRef = null,
             activeCustomQuery = null,
         )
+    }
+
+    private fun resolveAppliedSelection(
+        snapshot: BaseTabSnapshot,
+        preserveLocalTransforms: Boolean,
+        restoredControls: SavedFeedControls?,
+        persistedSelection: FeedFilterSortSelection?,
+    ): FeedFilterSortSelection {
+        val raw = when {
+            preserveLocalTransforms -> FeedFilterSortSelection(
+                sortId = state.sortId,
+                isReversed = state.isReversed,
+                filters = state.selectedFilters,
+                excludedFilters = state.excludedFilters,
+            )
+            persistedSelection != null -> persistedSelection
+            restoredControls != null -> FeedFilterSortSelection(
+                sortId = restoredControls.sortId ?: snapshot.defaultSelection.sortId,
+                isReversed = restoredControls.isReversed,
+                filters = restoredControls.selectedFilters.ifEmpty { snapshot.defaultSelection.filters },
+                excludedFilters = restoredControls.excludedFilters.ifEmpty { snapshot.defaultSelection.excludedFilters },
+            )
+            else -> return snapshot.defaultSelection
+        }
+        return sanitizeFilterSortSelection(raw, snapshot.buttons, snapshot.defaultSelection)
     }
 
     private fun createInitialLoadingState(

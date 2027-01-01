@@ -37,6 +37,7 @@ import dev.brahmkshatriya.echo.models.CliChoiceOption
 import dev.brahmkshatriya.echo.models.CliCommandInput
 import dev.brahmkshatriya.echo.models.CliCommandResult
 import dev.brahmkshatriya.echo.models.DeepLinkTarget
+import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.FeedQuery
 import dev.brahmkshatriya.echo.models.FeedRef
@@ -193,6 +194,7 @@ data class CorePlaybackErrorDto(
     val header: String = "Playback Error",
     val subtitle: String? = null,
     val extensionId: String? = null,
+    val echoError: EchoError? = null,
     val rawMessage: String? = null,
 )
 
@@ -348,6 +350,16 @@ sealed interface CoreRequest {
         val scale: String = "Fit",
     ) : CoreRequest
     @Serializable data object DetachVideo : CoreRequest
+    @Serializable data class AttachBackgroundVideo(
+        val url: String,
+        val headers: Map<String, String> = emptyMap(),
+        val maxWidth: Int = 1080,
+        val maxHeight: Int = 1080,
+        val scale: String = "Crop",
+        val playing: Boolean = true,
+    ) : CoreRequest
+    @Serializable data class SetBackgroundVideoPlaying(val playing: Boolean) : CoreRequest
+    @Serializable data object DetachBackgroundVideo : CoreRequest
 
     // Playback bridge
     @Serializable data class BridgePlayTracks(
@@ -799,6 +811,7 @@ internal fun RemotePlaybackSnapshot.toDto(): CorePlaybackSnapshotDto = CorePlayb
             header = err.header,
             subtitle = err.subtitle,
             extensionId = err.extensionId,
+            echoError = err.echoError,
             rawMessage = err.rawMessage,
         )
     },
@@ -856,6 +869,7 @@ fun CorePlaybackSnapshotDto.toModel(): RemotePlaybackSnapshot = RemotePlaybackSn
             header = err.header,
             subtitle = err.subtitle,
             extensionId = err.extensionId,
+            echoError = err.echoError,
             rawMessage = err.rawMessage,
         )
     },

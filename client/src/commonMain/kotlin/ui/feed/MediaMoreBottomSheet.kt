@@ -46,7 +46,7 @@ import dev.brahmkshatriya.echo.app.ui.components.reportErrorOrFallback
 import dev.brahmkshatriya.echo.app.ui.components.transitionSpec
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerSheet
-import dev.brahmkshatriya.echo.models.CategoryColor
+import dev.brahmkshatriya.echo.models.CardColor
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.ItemAction
@@ -925,8 +925,8 @@ private fun openPrimaryTarget(
     when (val t = controller.currentTarget) {
         is MoreSheetTarget.Media -> onNavigateMedia(t.item)
         is MoreSheetTarget.Category -> t.category.feed?.let { ref ->
-            val accentHex = (t.category.backgroundColor as? CategoryColor.Custom)?.hex
-            val accentSeed = if (t.category.backgroundColor is CategoryColor.Auto) {
+            val accentHex = (t.category.backgroundColor as? CardColor.Custom)?.hex
+            val accentSeed = if (t.category.backgroundColor is CardColor.Auto) {
                 "${t.category.id}:${t.category.title}"
             } else {
                 null

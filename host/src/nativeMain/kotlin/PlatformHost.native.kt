@@ -15,9 +15,14 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import platform.zlib.Z_BUF_ERROR
+import platform.zlib.Z_DEFAULT_COMPRESSION
+import platform.zlib.Z_FINISH
 import platform.zlib.Z_NO_FLUSH
 import platform.zlib.Z_OK
 import platform.zlib.Z_STREAM_END
+import platform.zlib.deflate
+import platform.zlib.deflateEnd
+import platform.zlib.deflateInit
 import platform.zlib.inflate
 import platform.zlib.inflateEnd
 import platform.zlib.inflateInit2
@@ -144,4 +149,53 @@ private fun validateInflateStep(rc: Int, produced: Int, strm: z_stream) {
         throw IllegalArgumentException("Unexpected end of deflate stream")
     }
     throw IllegalArgumentException("Invalid deflate stream (zlib error $rc)")
+}
+
+internal actual fun deflateZlibPlatform(data: ByteArray): ByteArray = memScoped {
+    val strm = alloc<z_stream>()
+    val initRc = deflateInit(strm.ptr, Z_DEFAULT_COMPRESSION)
+    check(initRc == Z_OK) { "zlib deflateInit failed with code $initRc" }
+    try {
+        var out = ByteArray(maxOf(64, data.size / 2 + 64))
+        var totalOut = 0
+        if (data.isEmpty()) {
+            strm.next_in = null
+            strm.avail_in = 0u
+            totalOut = deflateNativeDrain(strm, out) { out = it }
+        } else {
+            data.usePinned { srcPinned ->
+                strm.next_in = srcPinned.addressOf(0).reinterpret()
+                strm.avail_in = data.size.convert()
+                totalOut = deflateNativeDrain(strm, out) { out = it }
+            }
+        }
+        if (totalOut == out.size) out else out.copyOf(totalOut)
+    } finally {
+        deflateEnd(strm.ptr)
+    }
+}
+
+private fun deflateNativeDrain(
+    strm: z_stream,
+    initialOut: ByteArray,
+    onRealloc: (ByteArray) -> Unit,
+): Int {
+    var out = initialOut
+    var totalOut = 0
+    while (true) {
+        if (totalOut == out.size) {
+            out = out.copyOf(maxOf(out.size * 2, totalOut + 16_384))
+            onRealloc(out)
+        }
+        val space = out.size - totalOut
+        val rc = out.usePinned { outPinned ->
+            strm.next_out = outPinned.addressOf(totalOut).reinterpret()
+            strm.avail_out = space.convert()
+            deflate(strm.ptr, Z_FINISH)
+        }
+        totalOut += space - strm.avail_out.toInt()
+        if (rc == Z_STREAM_END) break
+        check(rc == Z_OK || rc == Z_BUF_ERROR) { "zlib deflate failed with code $rc" }
+    }
+    return totalOut
 }

@@ -298,15 +298,21 @@ internal class SearchViewModel(
         )
     }
 
-    private fun searchCacheBinding(ext: ManagedExtension, query: String): FeedCacheBinding = FeedCacheBinding(
-        repository = extensionComponent.database.feedCache,
-        key = FeedCacheKey.of(
+    private fun searchCacheBinding(ext: ManagedExtension, query: String): FeedCacheBinding {
+        val normalizedQuery = query.trim().lowercase()
+        val cacheKey = FeedCacheKey.of(
             extensionId = ext.id,
             accountId = ext.activeAccountId,
             scope = FeedCacheScope.Search,
-            feedId = query.trim().lowercase(),
-        ),
-    )
+            feedId = normalizedQuery,
+        )
+        return FeedCacheBinding(
+            repository = extensionComponent.database.feedCache,
+            preferences = extensionComponent.database.feedPreferences,
+            key = cacheKey,
+            preferencesKey = cacheKey.copy(feedId = if (normalizedQuery.isEmpty()) "" else "__query__"),
+        )
+    }
 
     private fun loadPersistedSearchHistory(extensionId: String, accountId: String?) {
         historyLoadJob?.cancel()

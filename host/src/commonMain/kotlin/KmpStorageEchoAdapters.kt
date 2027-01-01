@@ -4,6 +4,7 @@ import dev.brahmkshatriya.echo.dsl.EchoAccounts
 import dev.brahmkshatriya.echo.dsl.EchoCliSession
 import dev.brahmkshatriya.echo.dsl.EchoDatabase
 import dev.brahmkshatriya.echo.dsl.EchoFiles
+import dev.brahmkshatriya.echo.dsl.EchoImageProcessor
 import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.dsl.InMemoryEchoAccounts
 import dev.brahmkshatriya.echo.manifest.EchoExtensionEntry
@@ -125,6 +126,7 @@ public fun createPersistentEchoHostConfig(
     cliSessionProvider: ((extensionId: String) -> EchoCliSession)? = null,
     remoteExtensionCatalog: EchoRemoteExtensionCatalog? = null,
     onGuestSettingChanged: (suspend (extensionId: String, key: String, encodedValue: String?) -> Unit)? = null,
+    imageProcessor: EchoImageProcessor = createPlatformImageProcessor(),
 ): EchoWasmHostConfig = EchoWasmHostConfig(
     echoVersion = echoVersion,
     runtime = runtime,
@@ -176,4 +178,5 @@ public fun createPersistentEchoHostConfig(
     cliSessionProvider = cliSessionProvider,
     remoteExtensionCatalog = remoteExtensionCatalog,
     onGuestSettingChanged = onGuestSettingChanged,
+    imageProcessor = imageProcessor,
 )

@@ -5,7 +5,9 @@ import dev.brahmkshatriya.echo.app.extensions.EchoExtensionHandle
 import dev.brahmkshatriya.echo.app.storage.CachedFeedSnapshot
 import dev.brahmkshatriya.echo.app.storage.CachedFeedTabs
 import dev.brahmkshatriya.echo.app.storage.EchoFeedCacheRepository
+import dev.brahmkshatriya.echo.app.storage.EchoFeedPreferencesRepository
 import dev.brahmkshatriya.echo.app.storage.FeedCacheKey
+import dev.brahmkshatriya.echo.app.storage.PersistedFeedFilterSort
 import dev.brahmkshatriya.echo.app.ui.errors.cleanSingleLine
 import dev.brahmkshatriya.echo.app.ui.errors.findEchoException
 import dev.brahmkshatriya.echo.app.ui.errors.formatNetworkErrorMessage
@@ -38,6 +40,12 @@ internal enum class LocalFeedSortOption(val label: String) {
     Album("Album"),
     Tracks("Tracks"),
 }
+
+@Immutable
+internal data class LocalTransformSubtitleContext(
+    val sortOption: LocalFeedSortOption? = null,
+    val showTypeTag: Boolean = false,
+)
 
 @Immutable
 internal data class FeedFilterSortSelection(
@@ -126,6 +134,24 @@ internal data class FeedUiState(
             return localSearch || localSort || localFilter
         }
 
+    val localSubtitleContext: LocalTransformSubtitleContext?
+        get() {
+            val activeLocalSort = if (buttons.sort is FeedSort.Local) {
+                sortId?.let { id -> LocalFeedSortOption.entries.firstOrNull { it.name == id } }
+            } else {
+                null
+            }
+            val showTypeTag = buttons.filter is FeedFilter.Local && (
+                selectedFilters[LOCAL_FILTER_TYPE_ID].orEmpty().isNotEmpty() ||
+                    excludedFilters[LOCAL_FILTER_TYPE_ID].orEmpty().isNotEmpty()
+                )
+            if (activeLocalSort == null && !showTypeTag) return null
+            return LocalTransformSubtitleContext(
+                sortOption = activeLocalSort,
+                showTypeTag = showTypeTag,
+            )
+        }
+
     val hasActiveControls: Boolean
         get() = searchQuery.isNotBlank() ||
             isSearchExpanded ||
@@ -164,18 +190,16 @@ internal data class FeedUiState(
         var trackOffset = 0
         for (i in displayItems.indices) {
             when (val entry = displayItems[i]) {
-                is FeedItem.TrackList -> trackOffset += entry.tracks.size
                 is FeedItem.Media -> {
                     if (entry.item is Track) {
                         indices[i] = trackOffset++
                     }
                 }
                 is FeedItem.Section -> {
-                    for (sub in entry.items) {
-                        if (sub is Track) trackOffset++
+                    for (card in entry.items) {
+                        if (card is FeedItem.Media && card.item is Track) trackOffset++
                     }
                 }
-                is FeedItem.Categories,
                 is FeedItem.Category,
                 is FeedItem.Header,
                 is FeedItem.Custom,
@@ -237,6 +261,8 @@ internal data class FeedCacheBinding(
     val repository: EchoFeedCacheRepository,
     val key: FeedCacheKey,
     val revalidateIfFresh: Boolean = false,
+    val preferences: EchoFeedPreferencesRepository? = null,
+    val preferencesKey: FeedCacheKey = key,
 ) {
     suspend fun readTabsSafe(): CachedFeedTabs? =
         runCatchingNonCancellation { repository.readTabs(key) }.getOrNull()
@@ -246,6 +272,41 @@ internal data class FeedCacheBinding(
 
     suspend fun readPageSafe(tabId: String?): CachedFeedSnapshot? =
         runCatchingNonCancellation { repository.readPage(key, tabId) }.getOrNull()
+
+    suspend fun readFilterSortSafe(tabId: String?): FeedFilterSortSelection? =
+        preferences?.let { repo ->
+            runCatchingNonCancellation { repo.readFilterSort(preferencesKey, tabId) }
+                .getOrNull()
+                ?.let { saved ->
+                    FeedFilterSortSelection(
+                        sortId = saved.sortId,
+                        isReversed = saved.isReversed,
+                        filters = saved.filters,
+                        excludedFilters = saved.excludedFilters,
+                    )
+                }
+        }
+
+    suspend fun saveFilterSortSafe(tabId: String?, selection: FeedFilterSortSelection) {
+        val repo = preferences ?: return
+        runCatchingNonCancellation {
+            repo.saveFilterSort(
+                key = preferencesKey,
+                tabId = tabId,
+                selection = PersistedFeedFilterSort(
+                    sortId = selection.sortId,
+                    isReversed = selection.isReversed,
+                    filters = selection.filters,
+                    excludedFilters = selection.excludedFilters,
+                ),
+            )
+        }
+    }
+
+    suspend fun clearFilterSortSafe(tabId: String?) {
+        val repo = preferences ?: return
+        runCatchingNonCancellation { repo.clearFilterSort(preferencesKey, tabId) }
+    }
 
     fun saveSelectedTabAsync(scope: CoroutineScope, tabId: String) {
         scope.launch {

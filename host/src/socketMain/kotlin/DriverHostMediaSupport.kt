@@ -436,6 +436,7 @@ internal class HostHttpMethodProxy {
             append(response.status.description)
             append("\r\n")
             response.headers[HttpHeaders.ContentType]?.let { append("Content-Type: $it\r\n") }
+            append("Cache-Control: no-store\r\n")
             append("Content-Length: ")
             append(outBytes.size)
             append("\r\nConnection: close\r\n\r\n")
@@ -517,6 +518,7 @@ internal class HostHttpMethodProxy {
             append(response.status.description)
             append("\r\n")
             response.headers[HttpHeaders.ContentType]?.let { append("Content-Type: $it\r\n") }
+            append("Cache-Control: no-store\r\n")
             response.headers[HttpHeaders.ContentRange]?.let { append("Content-Range: $it\r\n") }
             response.headers[HttpHeaders.AcceptRanges]?.let { append("Accept-Ranges: $it\r\n") }
             if (contentLength != null && contentLength >= 0L) {
@@ -578,7 +580,7 @@ internal class HostDiskMediaCache(
         sourceUrl: String,
         headers: Map<String, String>,
     ): String? {
-        if (!isHttpUrl(sourceUrl)) return null
+        if (!isHttpUrl(sourceUrl) || isLoopbackHttpUrl(sourceUrl)) return null
         val path = entryPath(config.cacheName, sourceUrl, headers)
         return lock.withLock {
             val meta = runCatching { SystemFileSystem.metadataOrNull(path) }.getOrNull()
@@ -606,7 +608,7 @@ internal class HostDiskMediaCache(
         sourceUrl: String,
         headers: Map<String, String>,
     ) {
-        if (closed || !isHttpUrl(sourceUrl)) return
+        if (closed || !isHttpUrl(sourceUrl) || isLoopbackHttpUrl(sourceUrl)) return
         val headersCopy = headers.toMap()
         scope.launch {
             store(config, sourceUrl, headersCopy)
@@ -838,6 +840,42 @@ internal class HostDiskMediaCache(
 
 internal fun isHttpUrl(url: String?): Boolean =
     url != null && (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))
+
+internal fun isLoopbackHttpUrl(url: String?): Boolean {
+    if (url == null) return false
+    val schemeEnd = url.indexOf("://")
+    if (schemeEnd < 0) return false
+    val scheme = url.substring(0, schemeEnd).lowercase()
+    if (scheme != "http" && scheme != "https") return false
+    val rest = url.substring(schemeEnd + 3)
+    val authorityEnd = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+    val authority = (if (authorityEnd >= 0) rest.substring(0, authorityEnd) else rest)
+        .substringAfterLast('@')
+    if (authority.isEmpty()) return false
+    val host = if (authority.startsWith('[')) {
+        val close = authority.indexOf(']')
+        if (close <= 1) return false
+        authority.substring(1, close)
+    } else {
+        authority.substringBefore(':')
+    }.lowercase().trimEnd('.')
+    if (host == "localhost" ||
+        host.endsWith(".localhost") ||
+        host == "::1" ||
+        host == "0:0:0:0:0:0:0:1" ||
+        host == "0.0.0.0" ||
+        host == "::"
+    ) {
+        return true
+    }
+    val ipv4Part = if (host.startsWith("::ffff:")) host.removePrefix("::ffff:") else host
+    val parts = ipv4Part.split('.')
+    if (parts.size != 4) return false
+    return parts[0].toIntOrNull() == 127 && parts.drop(1).all { part ->
+        val octet = part.toIntOrNull()
+        octet != null && octet in 0..255
+    }
+}
 
 internal fun isHlsOrManifestSource(source: DirectDriverSourceDto): Boolean {
     if (source.format.equals("hls", ignoreCase = true)) return true

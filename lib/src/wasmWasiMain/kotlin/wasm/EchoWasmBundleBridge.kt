@@ -8,6 +8,7 @@ import dev.brahmkshatriya.echo.dsl.EchoEventEmitter
 import dev.brahmkshatriya.echo.dsl.EchoExtensions
 import dev.brahmkshatriya.echo.dsl.EchoFiles
 import dev.brahmkshatriya.echo.dsl.EchoHostServices
+import dev.brahmkshatriya.echo.dsl.EchoImageProcessor
 import dev.brahmkshatriya.echo.dsl.EchoLogger
 import dev.brahmkshatriya.echo.dsl.EchoMessages
 import dev.brahmkshatriya.echo.dsl.EchoNativeDriver
@@ -15,6 +16,7 @@ import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.dsl.EchoWebView
 import dev.brahmkshatriya.echo.dsl.RemoteExtension
 import dev.brahmkshatriya.echo.dsl.UnsupportedEchoFiles
+import dev.brahmkshatriya.echo.dsl.UnsupportedEchoImageProcessor
 import dev.brahmkshatriya.echo.dsl.UnsupportedEchoNativeDriver
 import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.Capability
@@ -29,7 +31,9 @@ import dev.brahmkshatriya.echo.models.EchoFileRoot
 import dev.brahmkshatriya.echo.models.EchoFileScanChunk
 import dev.brahmkshatriya.echo.models.EchoFileSliceResult
 import dev.brahmkshatriya.echo.models.EchoFilesCapabilities
+import dev.brahmkshatriya.echo.models.EncodedImage
 import dev.brahmkshatriya.echo.models.ExtensionEvent
+import dev.brahmkshatriya.echo.models.ImageEncodeOptions
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.RemoteExtensionInfo
 import dev.brahmkshatriya.echo.models.WebViewResult
@@ -53,6 +57,9 @@ import dev.brahmkshatriya.nanowasm.extension.NanoWasmExtensionLifecycle
 import dev.brahmkshatriya.nanowasm.extension.registerNanoWasmExtensionCall
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.ContinuationInterceptor
 
 private const val ECHO_BRIDGE_CONTRACT = "dev.brahmkshatriya.echo.protocol.EchoWasmBridge"
 private const val ECHO_METHOD_ON_LOAD: Int = Int.MIN_VALUE
@@ -266,6 +273,11 @@ public class EchoWasmBundleBridge(
                 } else {
                     UnsupportedEchoFiles
                 },
+                imageProcessor = if (hostCallback != null) {
+                    WasmEchoImageProcessor(hostCallback)
+                } else {
+                    UnsupportedEchoImageProcessor
+                },
             )
         },
     )
@@ -277,10 +289,17 @@ public class EchoWasmBundleBridge(
             ActiveWasmHttpUploadBridge.hostCallback = null
             activeHttpClient?.close()
             activeHttpClient = null
+            ActiveNanoWasmExtensionDispatcher.dispatcher = null
         }
     }
 
-    override suspend fun handshake(request: ByteArray): ByteArray = dispatcher.handshake(request)
+    override suspend fun handshake(request: ByteArray): ByteArray {
+        val currentDispatcher = currentCoroutineContext()[ContinuationInterceptor] as? CoroutineDispatcher
+        if (currentDispatcher != null) {
+            ActiveNanoWasmExtensionDispatcher.dispatcher = currentDispatcher
+        }
+        return dispatcher.handshake(request)
+    }
 
     override suspend fun invoke(request: ByteArray): ByteArray = dispatcher.invoke(request)
 
@@ -659,6 +678,17 @@ private class WasmEchoCliSession(
         val cb = hostCallback ?: return null
         return cb.invokeHost(EchoHostCallbackRequest.CliChoose(title, options)).decodeEnvelope()
     }
+}
+
+private class WasmEchoImageProcessor(
+    private val hostCallback: ExtensionHostCallback,
+) : EchoImageProcessor {
+    override suspend fun reencode(
+        bytes: ByteArray,
+        options: ImageEncodeOptions,
+    ): EncodedImage = hostCallback
+        .invokeHost(EchoHostCallbackRequest.ImageReencode(bytes, options))
+        .decodeEnvelope()
 }
 
 private object WasmEchoLogger : EchoLogger {

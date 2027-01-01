@@ -13,8 +13,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import dev.brahmkshatriya.echo.app.storage.PersistedTrackBackgroundChoice
 import dev.brahmkshatriya.echo.app.ui.LocalUiSessionStore
 import dev.brahmkshatriya.echo.app.ui.SavedPlayerPresentation
+import dev.brahmkshatriya.echo.app.ui.player.song.TrackBackgroundController
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.Serializable
 
@@ -27,6 +29,12 @@ enum class PlayerPresentationMode : NavKey {
 }
 
 internal enum class DesktopPlayerTab { Info, Lyrics, Queue }
+
+enum class PlayerAudioSettingsTab {
+    Visuals,
+    Quality,
+    Output,
+}
 
 @Stable
 class PlayerPresentationState {
@@ -42,7 +50,30 @@ class PlayerPresentationState {
 
     var sleepTimerOpen by mutableStateOf(false)
 
+    var openAudioSettingsTab by mutableStateOf<PlayerAudioSettingsTab?>(null)
+
+    internal var currentTrackBackgroundController by mutableStateOf<TrackBackgroundController?>(null)
+
     internal var currentSongHasSelectedLyrics by mutableStateOf(false)
+    internal var currentSongHasCustomBackground by mutableStateOf(false)
+    internal var currentSongHasCustomShader by mutableStateOf(false)
+    internal var currentSongShowAbstractShapes by mutableStateOf(true)
+    internal var currentSongShowKineticLyrics by mutableStateOf(true)
+
+    /**
+     * Most recent explicit custom shader backdrop chosen during this app session; persisted across
+     * track changes when the next track has no saved per-track backdrop override.
+     */
+    internal var sessionBackdropShaderChoice by mutableStateOf<PersistedTrackBackgroundChoice.Extension?>(null)
+
+    /**
+     * Most recent explicit extension canvas (video/image) chosen during this app session; persisted
+     * across track changes when the next track has no saved per-track canvas override.
+     */
+    internal var sessionCanvasChoice by mutableStateOf<PersistedTrackBackgroundChoice.Extension?>(null)
+
+    /** Guards automatic transition into Kinetic mode so backing out to Cover stays on Cover for that track. */
+    internal var lastAutoKineticTrackKey by mutableStateOf<String?>(null)
 
     private val chromeByMode = mutableStateMapOf<PlayerPresentationMode, Boolean>()
     var pageBackGestureActive by mutableStateOf(false)
@@ -70,16 +101,23 @@ class PlayerPresentationState {
         lyricsSources = selections.toMap()
     }
 
-    fun show(mode: PlayerPresentationMode) {
+    fun show(mode: PlayerPresentationMode, resetChrome: Boolean = true) {
         if (mode == PlayerPresentationMode.Queue) {
             showQueue()
+            return
+        }
+        if (this.mode == mode && backStack.size <= 2) {
+            if (resetChrome) chromeByMode[mode] = false
             return
         }
         backStack.clear()
         backStack.add(PlayerPresentationMode.Cover)
         if (mode != PlayerPresentationMode.Cover) backStack.add(mode)
-        chromeByMode[mode] = false
+        if (resetChrome) chromeByMode[mode] = false
     }
+
+    fun showKinetic(preserveChrome: Boolean = true) =
+        show(PlayerPresentationMode.Kinetic, resetChrome = !preserveChrome)
 
     fun showCover() = show(PlayerPresentationMode.Cover)
 

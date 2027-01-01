@@ -319,6 +319,7 @@ internal class ExtensionPackageLoader(
         canDisable: Boolean = true,
         onlyExtensionId: String? = null,
         rawArchiveBytes: ByteArray? = null,
+        preserveEntryIds: Set<String> = emptySet(),
     ): List<ManagedExtension> {
         val manifest = archive.manifest
         val lightweightAssets = extractLightweightAssets(archive)
@@ -329,6 +330,13 @@ internal class ExtensionPackageLoader(
 
         for (entry in manifest.extensions) {
             if (onlyExtensionId != null && entry.id != onlyExtensionId) continue
+            if (entry.id in preserveEntryIds) {
+                val refreshed = refreshPreservedBootstrappedEntryLocked(archive, entry)
+                if (refreshed != null) {
+                    created += refreshed
+                    continue
+                }
+            }
             created += loadSingleArchiveEntryLocked(
                 archive = archive,
                 entry = entry,
@@ -341,6 +349,90 @@ internal class ExtensionPackageLoader(
             )
         }
         return created
+    }
+
+    private fun refreshPreservedBootstrappedEntryLocked(
+        archive: EchoPackageArchive,
+        entry: EchoExtensionEntry,
+    ): ManagedExtension? {
+        val existing = component.extensionMap[entry.id] ?: return null
+        if (existing.iconBytes != null) return existing
+        val iconBytes = entry.icon?.let { archive.readAsset(it) } ?: return existing
+        return existing.copy(iconBytes = iconBytes).also { component.extensionMap[entry.id] = it }
+    }
+
+    suspend fun tryBootstrapCachedFileEntryLocked(
+        record: InstalledExtensionRecord,
+        extensionId: String,
+    ): Boolean {
+        val manifest = record.manifest
+        val entry = manifest.extensions.firstOrNull { it.id == extensionId } ?: return false
+        if (entry.id in component.disabledExtensionIds) return false
+        if (manifest.protocolVersion != ECHO_BRIDGE_PROTOCOL_VERSION) return false
+        val fingerprint = computeWasmPackageFingerprint(manifest, entry, wasmBytes = null)
+        val cached = component.cachedWasmMetadata[entry.id]
+            ?.takeIf { it.packageFingerprint == fingerprint }
+            ?: return false
+        if (!cached.capabilities.hasContentCapabilities()) return false
+        val cacheKey = wasmDiskCacheKey(manifest) ?: return false
+        val fileExists = runCatchingNonCancellation {
+            packageFiles.exists(KmpStorageArea.Persistent, record.fileName)
+        }.getOrDefault(false)
+        if (!fileExists) return false
+        val cachedWasmExists = runCatchingNonCancellation {
+            wasmCacheFiles.exists(KmpStorageArea.Cache, cacheKey)
+        }.getOrDefault(false)
+        if (!cachedWasmExists) return false
+
+        val format = record.formatName?.let { runCatching { EchoPackageFormat.valueOf(it) }.getOrNull() }
+            ?: EchoPackageFormat.fromFileName(record.fileName)
+            ?: EchoPackageFormat.Wasm
+        val accountsState = registryStore.readAccounts(entry.id)
+        val savedSettings = settingsStore.getAll(entry.id)
+        val iconBytes = readCachedAsset(record.packageId, entry.icon)
+        val lazyHandle = createLazyWasmHandle(entry.id, cached, initialDelegate = null)
+        val model = buildManagedExtension(
+            entry = entry,
+            manifest = manifest,
+            source = ExtensionInstallSource.File,
+            format = format,
+            sourceLocation = record.fileName,
+            iconBytes = iconBytes,
+            capabilities = lazyHandle.capabilities,
+            settingsSchema = lazyHandle.settingsSchema,
+            authMethods = lazyHandle.authMethods,
+            customActions = lazyHandle.customActions,
+            cliCommands = lazyHandle.cliCommands,
+            state = ExtensionLoadState.Loaded,
+            enabled = true,
+            canDisable = true,
+            canUninstall = true,
+            accountsState = accountsState,
+            handle = lazyHandle,
+            settingsValues = savedSettings,
+        )
+        component.extensionMap[entry.id] = model
+        component.refreshExtensionSnapshotLocked()
+        if (Capability.BackgroundEvents in cached.capabilities) {
+            scheduleExtensionStartupLocked(entry.id, entry.name, lazyHandle, accountsState)
+        }
+        return true
+    }
+
+    fun canReuseBootstrappedFileEntryLocked(
+        fileName: String,
+        archive: EchoPackageArchive,
+        entry: EchoExtensionEntry,
+    ): Boolean {
+        val existing = component.extensionMap[entry.id] ?: return false
+        if (existing.source != ExtensionInstallSource.File || existing.sourceLocation != fileName) return false
+        if (existing.handle !is LazyWasmEchoExtensionHandle || !existing.enabled || !existing.isLoaded) return false
+        if (existing.manifest.packageId != archive.manifest.packageId) return false
+        if (existing.manifest.versionCode != archive.manifest.versionCode) return false
+        if (entry.id in component.disabledExtensionIds) return false
+        if (archive.manifest.protocolVersion != ECHO_BRIDGE_PROTOCOL_VERSION) return false
+        val fingerprint = computeWasmPackageFingerprint(archive, entry)
+        return component.cachedWasmMetadata[entry.id]?.packageFingerprint == fingerprint
     }
 
     private suspend fun cacheWasmBytesOnDisk(manifest: EchoManifest, wasmBytes: ByteArray?) {
@@ -518,8 +610,13 @@ internal class ExtensionPackageLoader(
         }
     }
 
-    suspend fun unloadPackageEntriesLocked(packageId: String) {
-        val matching = component.extensionMap.values.filter { it.packageId == packageId }
+    suspend fun unloadPackageEntriesLocked(
+        packageId: String,
+        excludeExtensionIds: Set<String> = emptySet(),
+    ) {
+        val matching = component.extensionMap.values.filter {
+            it.packageId == packageId && it.id !in excludeExtensionIds
+        }
         matching.forEach { entry ->
             unloadSingleExtensionLocked(entry.id)
         }
@@ -844,23 +941,30 @@ internal class ExtensionPackageLoader(
         customActions = customActions,
         trackerScope = trackerScope,
         trackerProgressIntervalMs = trackerProgressIntervalMs,
+        backgroundScope = backgroundScope,
         playerEngineDescriptor = playerEngineDescriptor,
         cliCommands = cliCommands,
         hasSettingChangeListeners = hasSettingChangeListeners,
         maxWorkers = maxWorkers,
     )
 
-    private fun computeWasmPackageFingerprint(
+    internal fun computeWasmPackageFingerprint(
         archive: EchoPackageArchive,
         entry: EchoExtensionEntry,
+    ): String = computeWasmPackageFingerprint(archive.manifest, entry, archive.wasmBytes)
+
+    internal fun computeWasmPackageFingerprint(
+        manifest: EchoManifest,
+        entry: EchoExtensionEntry,
+        wasmBytes: ByteArray?,
     ): String {
-        val wasmSha = archive.manifest.artifacts.wasm?.sha256?.takeIf(String::isNotBlank)
-            ?: archive.wasmBytes?.let(::sha256Hex)
+        val wasmSha = manifest.artifacts.wasm?.sha256?.takeIf(String::isNotBlank)
+            ?: wasmBytes?.let(::sha256Hex)
             ?: ""
-        val driverSig = archive.manifest.artifacts.drivers.entries
+        val driverSig = manifest.artifacts.drivers.entries
             .sortedBy { it.key }
             .joinToString(",") { [k, v] -> "$k=${v.sha256.take(12)}" }
-        return "${archive.manifest.packageId}:${archive.manifest.versionCode}:p${archive.manifest.protocolVersion}:hp$ECHO_BRIDGE_PROTOCOL_VERSION:m2:${entry.id}:$wasmSha:$driverSig"
+        return "${manifest.packageId}:${manifest.versionCode}:p${manifest.protocolVersion}:hp$ECHO_BRIDGE_PROTOCOL_VERSION:m2:${entry.id}:$wasmSha:$driverSig"
     }
 
     private data class WasmWakeSpec(

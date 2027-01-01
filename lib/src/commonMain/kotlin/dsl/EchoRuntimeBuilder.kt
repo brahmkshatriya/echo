@@ -1,6 +1,7 @@
 package dev.brahmkshatriya.echo.dsl
 
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.CliCommandSpec
 import dev.brahmkshatriya.echo.models.CustomActionSpec
@@ -37,6 +38,7 @@ internal class BoundEchoServices(
     override val packageStorage: EchoStorage get() = host.packageStorage
     override val driver: EchoNativeDriver get() = host.driver
     override val files: EchoFiles get() = host.files
+    override val imageProcessor: EchoImageProcessor get() = host.imageProcessor
 
     override suspend fun renderCustomFeedItem(
         blockId: String,
@@ -64,6 +66,7 @@ internal class BuiltEchoRuntime(
     val customActions: List<CustomActionSpec>,
     val trackerScope: TrackerScope?,
     val trackerProgressIntervalMs: Long?,
+    val backgroundScope: BackgroundScope?,
     val settingsSnapshot: SettingsSnapshotStore,
     val settingEntries: Map<String, RegisteredSettingEntry<*>>,
     val settingActions: Map<String, suspend () -> Unit>,
@@ -85,6 +88,7 @@ internal class BuiltEchoRuntime(
     val authReg: AuthRegistrar?,
     val lyricsReg: LyricsRegistrar?,
     val trackerReg: TrackerRegistrar?,
+    val backgroundReg: BackgroundRegistrar?,
     val backgroundEventsOpener: (suspend () -> ExtensionEventReader)?,
     val linkResolver: (suspend (String) -> DeepLinkTarget?)?,
     val imageLoader: (suspend (String) -> ImageSource?)?,
@@ -166,6 +170,7 @@ internal class EchoRuntimeBuilder private constructor(
     private var authReg: AuthRegistrar? = null
     private var lyricsReg: LyricsRegistrar? = null
     private var trackerReg: TrackerRegistrar? = null
+    private var backgroundReg: BackgroundRegistrar? = null
     private var backgroundEventsOpener: (suspend () -> ExtensionEventReader)? = null
     private var linkReg: LinksRegistrar? = null
     private var imagesReg: ImagesRegistrar? = null
@@ -258,6 +263,11 @@ internal class EchoRuntimeBuilder private constructor(
         reg.apply(block)
     }
 
+    override fun background(block: BackgroundFeatureScope.() -> Unit) {
+        val reg = backgroundReg ?: BackgroundRegistrar(boundServices, dslErrors).also { backgroundReg = it }
+        reg.apply(block)
+    }
+
     override fun backgroundEvents(open: suspend () -> ExtensionEventReader) {
         backgroundEventsOpener = open
     }
@@ -293,6 +303,7 @@ internal class EchoRuntimeBuilder private constructor(
         }
         lyricsReg?.validate()
         trackerReg?.validate()
+        backgroundReg?.validate()
         linkReg?.validate()
         imagesReg?.validate()
         if (dslErrors.isNotEmpty()) {
@@ -306,6 +317,7 @@ internal class EchoRuntimeBuilder private constructor(
             customActions = actionsReg?.customHandlers?.values?.map { it.first }.orEmpty(),
             trackerScope = trackerReg?.scope,
             trackerProgressIntervalMs = trackerReg?.progressIntervalMs,
+            backgroundScope = backgroundReg?.scope,
             settingsSnapshot = snapshot,
             settingEntries = settingEntries.toMap(),
             settingActions = settingActions.toMap(),
@@ -327,6 +339,7 @@ internal class EchoRuntimeBuilder private constructor(
             authReg = authReg,
             lyricsReg = lyricsReg,
             trackerReg = trackerReg,
+            backgroundReg = backgroundReg,
             backgroundEventsOpener = backgroundEventsOpener,
             linkResolver = linkReg?.resolver,
             imageLoader = imagesReg?.loader,
@@ -408,6 +421,7 @@ internal class EchoRuntimeBuilder private constructor(
             if (it.hasPlaybackHandler) inferred += Capability.Tracker
             if (it.hasMarkHandler) inferred += Capability.TrackerMark
         }
+        if (backgroundReg?.forTrackHandler != null) inferred += Capability.Background
         if (backgroundEventsOpener != null) inferred += Capability.BackgroundEvents
         if (linkReg?.resolver != null) inferred += Capability.DeepLink
         if (imagesReg?.loader != null) inferred += Capability.CustomImage

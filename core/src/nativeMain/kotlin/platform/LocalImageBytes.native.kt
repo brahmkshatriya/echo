@@ -1,5 +1,7 @@
 package dev.brahmkshatriya.echo.app.platform
 
+import dev.brahmkshatriya.echo.host.createPlatformImageProcessor
+import dev.brahmkshatriya.echo.models.ImageFormat
 import dev.brahmkshatriya.echo.models.ImageSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -12,8 +14,11 @@ import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
 
 private const val NATIVE_IMAGE_READ_CHUNK_BYTES: Long = 16L * 1024L
+private const val NATIVE_IMAGE_RESIZE_THRESHOLD_BYTES: Int = 256 * 1024
 private const val NATIVE_MAX_TRACKER_IMAGE_BYTES: Int = 512 * 1024
-private const val NATIVE_MAX_JPEG_STRIP_SOURCE_BYTES: Int = 4 * 1024 * 1024
+private const val NATIVE_MAX_SOURCE_IMAGE_BYTES: Int = 8 * 1024 * 1024
+private const val NATIVE_TRACKER_IMAGE_MAX_EDGE_PX: Int = 512
+private const val NATIVE_TRACKER_IMAGE_JPEG_QUALITY: Int = 88
 
 actual fun localFileUriExists(uri: String): Boolean {
     val localPath = fileUriToLocalPath(uri) ?: return false
@@ -35,16 +40,32 @@ actual suspend fun readLocalImageSourceBytes(
         val fsPath = Path(localPath)
         val meta = SystemFileSystem.metadataOrNull(fsPath) ?: return@withContext null
         if (!meta.isRegularFile || meta.size <= 0L) return@withContext null
-        val isLikelyJpeg = localPath.endsWith(".jpg", ignoreCase = true) ||
-            localPath.endsWith(".jpeg", ignoreCase = true)
-        val readLimit = if (isLikelyJpeg) {
-            minOf(maxOf(maxBytes, effectiveCap), NATIVE_MAX_JPEG_STRIP_SOURCE_BYTES).toLong()
-        } else {
-            effectiveCap.toLong()
-        }
+        val readLimit = minOf(maxOf(maxBytes, effectiveCap), NATIVE_MAX_SOURCE_IMAGE_BYTES).toLong()
         if (meta.size > readLimit) return@withContext null
         val raw = readBoundedNativeBytes(fsPath, readLimit) ?: return@withContext null
         if (raw.isEmpty()) return@withContext null
+        if (raw.size <= minOf(effectiveCap, NATIVE_IMAGE_RESIZE_THRESHOLD_BYTES)) {
+            return@withContext ImageSource.Bytes(
+                data = raw,
+                mimeType = detectLocalImageMimeType(raw, localPath),
+            )
+        }
+        val reencoded = try {
+            createPlatformImageProcessor().reencode(
+                bytes = raw,
+                format = ImageFormat.Jpeg,
+                quality = NATIVE_TRACKER_IMAGE_JPEG_QUALITY,
+                maxWidth = NATIVE_TRACKER_IMAGE_MAX_EDGE_PX,
+                maxHeight = NATIVE_TRACKER_IMAGE_MAX_EDGE_PX,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
+        if (reencoded != null && reencoded.bytes.isNotEmpty() && reencoded.bytes.size <= effectiveCap) {
+            return@withContext ImageSource.Bytes(data = reencoded.bytes, mimeType = reencoded.mimeType)
+        }
         val bytes = shrinkOversizedImageIfPossible(raw, effectiveCap) ?: return@withContext null
         ImageSource.Bytes(data = bytes, mimeType = detectLocalImageMimeType(bytes, localPath))
     } catch (cancelled: CancellationException) {

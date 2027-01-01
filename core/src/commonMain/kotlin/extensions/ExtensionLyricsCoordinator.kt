@@ -1,11 +1,14 @@
 package dev.brahmkshatriya.echo.app.extensions
 
 import dev.brahmkshatriya.echo.app.errors.recordReportedError
+import dev.brahmkshatriya.echo.app.storage.CachedLyricsSearchHistory
 import dev.brahmkshatriya.echo.app.storage.CachedLyricsSelection
+import dev.brahmkshatriya.echo.app.storage.CachedPastLyricsSelection
 import dev.brahmkshatriya.echo.app.storage.CrashLogKind
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LineLyric
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.Lyrics as UiLyrics
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LyricsPosition
+import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LyricsSearchHistoryItem
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LyricsSelectionItem
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.LyricsTimingIndex
 import dev.brahmkshatriya.echo.app.ui.player.song.lyrics.TimedToken
@@ -29,6 +32,9 @@ data class LyricsQueryResult(
     val explicitlyDeselected: Boolean = false,
     val fromCache: Boolean = false,
     val savedOffsetMs: Long = 0L,
+    val pastSelectedItems: List<LyricsSelectionItem> = emptyList(),
+    val pastSelectedOffsets: Map<String, Long> = emptyMap(),
+    val searchHistory: List<LyricsSearchHistoryItem> = emptyList(),
 )
 
 /**
@@ -52,10 +58,16 @@ internal class ExtensionLyricsCoordinator(
         forceRefresh: Boolean = false,
         extensionIdFilter: String? = null,
     ): LyricsQueryResult = withContext(extensions.dispatcher) {
-        val targets = extensions.lyricsExtensions.filter { ext ->
-            val matchesFilter = extensionIdFilter == null || ext.id == extensionIdFilter
-            matchesFilter && ext.handle != null && ext.capabilities.hasLyricsCapabilities()
-        }
+        val targets = orderLyricsExtensionsForTrack(
+            targets = extensions.lyricsExtensions.filter { ext ->
+                shouldQueryLyricsExtension(
+                    ext = ext,
+                    trackExtensionId = trackExtensionId,
+                    extensionIdFilter = extensionIdFilter,
+                )
+            },
+            trackExtensionId = trackExtensionId,
+        )
         val outcomes = coroutineScope {
             targets.map { ext ->
                 async {
@@ -73,14 +85,23 @@ internal class ExtensionLyricsCoordinator(
         val errors = outcomes.mapNotNull { it.error }
         val allFromCache = outcomes.isNotEmpty() && outcomes.all { it.fromCache }
 
+        val lyricsCache = extensions.database.lyricsCache
         val savedSelection = runCatchingNonCancellation {
-            extensions.database.lyricsCache.readSelection(trackExtensionId, track.id)
+            lyricsCache.readSelection(trackExtensionId, track.id)
         }.getOrNull()
+        val selectionHistory = runCatchingNonCancellation {
+            lyricsCache.readSelectionHistory(trackExtensionId, track.id)
+        }.getOrDefault(emptyList())
+        val searchHistory = runCatchingNonCancellation {
+            lyricsCache.readSearchHistory(trackExtensionId, track.id)
+        }.getOrDefault(emptyList())
 
         buildLyricsQueryResult(
             items = results,
             errors = errors,
             savedSelection = savedSelection,
+            selectionHistory = selectionHistory,
+            searchHistory = searchHistory,
             mediaUri = mediaUri,
             fromCache = allFromCache,
             extensionIdFilter = extensionIdFilter,
@@ -92,6 +113,7 @@ internal class ExtensionLyricsCoordinator(
         trackId: String,
         item: LyricsSelectionItem?,
         offsetMs: Long = 0L,
+        recordInHistory: Boolean = false,
     ) = runDetached {
         val lyricsCache = extensions.database.lyricsCache
         runCatchingNonCancellation {
@@ -104,6 +126,7 @@ internal class ExtensionLyricsCoordinator(
                     lyricsId = null,
                     item = null,
                     offsetMs = 0L,
+                    recordInHistory = false,
                 )
             } else {
                 lyricsCache.saveSelection(
@@ -114,8 +137,79 @@ internal class ExtensionLyricsCoordinator(
                     lyricsId = item.lyricsId.ifBlank { item.selectionKey },
                     item = item.rawLyrics,
                     offsetMs = offsetMs,
+                    recordInHistory = recordInHistory,
                 )
             }
+        }
+    }
+
+    suspend fun recordLyricsSelectionHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        item: LyricsSelectionItem,
+        offsetMs: Long = 0L,
+    ) = runDetached {
+        runCatchingNonCancellation {
+            extensions.database.lyricsCache.recordSelectionHistory(
+                trackExtensionId = trackExtensionId,
+                trackId = trackId,
+                lyricsExtensionId = item.lyricsExtensionId.ifBlank { item.extension },
+                lyricsExtensionName = item.extension,
+                lyricsId = item.lyricsId.ifBlank { item.selectionKey },
+                item = item.rawLyrics,
+                offsetMs = offsetMs,
+            )
+        }
+    }
+
+    suspend fun deleteLyricsSelectionHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        item: LyricsSelectionItem,
+    ) = runDetached {
+        runCatchingNonCancellation {
+            extensions.database.lyricsCache.deleteSelectionHistory(
+                trackExtensionId = trackExtensionId,
+                trackId = trackId,
+                lyricsExtensionId = item.lyricsExtensionId.ifBlank { item.extension },
+                lyricsId = item.lyricsId.ifBlank { item.selectionKey },
+            )
+        }
+    }
+
+    suspend fun recordLyricsSearchHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        query: String,
+        extensionId: String? = null,
+        extensionName: String? = null,
+    ) = runDetached {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@runDetached
+        val resolvedExtensionName = extensionName
+            ?: extensionId?.let { id -> (extensions.getExtensionSnapshot(id) ?: extensions.get(id))?.name }
+        runCatchingNonCancellation {
+            extensions.database.lyricsCache.recordSearchHistory(
+                trackExtensionId = trackExtensionId,
+                trackId = trackId,
+                query = clean,
+                lyricsExtensionId = extensionId,
+                lyricsExtensionName = resolvedExtensionName,
+            )
+        }
+    }
+
+    suspend fun deleteLyricsSearchHistory(
+        trackExtensionId: String?,
+        trackId: String,
+        query: String,
+    ) = runDetached {
+        runCatchingNonCancellation {
+            extensions.database.lyricsCache.deleteSearchHistory(
+                trackExtensionId = trackExtensionId,
+                trackId = trackId,
+                query = query,
+            )
         }
     }
 
@@ -242,20 +336,90 @@ internal class ExtensionLyricsCoordinator(
     }
 
     private fun buildLyricsQueryResult(
-        items: MutableList<LyricsSelectionItem>,
+        items: List<LyricsSelectionItem>,
         errors: List<Pair<String, Throwable>>,
         savedSelection: CachedLyricsSelection?,
+        selectionHistory: List<CachedPastLyricsSelection>,
+        searchHistory: List<CachedLyricsSearchHistory>,
         mediaUri: String,
         fromCache: Boolean,
         extensionIdFilter: String? = null,
     ): LyricsQueryResult {
+        val historyQueries = searchHistory.map { entry ->
+            LyricsSearchHistoryItem(
+                query = entry.query,
+                extensionId = entry.lyricsExtensionId,
+                extensionName = entry.lyricsExtensionName,
+                lastUsedAtMs = entry.lastUsedAtMs,
+            )
+        }
+        val pastSelected = mutableListOf<LyricsSelectionItem>()
+        val pastOffsets = LinkedHashMap<String, Long>()
+        val seenPastKeys = LinkedHashSet<String>()
+
+        fun resolveCachedLyricsItem(
+            targetExtId: String,
+            targetExtName: String?,
+            targetLyricsId: String,
+            raw: ExtLyrics?,
+        ): LyricsSelectionItem? {
+            val existingMatch = items.firstOrNull { candidate ->
+                (candidate.lyricsExtensionId == targetExtId || candidate.extension == targetExtId) &&
+                    (candidate.lyricsId == targetLyricsId || candidate.selectionKey == targetLyricsId)
+            }
+            if (existingMatch != null) return existingMatch
+            if (extensionIdFilter != null && targetExtId != extensionIdFilter) return null
+            return raw?.let { source ->
+                toUiLyricsSelectionItem(
+                    extensionId = targetExtId,
+                    extensionName = targetExtName ?: targetExtId,
+                    source = source,
+                    mediaUri = mediaUri,
+                )
+            }
+        }
+
+        val resolvedSavedItem = if (savedSelection != null && !savedSelection.isExplicitlyDeselected) {
+            resolveCachedLyricsItem(
+                targetExtId = savedSelection.lyricsExtensionId.orEmpty(),
+                targetExtName = savedSelection.lyricsExtensionName,
+                targetLyricsId = savedSelection.lyricsId.orEmpty(),
+                raw = savedSelection.item,
+            )
+        } else {
+            null
+        }
+        if (resolvedSavedItem != null && seenPastKeys.add(resolvedSavedItem.selectionKey)) {
+            pastSelected.add(resolvedSavedItem)
+            pastOffsets[resolvedSavedItem.selectionKey] = savedSelection?.offsetMs ?: 0L
+        }
+
+        fun resolveHistoryEntry(entry: CachedPastLyricsSelection): LyricsSelectionItem? =
+            resolveCachedLyricsItem(
+                targetExtId = entry.lyricsExtensionId,
+                targetExtName = entry.lyricsExtensionName,
+                targetLyricsId = entry.lyricsId,
+                raw = entry.item,
+            )
+
+        for (entry in selectionHistory) {
+            val resolved = resolveHistoryEntry(entry) ?: continue
+            if (seenPastKeys.add(resolved.selectionKey)) {
+                pastSelected.add(resolved)
+                pastOffsets[resolved.selectionKey] = entry.offsetMs
+            }
+        }
+
         if (savedSelection == null) {
             return LyricsQueryResult(
                 items = items,
                 errors = errors,
-                preferredSelection = items.firstOrNull(),
+                preferredSelection = selectPreferredAutoLyrics(items),
                 explicitlyDeselected = false,
                 fromCache = fromCache,
+                pastSelectedItems = pastSelected,
+                pastSelectedOffsets = pastOffsets,
+                searchHistory = historyQueries,
             )
         }
         if (savedSelection.isExplicitlyDeselected) {
@@ -265,47 +429,21 @@ internal class ExtensionLyricsCoordinator(
                 preferredSelection = null,
                 explicitlyDeselected = true,
                 fromCache = fromCache,
+                pastSelectedItems = pastSelected,
+                pastSelectedOffsets = pastOffsets,
+                searchHistory = historyQueries,
             )
-        }
-        val targetExtId = savedSelection.lyricsExtensionId.orEmpty()
-        val targetLyricsId = savedSelection.lyricsId.orEmpty()
-        val existingMatch = items.firstOrNull { candidate ->
-            (candidate.lyricsExtensionId == targetExtId || candidate.extension == targetExtId) &&
-                (candidate.lyricsId == targetLyricsId || candidate.selectionKey == targetLyricsId)
-        }
-        if (existingMatch != null) {
-            return LyricsQueryResult(
-                items = items,
-                errors = errors,
-                preferredSelection = existingMatch,
-                explicitlyDeselected = false,
-                fromCache = fromCache,
-                savedOffsetMs = savedSelection.offsetMs,
-            )
-        }
-        val includeSavedCustom = extensionIdFilter == null || targetExtId == extensionIdFilter
-        val customItem = if (includeSavedCustom) {
-            savedSelection.item?.let { raw ->
-                toUiLyricsSelectionItem(
-                    extensionId = targetExtId,
-                    extensionName = savedSelection.lyricsExtensionName ?: targetExtId,
-                    source = raw,
-                    mediaUri = mediaUri,
-                )
-            }
-        } else {
-            null
-        }
-        if (customItem != null) {
-            items.add(0, customItem)
         }
         return LyricsQueryResult(
             items = items,
             errors = errors,
-            preferredSelection = customItem ?: items.firstOrNull(),
+            preferredSelection = resolvedSavedItem ?: selectPreferredAutoLyrics(items),
             explicitlyDeselected = false,
             fromCache = fromCache,
-            savedOffsetMs = if (customItem != null) savedSelection.offsetMs else 0L,
+            savedOffsetMs = if (resolvedSavedItem != null) savedSelection.offsetMs else 0L,
+            pastSelectedItems = pastSelected,
+            pastSelectedOffsets = pastOffsets,
+            searchHistory = historyQueries,
         )
     }
 
@@ -413,4 +551,51 @@ internal class ExtensionLyricsCoordinator(
     private companion object {
         const val MAX_LYRICS_CANDIDATES = 6
     }
+}
+
+/**
+ * Determines whether [ext] should be queried for automatic track lyrics.
+ *
+ * When [extensionIdFilter] is null and [trackExtensionId] is known, only the track's owning
+ * extension and standalone lyrics extensions (those without content capabilities) are queried.
+ * Foreign content extensions are skipped so playing a track from one service does not wake
+ * unrelated content VMs or pass incompatible track IDs across services.
+ */
+internal fun shouldQueryLyricsExtension(
+    ext: ManagedExtension,
+    trackExtensionId: String,
+    extensionIdFilter: String?,
+): Boolean {
+    if (ext.handle == null || !ext.capabilities.hasLyricsCapabilities()) return false
+    if (extensionIdFilter != null) return ext.id == extensionIdFilter
+    return trackExtensionId.isBlank() || ext.id == trackExtensionId || !ext.hasContentCapabilities
+}
+
+/**
+ * Orders queried lyrics extensions so the track's owning extension always precedes standalone
+ * lyrics extensions while preserving the user's relative extension order for everything else.
+ */
+internal fun orderLyricsExtensionsForTrack(
+    targets: List<ManagedExtension>,
+    trackExtensionId: String,
+): List<ManagedExtension> {
+    if (trackExtensionId.isBlank() || targets.size <= 1) return targets
+    val partitioned = targets.partition { it.id == trackExtensionId }
+    return if (partitioned.first.isEmpty()) targets else partitioned.first + partitioned.second
+}
+
+/**
+ * Selects the best automatic lyrics candidate in strict sync-granularity order:
+ * word-synced first, then line-synced, then plain text. Ties preserve [items] order
+ * (owning track extension first, followed by the user's configured extension order).
+ */
+internal fun selectPreferredAutoLyrics(items: List<LyricsSelectionItem>): LyricsSelectionItem? {
+    if (items.isEmpty()) return null
+    return items.minByOrNull { lyricsAutoSelectionPriority(it.lyrics) }
+}
+
+private fun lyricsAutoSelectionPriority(lyrics: UiLyrics): Int = when (lyrics) {
+    is UiLyrics.Word -> if (lyrics.lines.any { it.tokens.isNotEmpty() }) 0 else 3
+    is UiLyrics.Line -> if (lyrics.lines.any { it.text.isNotBlank() }) 1 else 3
+    is UiLyrics.Simple -> if (lyrics.text.isNotBlank()) 2 else 3
 }

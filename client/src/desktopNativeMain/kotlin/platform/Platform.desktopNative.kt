@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package dev.brahmkshatriya.echo.app.platform
 
 import androidx.compose.runtime.Composable
@@ -21,6 +23,7 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +34,7 @@ import sdl3.SDL_EnableScreenSaver
 import sdl3.SDL_FlashOperation
 import sdl3.SDL_FlashWindow
 import sdl3.SDL_GL_GetCurrentContext
+import sdl3.SDL_GetCurrentVideoDriver
 import sdl3.SDL_GetDisplayBounds
 import sdl3.SDL_GetDisplayUsableBounds
 import sdl3.SDL_GetDisplays
@@ -47,7 +51,10 @@ import sdl3.SDL_TOUCH_DEVICE_DIRECT
 import cnames.structs.SDL_Window
 import sdl3.SDL_WINDOW_HIDDEN
 import sdl3.SDL_WINDOW_INPUT_FOCUS
+import sdl3.SDL_WINDOW_MINIMIZED
 import sdl3.SDL_free
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.roundToInt
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.OsFamily
@@ -233,20 +240,63 @@ fun resolveClampedDesktopWindowPosition(
     return WindowPosition.Absolute(clampedX.dp, clampedY.dp)
 }
 
+private val desktopAttentionRequested = AtomicBoolean(false)
+
+@OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
+private fun isWaylandDesktopSession(): Boolean =
+    NativePlatform.osFamily == OsFamily.LINUX &&
+        SDL_GetCurrentVideoDriver()?.toKString() == "wayland"
+
+/**
+ * Returns whether the desktop window is genuinely minimized according to SDL
+ * (`SDL_WINDOW_MINIMIZED`), distinguishing real minimize from Wayland
+ * `SDL_EVENT_WINDOW_OCCLUDED` (`XDG_TOPLEVEL_STATE_SUSPENDED`) emitted on virtual desktop
+ * switches or when covered by another window.
+ */
+@OptIn(ExperimentalForeignApi::class)
+fun isDesktopWindowMinimizedInOs(): Boolean = memScoped {
+    val count = alloc<IntVar>()
+    val windows = SDL_GetWindows(count.ptr) ?: return@memScoped false
+    try {
+        var foundVisibleWindow = false
+        for (index in 0 until count.value) {
+            val win = windows[index] ?: continue
+            val flags = SDL_GetWindowFlags(win)
+            if ((flags and SDL_WINDOW_HIDDEN) != 0UL) continue
+            foundVisibleWindow = true
+            if ((flags and SDL_WINDOW_MINIMIZED) == 0UL) return@memScoped false
+        }
+        foundVisibleWindow
+    } finally {
+        SDL_free(windows)
+    }
+}
+
 @OptIn(ExperimentalForeignApi::class)
 fun requestDesktopWindowAttention() {
-    flashDesktopWindows(SDL_FlashOperation.SDL_FLASH_UNTIL_FOCUSED)
+    if (flashDesktopWindows(SDL_FlashOperation.SDL_FLASH_UNTIL_FOCUSED)) {
+        desktopAttentionRequested.store(true)
+    }
 }
 
 @OptIn(ExperimentalForeignApi::class)
 fun clearDesktopWindowAttention() {
+    if (!desktopAttentionRequested.exchange(false)) return
+    // SDL3's Wayland_FlashWindow ignores SDL_FlashOperation and unconditionally fires an
+    // xdg_activation_v1 urgency request even for SDL_FLASH_CANCEL. Wayland compositors clear
+    // urgency automatically when the window gains focus.
+    if (isWaylandDesktopSession()) return
     flashDesktopWindows(SDL_FlashOperation.SDL_FLASH_CANCEL)
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private fun flashDesktopWindows(operation: SDL_FlashOperation) = memScoped {
+private fun flashDesktopWindows(operation: SDL_FlashOperation): Boolean = memScoped {
+    if (operation == SDL_FlashOperation.SDL_FLASH_CANCEL && isWaylandDesktopSession()) {
+        return@memScoped false
+    }
     val count = alloc<IntVar>()
-    val windows = SDL_GetWindows(count.ptr) ?: return@memScoped
+    val windows = SDL_GetWindows(count.ptr) ?: return@memScoped false
+    var flashedAny = false
     try {
         for (index in 0 until count.value) {
             val win = windows[index] ?: continue
@@ -256,11 +306,14 @@ private fun flashDesktopWindows(operation: SDL_FlashOperation) = memScoped {
             ) {
                 continue
             }
-            SDL_FlashWindow(win, operation)
+            if (SDL_FlashWindow(win, operation)) {
+                flashedAny = true
+            }
         }
     } finally {
         SDL_free(windows)
     }
+    flashedAny
 }
 
 private const val FINALIZER_DRAIN_DELAY_MS = 150L

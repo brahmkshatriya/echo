@@ -1,6 +1,6 @@
 package dev.brahmkshatriya.echo.offline
 
-import dev.brahmkshatriya.echo.models.CategoryColor
+import dev.brahmkshatriya.echo.models.CardColor
 import dev.brahmkshatriya.echo.models.CategoryImage
 import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedFilter
@@ -729,7 +729,7 @@ internal fun genreToCategory(
         title = genre.name,
         subtitle = subtitle,
         image = sampleCover?.let(CategoryImage::Angled),
-        backgroundColor = CategoryColor.Custom(color),
+        backgroundColor = CardColor.Custom(color),
         feed = FeedRef(
             id = FEED_GENRE,
             title = genre.name,

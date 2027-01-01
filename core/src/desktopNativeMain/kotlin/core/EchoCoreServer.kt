@@ -16,8 +16,11 @@ import dev.brahmkshatriya.echo.app.platform.EchoLogLevel
 import dev.brahmkshatriya.echo.app.platform.createHeadlessDesktopPlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.echoPlatformLog
 import dev.brahmkshatriya.echo.app.playback.PlatformVideoFrameCapture
+import dev.brahmkshatriya.echo.app.playback.PlayableSource
 import dev.brahmkshatriya.echo.app.playback.PlayerAudioStreamInfo
 import dev.brahmkshatriya.echo.app.playback.PlayerDeck
+import dev.brahmkshatriya.echo.app.playback.PlayerDeckConfig
+import dev.brahmkshatriya.echo.app.playback.PlayerMediaStatus
 import dev.brahmkshatriya.echo.app.playback.ReplayGainConfig
 import dev.brahmkshatriya.echo.app.playback.VideoScale
 import dev.brahmkshatriya.echo.app.settings.AppSettingsSnapshot
@@ -384,6 +387,15 @@ private class EchoCoreServerInstance(
     private var currentVideoShmName: String? = null
     private var currentVideoShmSize: Int = 0
 
+    private val bgVideoLock = Mutex()
+    private var bgVideoDeck: PlayerDeck? = null
+    private var bgVideoOwnerClient: CoreClientSession? = null
+    private var bgVideoLoopJob: Job? = null
+    private var bgVideoStreamJob: Job? = null
+    private var bgVideoShmWriter: CoreShmVideoWriter? = null
+    private var bgVideoDirectAttached: Boolean = false
+    private var bgVideoPlaying: Boolean = true
+
     private val runtime: EchoAppRuntime = EchoAppRuntime.createHeadlessCore(
         playback = createHeadlessDesktopPlaybackComponent(dispatcher = coreMain),
         builtInArchives = desktopBuiltInExtensionArchives(),
@@ -463,6 +475,7 @@ private class EchoCoreServerInstance(
             cliSubscribersFlow.value.forEach { it.close() }
             cliSubscribersFlow.value = emptyList()
             stopVideoCapture()
+            stopBackgroundVideoCapture()
             cancelAllPendingRelays()
             runCatchingNonCancellation { packageStaging.close() }
             trayActiveFlow.value = false
@@ -985,6 +998,26 @@ private class EchoCoreServerInstance(
                 stopVideoCaptureIfOwner(client)
                 CoreResponse.UnitOk
             }
+            is CoreRequest.AttachBackgroundVideo -> {
+                val scale = VideoScale.entries.firstOrNull { it.name == req.scale } ?: VideoScale.Crop
+                startBackgroundVideoCapture(
+                    owner = client,
+                    url = req.url,
+                    headers = req.headers,
+                    maxWidth = req.maxWidth,
+                    maxHeight = req.maxHeight,
+                    scale = scale,
+                    playing = req.playing,
+                )
+            }
+            is CoreRequest.SetBackgroundVideoPlaying -> {
+                setBackgroundVideoPlaying(client, req.playing)
+                CoreResponse.UnitOk
+            }
+            CoreRequest.DetachBackgroundVideo -> {
+                stopBackgroundVideoIfOwner(client)
+                CoreResponse.UnitOk
+            }
             CoreRequest.GetAppSettings -> CoreResponse.AppSettingsResult(settingsStore.snapshot)
             is CoreRequest.UpdateAppSettings -> {
                 settingsStore.update { req.snapshot }
@@ -1156,6 +1189,7 @@ private class EchoCoreServerInstance(
             uiMatch to removedCli.size
         }
         stopVideoCaptureIfOwner(client, allowUnowned = false)
+        stopBackgroundVideoIfOwner(client, allowUnowned = false)
         failPendingRelaysForClient(client.id)
         if (!wasUi) {
             if (attachedUiFlow.value == null && remainingCliCount == 0) {
@@ -1401,6 +1435,151 @@ private class EchoCoreServerInstance(
         job?.cancelAndJoin()
         closeQuietly { writer?.close() }
         runCatchingNonCancellation { directDeck?.detachDirectVideoShm() }
+    }
+
+    private suspend fun startBackgroundVideoCapture(
+        owner: CoreClientSession,
+        url: String,
+        headers: Map<String, String>,
+        maxWidth: Int,
+        maxHeight: Int,
+        scale: VideoScale,
+        playing: Boolean,
+    ): CoreResponse.VideoAttached = bgVideoLock.withLock {
+        val width = maxWidth.coerceIn(64, VIDEO_MAX_DIMENSION)
+        val height = maxHeight.coerceIn(64, VIDEO_MAX_DIMENSION)
+        stopBackgroundVideoLocked()
+        check(!owner.closed.load() && !shuttingDown.load()) { "Client disconnected before background video attach" }
+        val engine = withContext(coreMain) { runtime.playback.session.engine.activeEngine }
+            ?: error("No player engine available for background video")
+        val deck = engine.createDeck(
+            PlayerDeckConfig(
+                requireHls = url.contains(".m3u8", ignoreCase = true),
+                audioOnly = false,
+                enableCache = true,
+            ),
+        )
+        bgVideoDeck = deck
+        bgVideoOwnerClient = owner
+        bgVideoPlaying = playing
+        try {
+            deck.muted = true
+            deck.setVolume(0.0)
+            val loadResult = deck.load(
+                source = PlayableSource.Http(uri = url, headers = headers),
+                playWhenReady = playing,
+                uriOverride = url,
+            )
+            loadResult.getOrThrow()
+            bgVideoLoopJob = scope.launch {
+                deck.state.collect { state ->
+                    if (state.status == PlayerMediaStatus.Ended && bgVideoPlaying) {
+                        deck.seekTo(0L)
+                        deck.play()
+                    }
+                }
+            }
+            val directShm = deck.attachDirectVideoShm(width, height, scale)
+            if (directShm != null) {
+                bgVideoDirectAttached = true
+                CoreResponse.VideoAttached(shmName = directShm.shmName, sizeBytes = directShm.sizeBytes)
+            } else {
+                val maxBytes = width * height * 4
+                val shmName = "echo_bgvideo_${coreCurrentPid()}_${nextRelayId.fetchAndAdd(1L)}"
+                val writer = createCoreShmVideoWriter(shmName, maxBytes)
+                    ?: error("Could not allocate shared memory background video buffer")
+                bgVideoShmWriter = writer
+                bgVideoStreamJob = scope.launch {
+                    runFixedDeckVideoCaptureLoop(owner, deck, writer, width, height, scale)
+                }
+                CoreResponse.VideoAttached(shmName = writer.name, sizeBytes = writer.capacityBytes)
+            }
+        } catch (t: Throwable) {
+            withContext(NonCancellable) { stopBackgroundVideoLocked() }
+            throw t
+        }
+    }
+
+    private suspend fun setBackgroundVideoPlaying(
+        client: CoreClientSession,
+        playing: Boolean,
+    ) = bgVideoLock.withLock {
+        if (bgVideoOwnerClient !== client) return@withLock
+        bgVideoPlaying = playing
+        val deck = bgVideoDeck ?: return@withLock
+        if (playing) {
+            if (deck.state.value.status == PlayerMediaStatus.Ended) {
+                deck.seekTo(0L)
+            }
+            deck.play()
+        } else {
+            deck.pause()
+        }
+    }
+
+    private suspend fun stopBackgroundVideoIfOwner(
+        client: CoreClientSession,
+        allowUnowned: Boolean = true,
+    ) = bgVideoLock.withLock {
+        val matches = bgVideoOwnerClient === client || (allowUnowned && bgVideoOwnerClient == null)
+        if (matches) stopBackgroundVideoLocked()
+    }
+
+    private suspend fun stopBackgroundVideoCapture() = bgVideoLock.withLock {
+        stopBackgroundVideoLocked()
+    }
+
+    private suspend fun stopBackgroundVideoLocked() {
+        val loopJob = bgVideoLoopJob.also { bgVideoLoopJob = null }
+        val streamJob = bgVideoStreamJob.also { bgVideoStreamJob = null }
+        val writer = bgVideoShmWriter.also { bgVideoShmWriter = null }
+        val deck = bgVideoDeck.also { bgVideoDeck = null }
+        val hadDirect = bgVideoDirectAttached.also { bgVideoDirectAttached = false }
+        bgVideoOwnerClient = null
+        loopJob?.cancelAndJoin()
+        streamJob?.cancelAndJoin()
+        closeQuietly { writer?.close() }
+        if (deck != null) {
+            if (hadDirect) runCatchingNonCancellation { deck.detachDirectVideoShm() }
+            runCatchingNonCancellation { deck.stop() }
+            closeQuietly { deck.close() }
+        }
+    }
+
+    private suspend fun runFixedDeckVideoCaptureLoop(
+        owner: CoreClientSession,
+        deck: PlayerDeck,
+        writer: CoreShmVideoWriter,
+        width: Int,
+        height: Int,
+        scale: VideoScale,
+    ) {
+        val buffer = ByteArray(width * height * 4)
+        val stride = width * 4
+        val capture = deck.createVideoFrameCapture() ?: return
+        try {
+            while (scope.isActive && !owner.closed.load() && !shuttingDown.load()) {
+                if (attachedUiFlow.value === owner && !uiForegroundFlow.value) {
+                    uiForegroundFlow.first { it || owner.closed.load() || attachedUiFlow.value !== owner }
+                    continue
+                }
+                val rendered = buffer.usePinned { pinned ->
+                    capture.renderFrameBgra(
+                        pixels = pinned.addressOf(0),
+                        width = width,
+                        height = height,
+                        stride = stride,
+                        scale = scale,
+                    )
+                }
+                if (rendered) {
+                    writer.publishFrame(width, height, stride, buffer)
+                }
+                delay(VIDEO_FRAME_INTERVAL_MS.milliseconds)
+            }
+        } finally {
+            closeQuietly { capture.close() }
+        }
     }
 
     private suspend fun runVideoCaptureLoop(

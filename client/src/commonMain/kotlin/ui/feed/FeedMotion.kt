@@ -240,7 +240,9 @@ internal fun AnimatedFeedTabsBar(
 ) {
     val visible = tabs.size > 1
     val visibleState = remember(tabsState) {
-        MutableTransitionState(!tabsState.startedEmpty)
+        MutableTransitionState(!tabsState.startedEmpty).apply {
+            targetState = visible
+        }
     }
     val retainedRef = remember(tabsState) { RetainedTabsRef(tabs, selectedTabId) }
     val displayTabs = if (visible) tabs else retainedRef.tabs

@@ -282,7 +282,7 @@ private val coverExtractionScope = CoroutineScope(SupervisorJob() + Dispatchers.
 private val coverExtractionPermits = Semaphore(2)
 private val inFlightCoverExtractions = HashSet<Any>()
 
-private const val LIST_COVER_TOP_EXTRACT_FRACTION = 0.20f
+internal const val LIST_COVER_TOP_EXTRACT_FRACTION = 0.20f
 
 private fun coverColorCacheKey(
     source: ImageSource?,
@@ -773,6 +773,7 @@ internal fun MediaCover(
     compact: Boolean = false,
     aspectRatio: Float = 1f,
     cornerRadius: Dp = MediaCoverCornerRadius,
+    extractColorKey: Any? = null,
 ) {
     val isArtist = item is Artist
     val isList = item is MediaList && showListStack
@@ -784,7 +785,7 @@ internal fun MediaCover(
             topFraction = LIST_COVER_TOP_EXTRACT_FRACTION,
         )
     } else {
-        null to null
+        extractColorKey to null
     }
 
     Box(modifier = modifier) {
@@ -822,7 +823,7 @@ internal fun MediaCover(
                     contentDescription = item.title,
                     modifier = Modifier.fillMaxSize(),
                     extensionPackageId = extensionPackageId,
-                    contentScale = ContentScale.Crop,
+                    contentScale = if (isArtist) ContentScale.Crop else ContentScale.Fit,
                     fallbackIcon = mediaTypeIcon(item),
                     extractColorKey = colorCacheKey,
                     extractTopFraction = if (isList) LIST_COVER_TOP_EXTRACT_FRACTION else null,

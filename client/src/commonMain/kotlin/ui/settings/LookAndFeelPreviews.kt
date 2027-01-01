@@ -696,15 +696,18 @@ internal fun PlayerStylePreviewRow(
     } else {
         fallbackColorfulScheme
     }
+    val fallbackSurfaceScheme = remember(appTargetScheme, isDark) {
+        appTargetScheme.withPlayerPrimaryContainer(isDark)
+    }
     val surfaceStyleKey = remember(activeArtworkPalette, artworkSeed, appTargetScheme, isDark) {
         SurfacePreviewKey(useArtworkPalette, activeArtworkPalette, artworkSeed, appTargetScheme, isDark)
     }
     val surfaceStylePair by produceState<Pair<SurfacePreviewKey, ColorScheme>?>(
-        initialValue = if (activeArtworkPalette == null) surfaceStyleKey to appTargetScheme else null,
+        initialValue = if (activeArtworkPalette == null) surfaceStyleKey to fallbackSurfaceScheme else null,
         key1 = surfaceStyleKey,
     ) {
         if (activeArtworkPalette == null) {
-            value = surfaceStyleKey to appTargetScheme
+            value = surfaceStyleKey to fallbackSurfaceScheme
             return@produceState
         }
         val computed = withContext(Dispatchers.Default) {
@@ -713,9 +716,9 @@ internal fun PlayerStylePreviewRow(
         value = surfaceStyleKey to computed
     }
     val surfaceStyleScheme = if (activeArtworkPalette == null) {
-        appTargetScheme
+        fallbackSurfaceScheme
     } else {
-        surfaceStylePair?.takeIf { it.first == surfaceStyleKey }?.second ?: appTargetScheme
+        surfaceStylePair?.takeIf { it.first == surfaceStyleKey }?.second ?: fallbackSurfaceScheme
     }
 
     Row(

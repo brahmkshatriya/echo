@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.brahmkshatriya.echo.app.playback.PlayerEngine
 import dev.brahmkshatriya.echo.app.ui.theme.LocalIsDarkTheme
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -83,6 +84,31 @@ internal fun LandscapeSongPlayer(
 }
 
 @Composable
+internal fun LandscapeKineticMedia(
+    background: ActivePlayerBackground.Custom,
+    playerEngine: PlayerEngine?,
+    isCurrentItem: Boolean,
+    isPlaying: Boolean,
+    expandedForVideo: Boolean,
+    opacity: () -> Float,
+    windowPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    KineticMediaBackgroundLayer(
+        background = background,
+        playerEngine = playerEngine,
+        isCurrentItem = isCurrentItem,
+        isPlaying = isPlaying,
+        expandedForVideo = expandedForVideo,
+        modifier = modifier.landscapeKineticMask(
+            windowPadding = windowPadding,
+            blendMode = BlendMode.SrcOver,
+            opacity = opacity,
+        ),
+    )
+}
+
+@Composable
 internal fun LandscapeKineticShapes(
     artworkKey: String,
     active: Boolean,
@@ -95,43 +121,53 @@ internal fun LandscapeKineticShapes(
     KineticShapesBackground(
         artworkKey = artworkKey,
         active = active,
-        modifier = modifier
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
-                this.blendMode = blendMode
-                alpha = opacity()
-            }
-            .drawWithCache {
-                val edgeInset = 12.dp.toPx()
-                val maxInset = size.height / 4f
-                val top = maxOf(windowPadding.calculateTopPadding().toPx(), edgeInset)
-                    .coerceAtMost(maxInset)
-                val bottom = size.height -
-                    maxOf(windowPadding.calculateBottomPadding().toPx(), edgeInset)
-                        .coerceAtMost(maxInset)
-                val verticalFade = (112.dp.toPx() / (bottom - top).coerceAtLeast(1f))
-                    .coerceAtMost(0.5f)
-                val verticalMask = Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    verticalFade to Color.Black,
-                    (1f - verticalFade) to Color.Black,
-                    1f to Color.Transparent,
-                    startY = top,
-                    endY = bottom,
-                )
-                val start = size.width * 0.085f
-                val end = size.width * 0.55f
-                val rtl = layoutDirection == LayoutDirection.Rtl
-                val horizontalMask = Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, Color.Black),
-                    startX = if (rtl) size.width - start else start,
-                    endX = if (rtl) size.width - end else end,
-                )
-                onDrawWithContent {
-                    drawContent()
-                    drawRect(verticalMask, blendMode = BlendMode.DstIn)
-                    drawRect(horizontalMask, blendMode = BlendMode.DstIn)
-                }
-            },
+        modifier = modifier.landscapeKineticMask(
+            windowPadding = windowPadding,
+            blendMode = blendMode,
+            opacity = opacity,
+        ),
     )
 }
+
+private fun Modifier.landscapeKineticMask(
+    windowPadding: PaddingValues,
+    blendMode: BlendMode,
+    opacity: () -> Float,
+): Modifier = this
+    .graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+        this.blendMode = blendMode
+        alpha = opacity()
+    }
+    .drawWithCache {
+        val edgeInset = 12.dp.toPx()
+        val maxInset = size.height / 4f
+        val top = maxOf(windowPadding.calculateTopPadding().toPx(), edgeInset)
+            .coerceAtMost(maxInset)
+        val bottom = size.height -
+            maxOf(windowPadding.calculateBottomPadding().toPx(), edgeInset)
+                .coerceAtMost(maxInset)
+        val verticalFade = (112.dp.toPx() / (bottom - top).coerceAtLeast(1f))
+            .coerceAtMost(0.5f)
+        val verticalMask = Brush.verticalGradient(
+            0f to Color.Transparent,
+            verticalFade to Color.Black,
+            (1f - verticalFade) to Color.Black,
+            1f to Color.Transparent,
+            startY = top,
+            endY = bottom,
+        )
+        val start = size.width * 0.085f
+        val end = size.width * 0.55f
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val horizontalMask = Brush.horizontalGradient(
+            colors = listOf(Color.Transparent, Color.Black),
+            startX = if (rtl) size.width - start else start,
+            endX = if (rtl) size.width - end else end,
+        )
+        onDrawWithContent {
+            drawContent()
+            drawRect(verticalMask, blendMode = BlendMode.DstIn)
+            drawRect(horizontalMask, blendMode = BlendMode.DstIn)
+        }
+    }

@@ -58,6 +58,8 @@ private class CliPlaylistInfo(
     val description: String? = null,
     val trackCount: Int,
     val editable: Boolean,
+    val external: Boolean = false,
+    val sourcePath: String? = null,
 )
 
 internal fun EchoScope.registerOfflineCli(
@@ -410,14 +412,25 @@ private suspend fun CliExecutionScope.listCliPlaylists(
             add(CliPlaylistInfo(LIKED_PLAYLIST_ID, "Liked Songs", null, likedCount, editable = false))
         }
         for (pl in userPlaylists) {
-            add(CliPlaylistInfo(pl.id, pl.title, pl.description, pl.trackIds.size, editable = true))
+            add(
+                CliPlaylistInfo(
+                    id = pl.id,
+                    title = pl.title,
+                    description = controller.formatPlaylistDescription(pl),
+                    trackCount = pl.trackIds.size,
+                    editable = !pl.isExternal,
+                    external = pl.isExternal,
+                    sourcePath = pl.externalSource?.relativePath,
+                ),
+            )
         }
     }
     if (items.isEmpty()) {
         println("No playlists yet.")
     } else {
         for (item in items) {
-            println("${item.title} (${item.trackCount} tracks) [${item.id}]")
+            val tag = if (item.external) " [external]" else ""
+            println("${item.title} (${item.trackCount} tracks)$tag [${item.id}]")
         }
     }
     return CliCommandResult(exitCode = 0, dataJson = OfflineCliJson.encodeToString(items))
@@ -441,22 +454,31 @@ private suspend fun CliExecutionScope.deleteCliPlaylist(
     controller: OfflineLibraryController,
     args: CliArgs,
 ): CliCommandResult {
-    val playlists = controller.database.listPlaylists()
-    if (playlists.isEmpty()) {
+    val allPlaylists = controller.database.listPlaylists()
+    val editablePlaylists = allPlaylists.filterNot { it.isExternal }
+    val query = args.arg(1)?.trim()?.takeIf(String::isNotEmpty)
+    if (query == null && editablePlaylists.isEmpty()) {
         println("No editable playlists.")
         return CliCommandResult(exitCode = 0)
     }
-    val query = args.arg(1)?.trim()?.takeIf(String::isNotEmpty)
     val target = if (query != null) {
-        playlists.firstOrNull { it.id == query || it.title.equals(query, ignoreCase = true) }
+        val matched = allPlaylists.firstOrNull { it.id == query || it.title.equals(query, ignoreCase = true) }
             ?: return CliCommandResult(exitCode = 1, message = "Playlist not found: $query")
+        val ext = matched.externalSource
+        if (ext != null) {
+            return CliCommandResult(
+                exitCode = 1,
+                message = "External .${ext.format} playlists are managed on disk and cannot be deleted yet.",
+            )
+        }
+        matched
     } else {
-        val options = playlists.map { pl ->
+        val options = editablePlaylists.map { pl ->
             CliChoiceOption(id = pl.id, label = pl.title, detail = "${pl.trackIds.size} tracks")
         }
         val picked = choose("Select playlist to delete", options)
             ?: return CliCommandResult(exitCode = 1, message = "Cancelled")
-        playlists.firstOrNull { it.id == picked }
+        editablePlaylists.firstOrNull { it.id == picked }
             ?: return CliCommandResult(exitCode = 1, message = "Playlist not found")
     }
     if (!args.flag("yes")) {

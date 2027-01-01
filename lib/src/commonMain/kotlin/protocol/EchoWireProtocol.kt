@@ -9,6 +9,7 @@ import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.CliChoiceOption
 import dev.brahmkshatriya.echo.models.CliCommandInput
@@ -29,8 +30,10 @@ import dev.brahmkshatriya.echo.models.ExtensionInfo
 import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
+import dev.brahmkshatriya.echo.models.ImageEncodeOptions
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.Radio
@@ -437,6 +440,18 @@ public sealed interface EchoWireRequest {
     @Serializable
     public data class LyricsLoad(
         public val lyrics: Lyrics,
+    ) : EchoWireRequest
+
+    // Backgrounds
+    @Serializable
+    public data class BackgroundsForTrack(
+        public val track: Track,
+        public val extensionId: String,
+    ) : EchoWireRequest
+
+    @Serializable
+    public data class BackgroundLoad(
+        public val background: PlayerBackground,
     ) : EchoWireRequest
 
     // Tracker
@@ -980,6 +995,25 @@ public sealed interface EchoHostCallbackRequest {
     public data class HttpUploadAbort(
         public val handle: Long,
     ) : EchoHostCallbackRequest
+
+    @Serializable
+    public data class ImageReencode(
+        public val bytes: ByteArray,
+        public val options: ImageEncodeOptions = ImageEncodeOptions(),
+    ) : EchoHostCallbackRequest {
+        override fun equals(other: Any?): Boolean =
+            this === other || (
+                other is ImageReencode &&
+                    bytes.contentEquals(other.bytes) &&
+                    options == other.options
+                )
+
+        override fun hashCode(): Int {
+            var result = bytes.contentHashCode()
+            result = 31 * result + options.hashCode()
+            return result
+        }
+    }
 }
 
 /** Stream open requests accepted by [EchoWasmBridge.streamOpen]. */
@@ -1031,6 +1065,7 @@ public data class WireHandshakeResponse(
     public val customActions: List<CustomActionSpec> = emptyList(),
     public val trackerScope: TrackerScope? = null,
     public val trackerProgressIntervalMs: Long? = null,
+    public val backgroundScope: BackgroundScope? = null,
     public val playerEngine: EchoPlayerEngineDescriptor? = null,
     public val cliCommands: List<CliCommandSpec> = emptyList(),
     public val hasSettingChangeListeners: Boolean = false,

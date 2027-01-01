@@ -23,7 +23,10 @@ import dev.brahmkshatriya.echo.app.ui.components.stickyHeaderEdgeMask
 import dev.brahmkshatriya.echo.models.FeedFilter
 import dev.brahmkshatriya.echo.models.FeedFilterGroup
 import dev.brahmkshatriya.echo.models.FeedFilterOption
+import dev.brahmkshatriya.echo.models.CategoryStyle
 import dev.brahmkshatriya.echo.models.FeedItem
+import dev.brahmkshatriya.echo.models.MediaCardStyle
+import dev.brahmkshatriya.echo.models.SectionLayout
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 
@@ -337,6 +340,7 @@ internal fun LazyListScope.feedSectionItems(
                     onRefreshFeed = onRefreshFeed,
                     fillViewport = fillViewport,
                     endSpacerMinHeight = endSpacerMinHeight,
+                    precededBySectionHeader = !sectionHeaderTitle.isNullOrBlank(),
                     precededByButtons = emitButtons || showStaleBanner,
                 )
             }
@@ -524,76 +528,102 @@ private fun MaterialGroupScope.emitFeedBodyCards(
     onRefreshFeed: (() -> Unit)?,
     fillViewport: Boolean,
     endSpacerMinHeight: Dp,
+    precededBySectionHeader: Boolean,
     precededByButtons: Boolean,
 ) {
     val trackQueueForRows = if (state.buttons.showPlayAndShuffle || numberedMediaRows) allTracks else null
     val trackIndexByItemIndex = if (trackQueueForRows != null) state.extractedTrackIndexByItemIndex else null
+    val subtitleContext = state.localSubtitleContext
     val items = state.displayItems
+    val hasPrecedingTopCard = precededBySectionHeader || precededByButtons
     var index = 0
     while (index < items.size) {
         val current = items[index]
         if (current is FeedItem.Media) {
-            val isVideo = isVideoFeedTrack(current.item, suppressVideoCards)
-            var runEnd = index + 1
-            while (runEnd < items.size) {
-                val next = items[runEnd] as? FeedItem.Media ?: break
-                if (isVideoFeedTrack(next.item, suppressVideoCards) != isVideo) break
-                runEnd++
+            var mediaRunEnd = index + 1
+            while (mediaRunEnd < items.size && items[mediaRunEnd] is FeedItem.Media) {
+                mediaRunEnd++
             }
-            val usePosterGrid = if (isVideo) {
-                !numberedMediaRows && layout.videoGridColumns >= 2
-            } else {
-                !numberedMediaRows &&
-                    layout.mediaGridColumns >= 2 &&
-                    isPureNonTrackMediaRun(items, index, runEnd)
-            }
-            if (usePosterGrid) {
-                emitMediaGridRun(
-                    keyPrefix = keyPrefix,
-                    items = items,
-                    startIndex = index,
-                    endExclusive = runEnd,
-                    columns = if (isVideo) layout.videoGridColumns else layout.mediaGridColumns,
-                    isVideo = isVideo,
-                    layout = layout,
-                    animation = animation,
-                    trackQueueForRows = trackQueueForRows,
-                    trackIndexByItemIndex = trackIndexByItemIndex,
-                    suppressTopPadding = precededByButtons && index == 0,
-                    extensionId = extensionId,
-                    extensionPackageId = extensionPackageId,
-                    session = session,
-                    actions = actions,
-                )
-                index = runEnd
-                continue
-            }
-            val wideTrackColumns = if (!isVideo && layout.useWideTrackTable) {
-                computeWideTrackRowColumns(items, index, runEnd)
-            } else {
-                null
-            }
-            while (index < runEnd) {
-                emitSingleFeedCard(
-                    keyPrefix = keyPrefix,
-                    index = index,
-                    feedItem = items[index],
-                    layout = layout,
-                    animation = animation,
-                    trackQueueForRows = trackQueueForRows,
-                    trackIndexByItemIndex = trackIndexByItemIndex,
-                    numberedMediaRows = numberedMediaRows,
+            val isPureNonTrack = isPureNonTrackMediaRun(items, index, mediaRunEnd)
+            var cursor = index
+            while (cursor < mediaRunEnd) {
+                val firstCard = items[cursor] as FeedItem.Media
+                val resolvedStyle = resolveStandaloneMediaStyle(
+                    card = firstCard,
+                    isPureNonTrackRun = isPureNonTrack,
                     suppressVideoCards = suppressVideoCards,
-                    suppressTopPadding = precededByButtons && index == 0,
-                    wideTrackColumns = wideTrackColumns,
-                    extensionId = extensionId,
-                    extensionPackageId = extensionPackageId,
-                    session = session,
-                    actions = actions,
-                    onRefreshFeed = onRefreshFeed,
+                    numberedMediaRows = numberedMediaRows,
                 )
-                index++
+                var styleRunEnd = cursor + 1
+                while (styleRunEnd < mediaRunEnd) {
+                    val nextCard = items[styleRunEnd] as FeedItem.Media
+                    val nextStyle = resolveStandaloneMediaStyle(
+                        card = nextCard,
+                        isPureNonTrackRun = isPureNonTrack,
+                        suppressVideoCards = suppressVideoCards,
+                        numberedMediaRows = numberedMediaRows,
+                    )
+                    if (nextStyle != resolvedStyle) break
+                    styleRunEnd++
+                }
+
+                if (resolvedStyle != MediaCardStyle.Row) {
+                    val styleCards = List(styleRunEnd - cursor) { offset ->
+                        items[cursor + offset] as FeedItem.Media
+                    }
+                    emitMediaStyleGridRun(
+                        keyPrefix = keyPrefix,
+                        cards = styleCards,
+                        startFlatIndex = cursor,
+                        style = resolvedStyle,
+                        columns = layout.gridColumnsFor(resolvedStyle),
+                        layout = layout,
+                        animation = animation,
+                        numbered = numberedMediaRows,
+                        trackQueueForRows = trackQueueForRows,
+                        trackIndexByItemIndex = trackIndexByItemIndex,
+                        queueTitle = null,
+                        shelfMore = null,
+                        suppressTopPadding = precededByButtons && cursor == 0,
+                        extensionId = extensionId,
+                        extensionPackageId = extensionPackageId,
+                        session = session,
+                        actions = actions,
+                        subtitleContext = subtitleContext,
+                    )
+                } else {
+                    val wideTrackColumns = if (layout.useWideTrackTable) {
+                        computeWideTrackRowColumns(items, cursor, styleRunEnd)
+                    } else {
+                        null
+                    }
+                    var rowIdx = cursor
+                    while (rowIdx < styleRunEnd) {
+                        emitSingleFeedCard(
+                            keyPrefix = keyPrefix,
+                            index = rowIdx,
+                            feedItem = items[rowIdx],
+                            layout = layout,
+                            animation = animation,
+                            trackQueueForRows = trackQueueForRows,
+                            trackIndexByItemIndex = trackIndexByItemIndex,
+                            numberedMediaRows = numberedMediaRows,
+                            suppressVideoCards = suppressVideoCards,
+                            suppressTopPadding = precededByButtons && rowIdx == 0,
+                            wideTrackColumns = wideTrackColumns,
+                            extensionId = extensionId,
+                            extensionPackageId = extensionPackageId,
+                            session = session,
+                            actions = actions,
+                            onRefreshFeed = onRefreshFeed,
+                            subtitleContext = subtitleContext,
+                        )
+                        rowIdx++
+                    }
+                }
+                cursor = styleRunEnd
             }
+            index = mediaRunEnd
             continue
         }
         if (current is FeedItem.Category && current.feed != null) {
@@ -603,17 +633,23 @@ private fun MaterialGroupScope.emitFeedBodyCards(
                 if (next.feed == null) break
                 runEnd++
             }
-            val columns = layout.categoryGridColumns
-            if (columns >= 2 && runEnd - index >= 2) {
+            val runCategories = List(runEnd - index) { offset ->
+                items[index + offset] as FeedItem.Category
+            }
+            val catStyle = resolveCategoryStyle(current, CategoryStyle.Auto, SectionLayout.Grid)
+            val wideRun = isWideCategoryRun(runCategories, catStyle)
+            val columns = layout.categoryGridColumnsFor(catStyle, wide = wideRun)
+            if (columns >= 2 && runCategories.size >= 2 || wideRun) {
                 emitCategoryGridRun(
                     keyPrefix = keyPrefix,
-                    items = items,
-                    startIndex = index,
-                    endExclusive = runEnd,
+                    categories = runCategories,
+                    sectionCategoryStyle = CategoryStyle.Auto,
+                    sectionLayout = SectionLayout.Grid,
                     columns = columns,
                     layout = layout,
                     animation = animation,
                     suppressTopPadding = precededByButtons && index == 0,
+                    atFeedStart = index == 0 && !hasPrecedingTopCard,
                     extensionPackageId = extensionPackageId,
                     actions = actions,
                 )
@@ -634,6 +670,7 @@ private fun MaterialGroupScope.emitFeedBodyCards(
             numberedMediaRows = numberedMediaRows,
             suppressVideoCards = suppressVideoCards,
             suppressTopPadding = suppressItemTopPadding,
+            atFeedStart = index == 0 && !hasPrecedingTopCard,
             extensionId = extensionId,
             extensionPackageId = extensionPackageId,
             session = session,

@@ -20,6 +20,8 @@ internal actual fun inflateRawDeflatePlatform(
     maxBytes: Long,
 ): ByteArray = inflateRawDeflatePureKotlin(src, start, end, expectedSize, maxBytes)
 
+internal actual fun deflateZlibPlatform(data: ByteArray): ByteArray = deflateZlibStoredPureKotlin(data)
+
 private object UnsupportedPlatformSocketDriver : PlatformSocketDriver {
     private fun unsupported(): Nothing = throw UnsupportedOperationException(
         "Raw TCP and UDP sockets are not supported on Web (wasmJs)",

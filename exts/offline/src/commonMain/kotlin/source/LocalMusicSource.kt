@@ -35,6 +35,7 @@ private val COVER_FILE_NAMES: Set<String> = setOf(
 )
 
 private val LYRIC_EXTENSIONS: Set<String> = setOf("lrc")
+internal val SUPPORTED_PLAYLIST_EXTENSIONS: Set<String> = setOf("m3u", "m3u8")
 private val COVER_IMAGE_EXTENSIONS: Set<String> = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
 data class ScannedFileEntry(
@@ -110,11 +111,12 @@ class LocalMusicSource(
     suspend fun startScan(
         root: MusicRoot,
         ignoreNomedia: Boolean,
+        includePlaylists: Boolean = true,
     ): String = files.startScan(
         root = root.toEchoFileRoot(),
         audioExtensions = SUPPORTED_AUDIO_EXTENSIONS,
         coverFileNames = COVER_FILE_NAMES,
-        lyricExtensions = LYRIC_EXTENSIONS,
+        lyricExtensions = if (includePlaylists) LYRIC_EXTENSIONS + SUPPORTED_PLAYLIST_EXTENSIONS else LYRIC_EXTENSIONS,
         ignoreNomedia = ignoreNomedia,
     )
 
@@ -383,6 +385,11 @@ internal fun scoreCoverFile(fileName: String): Int {
 private fun isOggFileName(fileNameOrPath: String): Boolean {
     val ext = fileNameOrPath.substringAfterLast('.', "").lowercase()
     return ext == "ogg" || ext == "oga" || ext == "opus"
+}
+
+internal fun isPlaylistFileName(fileName: String): Boolean {
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    return ext in SUPPORTED_PLAYLIST_EXTENSIONS
 }
 
 internal fun normalizeRelativePath(raw: String): String =

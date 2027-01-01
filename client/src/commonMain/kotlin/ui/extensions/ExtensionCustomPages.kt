@@ -49,6 +49,7 @@ import dev.brahmkshatriya.echo.app.ui.settings.SettingsSubPageScaffold
 import dev.brahmkshatriya.echo.app.ui.settings.SettingsSubPageSearchBar
 import dev.brahmkshatriya.echo.models.EchoUiSurfaceId
 import dev.brahmkshatriya.echo.models.SettingSchemaItem
+import dev.brahmkshatriya.echo.models.filterVisible
 import kotlinx.coroutines.launch
 
 internal fun extensionSettingsPageDestinationId(
@@ -110,8 +111,18 @@ internal fun ExtensionSettingsSubPage(
     val shapeSeed = remember(extensionId, pathKey) { "$extensionId:$pathKey".hashCode() }
     val shapeColors = rememberExtensionHeaderShapeColors(extension = extension, fallbackSeed = shapeSeed)
     val cardColors = MaterialGroupDefaults.surfaceCardColors()
-    val sections = remember(resolvedPage?.items) {
-        resolvedPage?.let { partitionSettingsSchema(schema = it.items, defaultTitle = "") }.orEmpty()
+    val sections = remember(resolvedPage?.items, extension?.settingsSchema, extension?.settingsValues) {
+        if (resolvedPage == null || extension == null) {
+            emptyList()
+        } else {
+            partitionSettingsSchema(
+                schema = resolvedPage.items.filterVisible(
+                    values = extension.settingsValues,
+                    rootSchema = extension.settingsSchema,
+                ),
+                defaultTitle = "",
+            )
+        }
     }
     val showSearchBar = resolvedPage?.searchBar == true && extension != null && sections.isNotEmpty()
     var searchQuery by remember(extensionId, pathKey) { mutableStateOf("") }

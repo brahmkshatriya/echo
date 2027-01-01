@@ -132,6 +132,8 @@ class EchoDatabase(
     private var crashDb: KmpDatabase? = null
 
     val feedCache: EchoFeedCacheRepository = EchoFeedCacheRepository(::ensureCacheDb)
+    val feedPreferences: EchoFeedPreferencesRepository = EchoFeedPreferencesRepository(::ensureMainDb)
+    val trackPreferences: EchoTrackPreferencesRepository = EchoTrackPreferencesRepository(::ensureMainDb)
     val lyricsCache: EchoLyricsCacheRepository = EchoLyricsCacheRepository(::ensureCacheDb)
     val playback: EchoPlaybackRepository = EchoPlaybackRepository(::ensureMainDb)
     val history: EchoHistoryRepository = EchoHistoryRepository(::ensureMainDb)
@@ -211,8 +213,8 @@ class EchoDatabase(
         const val MAIN_DB_NAME: String = "echo_main"
         const val CACHE_DB_NAME: String = "echo_cache"
         const val CRASH_DB_NAME: String = "echo_crashes"
-        const val MAIN_SCHEMA_VERSION: Int = 1
-        const val CACHE_SCHEMA_VERSION: Int = 3
+        const val MAIN_SCHEMA_VERSION: Int = 3
+        const val CACHE_SCHEMA_VERSION: Int = 4
         const val CRASH_SCHEMA_VERSION: Int = 1
 
         fun configureCrashSchema(builder: KmpDbConfigBuilder) {
@@ -342,6 +344,30 @@ class EchoDatabase(
                 primaryKey("extension_id", "account_key", "query_norm")
                 index("idx_search_history_recent", "extension_id", "account_key", "last_used_at_ms")
             }
+
+            builder.table(EchoFeedPreferencesRepository.TABLE_FEED_FILTER_SORT_PREFS) {
+                text("extension_id")
+                text("account_key")
+                text("feed_scope")
+                text("feed_id")
+                text("tab_id")
+                text("selection_json")
+                integer("updated_at_ms")
+                primaryKey("extension_id", "account_key", "feed_scope", "feed_id", "tab_id")
+                index("idx_feed_filter_sort_ext", "extension_id")
+                index("idx_feed_filter_sort_updated", "updated_at_ms")
+            }
+
+            builder.table(EchoTrackPreferencesRepository.TABLE_TRACK_PLAYBACK_PREFS) {
+                text("extension_id")
+                text("track_id")
+                text("quality_json", nullable = true)
+                text("background_json", nullable = true)
+                integer("updated_at_ms")
+                primaryKey("extension_id", "track_id")
+                index("idx_track_playback_prefs_ext", "extension_id")
+                index("idx_track_playback_prefs_updated", "updated_at_ms")
+            }
         }
 
         fun configureCacheSchema(builder: KmpDbConfigBuilder) {
@@ -423,6 +449,37 @@ class EchoDatabase(
                 primaryKey("track_extension_id", "track_id")
                 index("idx_lyrics_selection_ext", "selected_lyrics_extension_id")
                 index("idx_lyrics_selection_updated", "updated_at_ms")
+            }
+
+            builder.table("lyrics_selection_history") {
+                text("track_extension_id")
+                text("track_id")
+                text("lyrics_extension_id")
+                text("lyrics_extension_name")
+                text("lyrics_id")
+                text("item_json", nullable = true)
+                integer("offset_ms")
+                integer("selected_at_ms")
+                integer("byte_size")
+                primaryKey("track_extension_id", "track_id", "lyrics_extension_id", "lyrics_id")
+                index("idx_lyrics_sel_history_track", "track_extension_id", "track_id", "selected_at_ms")
+                index("idx_lyrics_sel_history_ext", "lyrics_extension_id")
+                index("idx_lyrics_sel_history_time", "selected_at_ms")
+            }
+
+            builder.table("lyrics_search_history") {
+                text("track_extension_id")
+                text("track_id")
+                text("query_norm")
+                text("query_text")
+                text("lyrics_extension_id", nullable = true)
+                text("lyrics_extension_name", nullable = true)
+                integer("last_used_at_ms")
+                integer("byte_size")
+                primaryKey("track_extension_id", "track_id", "query_norm")
+                index("idx_lyrics_search_history_track", "track_extension_id", "track_id", "last_used_at_ms")
+                index("idx_lyrics_search_history_ext", "lyrics_extension_id")
+                index("idx_lyrics_search_history_used", "last_used_at_ms")
             }
         }
     }

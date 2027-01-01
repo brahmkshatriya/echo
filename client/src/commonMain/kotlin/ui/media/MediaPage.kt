@@ -12,6 +12,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +58,9 @@ import dev.brahmkshatriya.echo.app.ui.feed.FeedFilterSortSheet
 import dev.brahmkshatriya.echo.app.ui.feed.FeedListLayoutContext
 import dev.brahmkshatriya.echo.app.ui.feed.FeedUiState
 import dev.brahmkshatriya.echo.app.ui.feed.ItemMoreBottomSheet
+import dev.brahmkshatriya.echo.app.ui.feed.LocalWideCreatorAvatarScope
 import dev.brahmkshatriya.echo.app.ui.feed.MoreSheetTarget
+import dev.brahmkshatriya.echo.app.ui.feed.WideCreatorAvatarScope
 import dev.brahmkshatriya.echo.app.ui.feed.feedScaffoldBodyPadding
 import dev.brahmkshatriya.echo.app.ui.feed.feedSectionItems
 import dev.brahmkshatriya.echo.app.ui.feed.isItemCurrentlyPlaying
@@ -66,6 +69,9 @@ import dev.brahmkshatriya.echo.app.ui.feed.rememberExtractedCoverPalette
 import dev.brahmkshatriya.echo.app.ui.feed.rememberFeedActions
 import dev.brahmkshatriya.echo.app.ui.shortcuts.RegisterPageRefreshShortcut
 import dev.brahmkshatriya.echo.app.ui.theme.DynamicPageTheme
+import dev.brahmkshatriya.echo.models.Album
+import dev.brahmkshatriya.echo.models.Artist
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.MediaList
 import dev.brahmkshatriya.echo.models.Track
@@ -334,68 +340,92 @@ private fun MediaPageBody(
     val showVisibleRelated = state.hasRelatedSection &&
         relatedState.hasVisibleSectionContent(showEmptyState = !state.hasTracksSection)
     val tracksFillsViewport = state.hasTracksSection && !showVisibleRelated
-
-    EchoFeedListHost(
-        listState = listState,
-        pullToRefreshState = pullToRefreshState,
-        isRefreshing = isPageRefreshing,
-        onRefresh = viewModel::refresh,
-        canPullToRefresh = { scrollBehavior.effectiveCollapsedFraction == 0f },
-        scrollbarResetKey = state.item.id to relatedState.selectedTabId,
-        modifier = modifier,
-    ) { layout ->
-        emitMediaInfoSection(
-            viewModel = viewModel,
-            state = state,
-            layout = layout,
-            extensionId = extensionId,
-            extensionName = extensionName,
-            session = playback.session,
-            actions = actions,
-            onPlayPrimary = onPlayPrimary,
-            onToggleFollow = onToggleFollow,
-            onToggleSave = onToggleSave,
-            onToggleLike = onToggleLike,
-            onToggleHide = onToggleHide,
-            onStartRadio = onStartRadio,
-            onShare = onShare,
-            onLinkClick = onLinkClick,
-        )
-
-        if (state.hasTracksSection) {
-            emitMediaTracksSection(
-                viewModel = viewModel,
-                state = state,
-                tracksState = tracksState,
-                layout = layout,
-                extensionId = extensionId,
-                extensionName = extensionName,
-                extensionPackageId = extensionPackageId,
-                session = playback.session,
-                actions = actions,
-                isListTracks = isListTracks,
-                suppressInitialLoading = isPageRefreshing,
-                fillViewport = tracksFillsViewport,
-                onPlayPrimary = onPlayPrimary,
-                onOpenSort = { onOpenSort(MediaSortTarget.Tracks) },
+    val wideAvatarScope = remember(state.item) {
+        when (val item = state.item) {
+            is Artist -> WideCreatorAvatarScope(
+                suppressedIds = setOf(item.id),
+                suppressedNames = setOf(item.name.trim().lowercase()),
             )
+            is Album -> WideCreatorAvatarScope(
+                suppressAll = item.type == Album.Type.Show,
+                suppressedIds = buildSet {
+                    add(item.id)
+                    item.artists.forEach { if (it.id.isNotBlank()) add(it.id) }
+                },
+                suppressedNames = buildSet {
+                    add(item.title.trim().lowercase())
+                    item.artists.forEach { artist ->
+                        artist.name.trim().lowercase().takeIf(String::isNotBlank)?.let(::add)
+                    }
+                },
+            )
+            else -> WideCreatorAvatarScope()
         }
+    }
 
-        if (showVisibleRelated) {
-            emitMediaRelatedSection(
+    CompositionLocalProvider(LocalWideCreatorAvatarScope provides wideAvatarScope) {
+        EchoFeedListHost(
+            listState = listState,
+            pullToRefreshState = pullToRefreshState,
+            isRefreshing = isPageRefreshing,
+            onRefresh = viewModel::refresh,
+            canPullToRefresh = { scrollBehavior.effectiveCollapsedFraction == 0f },
+            scrollbarResetKey = state.item.id to relatedState.selectedTabId,
+            modifier = modifier,
+        ) { layout ->
+            emitMediaInfoSection(
                 viewModel = viewModel,
                 state = state,
-                relatedState = relatedState,
                 layout = layout,
                 extensionId = extensionId,
                 extensionName = extensionName,
-                extensionPackageId = extensionPackageId,
                 session = playback.session,
                 actions = actions,
-                suppressInitialLoading = isPageRefreshing,
-                fillViewport = showVisibleRelated,
-                onOpenSort = { onOpenSort(MediaSortTarget.Related) },
+                onPlayPrimary = onPlayPrimary,
+                onToggleFollow = onToggleFollow,
+                onToggleSave = onToggleSave,
+                onToggleLike = onToggleLike,
+                onToggleHide = onToggleHide,
+                onStartRadio = onStartRadio,
+                onShare = onShare,
+                onLinkClick = onLinkClick,
             )
+
+            if (state.hasTracksSection) {
+                emitMediaTracksSection(
+                    viewModel = viewModel,
+                    state = state,
+                    tracksState = tracksState,
+                    layout = layout,
+                    extensionId = extensionId,
+                    extensionName = extensionName,
+                    extensionPackageId = extensionPackageId,
+                    session = playback.session,
+                    actions = actions,
+                    isListTracks = isListTracks,
+                    suppressInitialLoading = isPageRefreshing,
+                    fillViewport = tracksFillsViewport,
+                    onPlayPrimary = onPlayPrimary,
+                    onOpenSort = { onOpenSort(MediaSortTarget.Tracks) },
+                )
+            }
+
+            if (showVisibleRelated) {
+                emitMediaRelatedSection(
+                    viewModel = viewModel,
+                    state = state,
+                    relatedState = relatedState,
+                    layout = layout,
+                    extensionId = extensionId,
+                    extensionName = extensionName,
+                    extensionPackageId = extensionPackageId,
+                    session = playback.session,
+                    actions = actions,
+                    suppressInitialLoading = isPageRefreshing,
+                    fillViewport = showVisibleRelated,
+                    onOpenSort = { onOpenSort(MediaSortTarget.Related) },
+                )
+            }
         }
     }
 }
@@ -471,6 +501,11 @@ private fun LazyListScope.emitMediaTracksSection(
     onPlayPrimary: (Boolean) -> Unit,
     onOpenSort: () -> Unit,
 ) {
+    val isEpisodeList = isListTracks && (
+        (state.item as? Album)?.type == Album.Type.Show ||
+            (tracksState.displayItems.isNotEmpty() &&
+                tracksState.displayItems.all { ((it as? FeedItem.Media)?.item as? Track)?.type == Track.Type.Episode })
+        )
     feedSectionItems(
         keyPrefix = "media-tracks:${state.item.id}",
         state = tracksState,
@@ -499,8 +534,8 @@ private fun LazyListScope.emitMediaTracksSection(
         isStartingPlay = state.isStartingPlay,
         isStartingShuffle = state.isStartingShuffle,
         sectionHeaderTitle = null,
-        numberedMediaRows = isListTracks,
-        suppressVideoCards = isListTracks,
+        numberedMediaRows = isListTracks && !isEpisodeList,
+        suppressVideoCards = isListTracks && !isEpisodeList,
         showEmptyState = isListTracks,
         suppressInitialLoading = suppressInitialLoading,
         fillViewport = fillViewport,

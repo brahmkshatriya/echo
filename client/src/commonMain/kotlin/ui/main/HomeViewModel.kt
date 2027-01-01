@@ -160,6 +160,7 @@ internal abstract class ExtensionFeedScreenViewModel(
 
     private fun cacheBinding(ext: ManagedExtension): FeedCacheBinding = FeedCacheBinding(
         repository = extensionComponent.database.feedCache,
+        preferences = extensionComponent.database.feedPreferences,
         key = FeedCacheKey.of(
             extensionId = ext.id,
             accountId = ext.activeAccountId,

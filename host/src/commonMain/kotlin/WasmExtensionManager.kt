@@ -5,6 +5,7 @@ import dev.brahmkshatriya.echo.dsl.EchoCliSession
 import dev.brahmkshatriya.echo.dsl.EchoDatabase
 import dev.brahmkshatriya.echo.dsl.EchoExtensionRuntime
 import dev.brahmkshatriya.echo.dsl.EchoFiles
+import dev.brahmkshatriya.echo.dsl.EchoImageProcessor
 import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.dsl.InMemoryEchoAccounts
 import dev.brahmkshatriya.echo.dsl.NonInteractiveEchoCliSession
@@ -20,6 +21,7 @@ import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.ByteChunkReader
 import dev.brahmkshatriya.echo.models.Capability
 import dev.brahmkshatriya.echo.models.Chapter
@@ -46,6 +48,7 @@ import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.Radio
@@ -118,7 +121,6 @@ import dev.brahmkshatriya.nanowasm.withNanoWasmUnboundedWait
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
-import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -210,54 +212,82 @@ public class EchoWasmHostConfig(
     public val cliSessionProvider: ((extensionId: String) -> EchoCliSession)? = null,
     public val remoteExtensionCatalog: EchoRemoteExtensionCatalog? = null,
     public val onGuestSettingChanged: (suspend (extensionId: String, key: String, encodedValue: String?) -> Unit)? = null,
+    public val imageProcessor: EchoImageProcessor = createPlatformImageProcessor(),
 )
 
-private class WasmRemoteSeekableByteStream(
-    private val loaded: NanoWasmLoadedExtension<EchoWasmBridgeNanoWasmProxy>,
-    private val rawHandle: Long,
-    override val contentLength: Long?,
-    override val seekable: Boolean,
-) : SeekableByteStream {
-    override suspend fun open(offset: Long, length: Long?): ByteChunkReader {
-        val opened = loaded.api.streamOpen(
-            encodeStreamRequest(EchoStreamRequest.RawMedia(rawHandle, offset, length)),
-        ).decodeEnvelope<WireStreamOpenResponse>()
-        return object : ByteChunkReader {
-            private var closed = false
+@OptIn(ExperimentalAtomicApi::class)
+private class WasmRemoteByteChunkReader(
+    private val slot: WasmWorkerSlot,
+    private val streamId: Long,
+) : ByteChunkReader {
+    private val readerClosed = AtomicBoolean(false)
 
-            override suspend fun read(maxBytes: Int): ByteArray? {
-                check(!closed) { "Wasm ByteChunkReader is closed" }
-                val chunk = loaded.api.streamRead(opened.streamId, maxBytes)
-                if (chunk.isEmpty()) {
-                    closed = true
-                    return null
-                }
-                return chunk
+    override suspend fun read(maxBytes: Int): ByteArray? {
+        check(!readerClosed.load()) { "Wasm ByteChunkReader is closed" }
+        val chunk = slot.trackCall { slot.client.streamRead(streamId, maxBytes) }
+        if (chunk.isEmpty()) {
+            if (readerClosed.compareAndSet(expectedValue = false, newValue = true)) {
+                slot.activeStreamReaders.addAndFetch(-1).let { }
             }
+            return null
+        }
+        return chunk
+    }
 
-            override suspend fun close() {
-                if (closed) return
-                closed = true
-                withContext(NonCancellable) {
-                    loaded.api.streamClose(opened.streamId, EchoStreamCloseReason.NORMAL)
-                }
-            }
+    override suspend fun close() {
+        if (!readerClosed.compareAndSet(expectedValue = false, newValue = true)) return
+        try {
+            closeGuestStreamQuietly()
+        } finally {
+            slot.activeStreamReaders.addAndFetch(-1).let { }
         }
     }
 
+    private suspend fun closeGuestStreamQuietly() {
+        withContext(NonCancellable) {
+            slot.trackCall { slot.client.streamClose(streamId, EchoStreamCloseReason.NORMAL) }
+        }
+    }
+}
+
+@OptIn(ExperimentalAtomicApi::class)
+internal class WasmRemoteSeekableByteStream(
+    private val slot: WasmWorkerSlot,
+    private val rawHandle: Long,
+    initialContentLength: Long?,
+    override val seekable: Boolean,
+) : SeekableByteStream {
     @Volatile
-    private var released = false
+    private var resolvedContentLength: Long? = initialContentLength
+
+    override val contentLength: Long?
+        get() = resolvedContentLength
+
+    override suspend fun open(offset: Long, length: Long?): ByteChunkReader {
+        val opened = slot.trackCall {
+            slot.client.streamOpen(
+                encodeStreamRequest(EchoStreamRequest.RawMedia(rawHandle, offset, length)),
+            ).decodeEnvelope<WireStreamOpenResponse>()
+        }
+        opened.contentLength?.let { resolvedContentLength = it }
+        slot.activeStreamReaders.addAndFetch(1).let { }
+        return WasmRemoteByteChunkReader(slot = slot, streamId = opened.streamId)
+    }
+
+    private val released = AtomicBoolean(false)
 
     override suspend fun close() {
         release()
     }
 
     suspend fun release() {
-        if (released) return
-        released = true
+        if (!released.compareAndSet(expectedValue = false, newValue = true)) return
         withContext(NonCancellable) {
             try {
-                loaded.api.invoke(encodeWireRequest(EchoWireRequest.RawStreamRelease(rawHandle))).decodeUnitEnvelope()
+                slot.trackCall {
+                    slot.client.invoke(encodeWireRequest(EchoWireRequest.RawStreamRelease(rawHandle)))
+                        .decodeUnitEnvelope()
+                }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
@@ -281,6 +311,7 @@ public class LoadedWasmEchoExtension internal constructor(
     override val customActions: List<CustomActionSpec>,
     override val trackerScope: TrackerScope? = null,
     override val trackerProgressIntervalMs: Long? = null,
+    override val backgroundScope: BackgroundScope? = null,
     override val playerEngineDescriptor: EchoPlayerEngineDescriptor? = null,
     override val cliCommands: List<CliCommandSpec> = emptyList(),
     override val hasSettingChangeListeners: Boolean = false,
@@ -364,32 +395,36 @@ public class LoadedWasmEchoExtension internal constructor(
         get() = workerPool.supportsConcurrentInvocations
 
     internal suspend fun invokeRaw(request: ByteArray): ByteArray =
-        workerPool.runOnPrimary { it.loaded.api.invoke(request) }
+        workerPool.runOnPrimary { it.client.invoke(request) }
 
     internal suspend fun invokeRawParallel(request: ByteArray): ByteArray =
-        workerPool.runParallel { it.loaded.api.invoke(request) }
+        workerPool.runParallel { it.client.invoke(request) }
 
     internal suspend fun invokeRawForCrossExtension(
         request: ByteArray,
         isTrackStream: Boolean,
-    ): ByteArray = workerPool.runParallel { slot ->
-        val reply = slot.loaded.api.invoke(request)
-        if (isTrackStream && workerPool.maxWorkers > 1) {
-            val env = try {
-                decodeWire<WireEnvelope>(reply)
-            } catch (_: Throwable) {
-                null
-            }
-            if (env?.ok == true) {
-                try {
-                    recordRawStreamOwners(slot, decodeWire<WireStreamMedia>(env.data))
-                } catch (c: CancellationException) {
-                    throw c
+    ): ByteArray {
+        val runner: suspend (suspend (WasmWorkerSlot) -> ByteArray) -> ByteArray =
+            if (isTrackStream) workerPool::runPreferringSecondary else workerPool::runParallel
+        return runner { slot ->
+            val reply = slot.client.invoke(request)
+            if (isTrackStream && workerPool.maxWorkers > 1) {
+                val env = try {
+                    decodeWire<WireEnvelope>(reply)
                 } catch (_: Throwable) {
+                    null
+                }
+                if (env?.ok == true) {
+                    try {
+                        recordRawStreamOwners(slot, decodeWire<WireStreamMedia>(env.data))
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Throwable) {
+                    }
                 }
             }
+            reply
         }
-        reply
     }
 
     internal fun pauseExecutionDeadline(): AutoCloseable? =
@@ -489,8 +524,8 @@ public class LoadedWasmEchoExtension internal constructor(
     }
 
     override suspend fun resolveStream(track: Track, streamable: Streamable): StreamMedia = onWorker {
-        workerPool.runParallel { slot ->
-            val wire = slot.loaded.api
+        workerPool.runPreferringSecondary { slot ->
+            val wire = slot.client
                 .invoke(encodeWireRequest(EchoWireRequest.TrackStream(track, streamable)))
                 .decodeEnvelope<WireStreamMedia>()
             if (workerPool.maxWorkers > 1) {
@@ -698,6 +733,14 @@ public class LoadedWasmEchoExtension internal constructor(
         content.loadLyrics(lyrics)
     }
 
+    override suspend fun backgroundsForTrack(track: Track, extensionId: String): List<PlayerBackground> = onWorker {
+        content.backgroundsForTrack(track, extensionId)
+    }
+
+    override suspend fun loadBackground(background: PlayerBackground): PlayerBackground = onWorker {
+        content.loadBackground(background)
+    }
+
     override suspend fun trackChanged(details: TrackPlaybackDetails?): Unit = onWorker {
         invokePrimary(EchoWireRequest.TrackerTrackChanged(details)).decodeUnitEnvelope()
     }
@@ -799,14 +842,14 @@ public class LoadedWasmEchoExtension internal constructor(
      * as a cold [Flow] that closes the guest stream on completion or cancellation.
      */
     public fun openBackgroundEvents(): Flow<ExtensionEvent> = flow {
-        val primaryLoaded = workerPool.primary.loaded
-        val opened = primaryLoaded.api.streamOpen(encodeStreamRequest(EchoStreamRequest.Events))
+        val primaryClient = workerPool.primary.client
+        val opened = primaryClient.streamOpen(encodeStreamRequest(EchoStreamRequest.Events))
             .decodeEnvelope<WireStreamOpenResponse>()
         var completed = false
         try {
             while (true) {
                 val frame = withNanoWasmUnboundedWait {
-                    primaryLoaded.api.streamRead(opened.streamId, 64 * 1024)
+                    primaryClient.streamRead(opened.streamId, 64 * 1024)
                 }
                 if (frame.isEmpty()) {
                     completed = true
@@ -817,7 +860,7 @@ public class LoadedWasmEchoExtension internal constructor(
         } finally {
             if (!completed) {
                 withContext(NonCancellable) {
-                    primaryLoaded.api.streamClose(opened.streamId, EchoStreamCloseReason.CANCELLED)
+                    primaryClient.streamClose(opened.streamId, EchoStreamCloseReason.CANCELLED)
                 }
             }
         }
@@ -1099,7 +1142,6 @@ public class WasmExtensionManager(
                     socketTimeoutMillis = 20_000L
                     requestTimeoutMillis = 30_000L
                 }
-                install(WebSockets)
             }
         }
     } else {
@@ -1107,7 +1149,7 @@ public class WasmExtensionManager(
     }
     private val proxyHttpClientPool = EchoProxyHttpClientPool()
     private val hostNetwork = EchoHostNetwork(
-        borrowedHttpClient = if (config.httpClient == null) httpClient else null,
+        borrowedHttpClient = null,
         enforceWebSocketPermissions = config.enforceWebSocketPermissions,
         enforceSocketPermissions = config.enforceSocketPermissions,
     )
@@ -1277,14 +1319,15 @@ public class WasmExtensionManager(
                     rawPayload = payload,
                 )
             }
+            val closeOnUnregister: suspend () -> Unit = if (isPrimary) {
+                { closeExtensionResources(crossExtStreams, openDatabases, httpStreams, httpUploads, hostFilesCloser) }
+            } else {
+                {}
+            }
             try {
                 val registeredHandle = remoteResources.register(
                     handler = slotCallbackHandler,
-                    close = {
-                        if (isPrimary) {
-                            closeExtensionResources(crossExtStreams, openDatabases, httpStreams, httpUploads, hostFilesCloser)
-                        }
-                    },
+                    close = closeOnUnregister,
                 )
                 slotCallbackHandle = registeredHandle
                 if (isPrimary) callbackHandle = registeredHandle
@@ -1369,15 +1412,17 @@ public class WasmExtensionManager(
                 }
                 val slot = WasmWorkerSlot(
                     index = workerIndex,
-                    loaded = wasm,
+                    client = NanoWasmWorkerClient(wasm),
                     callbackHandle = registeredHandle,
-                    rawFactory = WireRawStreamFactory { raw ->
-                        WasmRemoteSeekableByteStream(
-                            loaded = wasm,
-                            rawHandle = raw.handle,
-                            contentLength = raw.contentLength,
-                            seekable = raw.seekable,
-                        )
+                    rawFactoryBuilder = { ownerSlot ->
+                        WireRawStreamFactory { raw ->
+                            WasmRemoteSeekableByteStream(
+                                slot = ownerSlot,
+                                rawHandle = raw.handle,
+                                initialContentLength = raw.contentLength,
+                                seekable = raw.seekable,
+                            )
+                        }
                     },
                 )
                 return slot to hsResp
@@ -1425,6 +1470,7 @@ public class WasmExtensionManager(
                 customActions = hsResp.customActions,
                 trackerScope = hsResp.trackerScope,
                 trackerProgressIntervalMs = hsResp.trackerProgressIntervalMs,
+                backgroundScope = hsResp.backgroundScope,
                 playerEngineDescriptor = hsResp.playerEngine,
                 cliCommands = hsResp.cliCommands,
                 hasSettingChangeListeners = hsResp.hasSettingChangeListeners,
@@ -1665,7 +1711,7 @@ public class WasmExtensionManager(
                 } else {
                     config.settingsStore.set(entry.id, req.key, encoded)
                 }
-                workerPoolProvider()?.broadcastExcept(
+                workerPoolProvider()?.broadcastExceptAsync(
                     excludeWorkerIndex = workerIndex,
                     request = EchoWireRequest.SettingChanged(req.key, encoded),
                 )
@@ -1873,6 +1919,12 @@ public class WasmExtensionManager(
             is EchoHostCallbackRequest.HttpUploadAbort -> {
                 httpUploads.abort(req.handle)
                 ByteArray(0)
+            }
+            is EchoHostCallbackRequest.ImageReencode -> {
+                val result = withPausedExecutionDeadline(entry.id, loadedWasmProvider()) {
+                    config.imageProcessor.reencode(req.bytes, req.options)
+                }
+                encodeWire(result)
             }
         }
     }
@@ -2175,11 +2227,22 @@ public class WasmExtensionManager(
             targetId = req.extensionId,
             deniedIds = effective.deniedExtensionIds,
         )
-        val isTrackStream = try {
-            decodeWire<EchoWireRequest>(req.request) is EchoWireRequest.TrackStream
-        } catch (_: Throwable) {
-            false
+        val decodedRequest = try {
+            decodeWire<EchoWireRequest>(req.request)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw EchoError.Custom(
+                code = "invalid-cross-extension-request",
+                message = "Malformed cross-extension request from '${entry.id}'",
+            ).asException(cause = t)
         }
+        if (!decodedRequest.isAllowedForCrossExtension()) {
+            throw EchoError.Unauthorized.asException(
+                "Extension '${entry.id}' is not permitted to invoke '${decodedRequest::class.simpleName}' on '${req.extensionId}'",
+            )
+        }
+        val isTrackStream = decodedRequest is EchoWireRequest.TrackStream
         val contextStack = currentCoroutineContext()[CrossExtensionCallStack]?.stack.orEmpty()
         val nextStack = beginCrossExtensionHop(entry.id, req.extensionId, contextStack)
         val [target, envelopeBytes] = try {
@@ -2535,9 +2598,7 @@ public class WasmExtensionManager(
                     val redirect = nextRedirectRequest(outcome.statusCode, currentMethod, currentBody)
                     if (redirect.third) {
                         stagedUpload = null
-                        baseHeaders = baseHeaders.filterNot { [name, _] ->
-                            name.equals(HttpHeaders.ContentType, ignoreCase = true)
-                        }
+                        baseHeaders = stripContentTypeHeader(baseHeaders)
                     }
                     currentUrl = nextUrl
                     currentMethod = redirect.first
@@ -2547,6 +2608,11 @@ public class WasmExtensionManager(
         }
         throw EchoError.Network(message = "Too many HTTP redirects").asException()
     }
+
+    private fun stripContentTypeHeader(headers: List<Pair<String, String>>): List<Pair<String, String>> =
+        headers.filterNot { [name, _] ->
+            name.equals(HttpHeaders.ContentType, ignoreCase = true)
+        }
 
     private fun stripCrossOriginHeaders(headers: List<Pair<String, String>>): List<Pair<String, String>> =
         headers.filterNot { [name, _] ->
@@ -2672,4 +2738,97 @@ public class WasmExtensionManager(
             }
         }
     }
+}
+
+internal fun EchoWireRequest.isAllowedForCrossExtension(): Boolean = when (this) {
+    EchoWireRequest.HomeTabs,
+    is EchoWireRequest.HomePage,
+    EchoWireRequest.LibraryTabs,
+    is EchoWireRequest.LibraryPage,
+    is EchoWireRequest.QuickSearch,
+    is EchoWireRequest.SearchTabs,
+    is EchoWireRequest.SearchResults,
+    is EchoWireRequest.LoadFeedTabs,
+    is EchoWireRequest.LoadFeed,
+    is EchoWireRequest.TrackLoad,
+    is EchoWireRequest.TrackStream,
+    is EchoWireRequest.TrackChapters,
+    is EchoWireRequest.TrackFeedTabs,
+    is EchoWireRequest.TrackFeed,
+    is EchoWireRequest.AlbumLoad,
+    is EchoWireRequest.AlbumTracks,
+    is EchoWireRequest.AlbumFeedTabs,
+    is EchoWireRequest.AlbumFeed,
+    is EchoWireRequest.ArtistLoad,
+    is EchoWireRequest.ArtistFeedTabs,
+    is EchoWireRequest.ArtistFeed,
+    is EchoWireRequest.PlaylistLoad,
+    is EchoWireRequest.PlaylistTracks,
+    is EchoWireRequest.PlaylistFeedTabs,
+    is EchoWireRequest.PlaylistFeed,
+    is EchoWireRequest.RadioFrom,
+    is EchoWireRequest.RadioTracks,
+    is EchoWireRequest.LyricsSearch,
+    is EchoWireRequest.LyricsForTrack,
+    is EchoWireRequest.LyricsLoad,
+    is EchoWireRequest.BackgroundsForTrack,
+    is EchoWireRequest.BackgroundLoad,
+    is EchoWireRequest.ActionShare,
+    is EchoWireRequest.ResolveLink,
+    is EchoWireRequest.LoadImage,
+    is EchoWireRequest.ActionIsLiked,
+    is EchoWireRequest.ActionIsSaved,
+    is EchoWireRequest.ActionIsFollowing,
+    is EchoWireRequest.ActionFollowCount,
+    is EchoWireRequest.ActionIsHidden,
+    -> true
+
+    EchoWireRequest.OnStart,
+    EchoWireRequest.OnStop,
+    EchoWireRequest.OnSelected,
+    is EchoWireRequest.SettingChanged,
+    is EchoWireRequest.InvokeSettingAction,
+    is EchoWireRequest.NetworkStateChanged,
+    is EchoWireRequest.DeleteQuickSearch,
+    is EchoWireRequest.PlaylistEditable,
+    is EchoWireRequest.PlaylistCreate,
+    is EchoWireRequest.PlaylistDelete,
+    is EchoWireRequest.PlaylistEditMetadata,
+    is EchoWireRequest.PlaylistAddTracks,
+    is EchoWireRequest.PlaylistRemoveTracks,
+    is EchoWireRequest.PlaylistMoveTrack,
+    is EchoWireRequest.PlaylistEditCover,
+    is EchoWireRequest.PlaylistEditPrivacy,
+    is EchoWireRequest.PlaylistChanged,
+    is EchoWireRequest.ActionSetLiked,
+    is EchoWireRequest.ActionSetSaved,
+    is EchoWireRequest.ActionSetFollowing,
+    is EchoWireRequest.ActionSetHidden,
+    is EchoWireRequest.ActionCustom,
+    is EchoWireRequest.AuthAccountChanged,
+    is EchoWireRequest.AuthWebComplete,
+    is EchoWireRequest.AuthFormSubmit,
+    is EchoWireRequest.TrackerTrackChanged,
+    is EchoWireRequest.TrackerPlayingChanged,
+    is EchoWireRequest.TrackerSeeked,
+    is EchoWireRequest.TrackerProgress,
+    is EchoWireRequest.TrackerMarkThreshold,
+    is EchoWireRequest.TrackerMark,
+    is EchoWireRequest.RawStreamRelease,
+    is EchoWireRequest.LoadUiSurface,
+    is EchoWireRequest.InvokeUiAction,
+    is EchoWireRequest.PlayerCreateDeck,
+    is EchoWireRequest.PlayerLoad,
+    is EchoWireRequest.PlayerPlay,
+    is EchoWireRequest.PlayerPause,
+    is EchoWireRequest.PlayerStop,
+    is EchoWireRequest.PlayerSeekTo,
+    is EchoWireRequest.PlayerSetVolume,
+    is EchoWireRequest.PlayerSetMuted,
+    is EchoWireRequest.PlayerSetSpeed,
+    is EchoWireRequest.PlayerSetAudioOutput,
+    is EchoWireRequest.PlayerPollState,
+    is EchoWireRequest.PlayerCloseDeck,
+    is EchoWireRequest.CliInvoke,
+    -> false
 }

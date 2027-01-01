@@ -16,6 +16,10 @@ import dev.brahmkshatriya.echo.models.TrackPlaybackDetails
 import dev.brahmkshatriya.echo.models.TrackerScope
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -49,7 +53,7 @@ internal class ExtensionTrackerCoordinator(
         val entryId: Int,
         val extensionId: String,
         val accountId: String?,
-        val track: Track,
+        var track: Track,
         val source: QueueSource?,
         var durationMs: Long?,
         var accumulatedPlayMs: Long = 0L,
@@ -123,6 +127,8 @@ internal class ExtensionTrackerCoordinator(
         val lock = Mutex()
         var lastEntryId: Int = -1
         var notifiedEntryId: Int = -1
+        var notifiedPlayingEntryId: Int = -1
+        var lastLoaded: Boolean = false
         var lastPlaying: Boolean = false
         var lastDetails: TrackPlaybackDetails? = null
         var lastPositionMs: Long = 0L
@@ -130,6 +136,8 @@ internal class ExtensionTrackerCoordinator(
         var activeListen: ActiveListenSession? = null
         val cachedThresholds = hashMapOf<Pair<String, Int>, CachedMarkThreshold>()
         val markedEntries = linkedSetOf<Pair<String, Int>>()
+        val inFlightMarkChecks = hashSetOf<Pair<String, Int>>()
+        val inFlightProgressTrackers = hashSetOf<String>()
         val lastProgressAt = hashMapOf<String, TimeMark>()
     }
 
@@ -146,6 +154,8 @@ internal class ExtensionTrackerCoordinator(
     private val historyWriteLock = Mutex()
     private val coverCacheLock = Mutex()
     private val localCoverBytesCache = linkedMapOf<String, ImageSource.Bytes?>()
+    private val trackerDispatchLock = Mutex()
+    private val trackerChannels = hashMapOf<String, Channel<suspend () -> Unit>>()
 
     fun attach() {
         launchTrackerObserver()
@@ -261,11 +271,11 @@ internal class ExtensionTrackerCoordinator(
                 state.lastPositionMs = details.positionMs
                 state.lastDurationMs = details.durationMs
             }
-            collectDueProgressTrackersLocked(details.extensionId, state.lastProgressAt)
+            collectDueProgressTrackersLocked(state, details.extensionId)
         }
         checkTrackerMarks(state, entryId, details)
         if (dueTrackers.isNotEmpty()) {
-            dispatchProgressToTrackers(details, dueTrackers)
+            dispatchProgressToTrackers(state, details, dueTrackers)
         }
     }
 
@@ -305,28 +315,17 @@ internal class ExtensionTrackerCoordinator(
 
         val actions = state.lock.withLock {
             val out = mutableListOf<TrackerAction>()
-            if (entryId != state.lastEntryId) {
+            val entryChanged = entryId != state.lastEntryId
+            val loadedUpgraded = !entryChanged && !state.lastLoaded && details.isLoaded
+            if (entryChanged) {
                 handleEntryChangedLocked(state, entryId, extId, track, snap.source, details, playing, out)
             } else {
-                state.lastDetails = details
-                state.lastPositionMs = details.positionMs
-                state.lastDurationMs = details.durationMs
+                handleSameEntryUpdateLocked(state, entryId, track, details, playing, loadedUpgraded, out)
             }
             if (playing != state.lastPlaying) {
-                state.lastPlaying = playing
-                if (!playing) {
-                    state.activeListen?.let { listen ->
-                        listen.stopSegment()
-                        snapshotHistoryFlush(listen, forceFlush = true)?.let { out += TrackerAction.FlushHistory(it) }
-                    }
-                } else {
-                    state.activeListen?.startSegment()
-                    resetTrackerProgressTimers(state.lastProgressAt)
-                    if (state.notifiedEntryId != entryId) {
-                        state.notifiedEntryId = entryId
-                        out += TrackerAction.TrackChanged(details, details.extensionId, wakeSleeping = true)
-                    }
-                }
+                handlePlayingStateChangedLocked(state, entryId, details, playing, out)
+            } else if (loadedUpgraded && (playing || state.notifiedPlayingEntryId == entryId)) {
+                state.notifiedPlayingEntryId = entryId
                 out += TrackerAction.PlayingChanged(details, playing, details.extensionId)
             }
             out
@@ -334,21 +333,106 @@ internal class ExtensionTrackerCoordinator(
         dispatchActions(actions)
     }
 
+    private fun handleSameEntryUpdateLocked(
+        state: TrackerObserverState,
+        entryId: Int,
+        track: Track,
+        details: TrackPlaybackDetails,
+        playing: Boolean,
+        loadedUpgraded: Boolean,
+        actions: MutableList<TrackerAction>,
+    ) {
+        state.lastDetails = details
+        state.lastPositionMs = details.positionMs
+        state.lastDurationMs = details.durationMs
+        state.activeListen?.takeIf { it.entryId == entryId }?.let { listen ->
+            listen.track = track
+            listen.durationMs = details.durationMs ?: listen.durationMs
+        }
+        if (loadedUpgraded) {
+            state.lastLoaded = true
+            if (playing) {
+                state.notifiedEntryId = entryId
+            }
+            actions += TrackerAction.TrackChanged(details, details.extensionId, wakeSleeping = playing)
+        }
+    }
+
+    private fun handlePlayingStateChangedLocked(
+        state: TrackerObserverState,
+        entryId: Int,
+        details: TrackPlaybackDetails,
+        playing: Boolean,
+        actions: MutableList<TrackerAction>,
+    ) {
+        state.lastPlaying = playing
+        if (!playing) {
+            state.activeListen?.let { listen ->
+                listen.stopSegment()
+                snapshotHistoryFlush(listen, forceFlush = true)?.let { actions += TrackerAction.FlushHistory(it) }
+            }
+        } else {
+            state.activeListen?.startSegment()
+            resetTrackerProgressTimers(state.lastProgressAt)
+            if (state.notifiedEntryId != entryId) {
+                state.notifiedEntryId = entryId
+                actions += TrackerAction.TrackChanged(details, details.extensionId, wakeSleeping = true)
+            }
+        }
+        state.notifiedPlayingEntryId = entryId
+        actions += TrackerAction.PlayingChanged(details, playing, details.extensionId)
+    }
+
+    private suspend fun enqueueForTracker(
+        trackerId: String,
+        task: suspend () -> Unit,
+    ) {
+        val channel = trackerDispatchLock.withLock {
+            trackerChannels.getOrPut(trackerId) { createTrackerChannel() }
+        }
+        channel.trySend(task)
+    }
+
+    private fun createTrackerChannel(): Channel<suspend () -> Unit> {
+        val channel = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+        scope.launch(extensions.dispatcher) {
+            for (op in channel) {
+                op()
+            }
+        }
+        return channel
+    }
+
+    private fun lazyMaterializedCover(details: TrackPlaybackDetails?): Deferred<TrackPlaybackDetails>? {
+        if (details == null || !details.hasLocalCoverUri()) return null
+        return scope.async(extensions.dispatcher, start = CoroutineStart.LAZY) {
+            materializeTrackerCoverForWasm(details)
+        }
+    }
+
     private suspend fun dispatchActions(actions: List<TrackerAction>) {
+        if (actions.isEmpty()) return
+        val trackersSnapshot = extensions.trackerExtensions
         for (action in actions) {
             when (action) {
-                is TrackerAction.FlushHistory -> persistHistoryFlush(action.snapshot)
+                is TrackerAction.FlushHistory -> {
+                    scope.launch(extensions.dispatcher) {
+                        persistHistoryFlush(action.snapshot)
+                    }
+                }
                 is TrackerAction.TrackChanged -> notifyTrackChanged(
                     details = action.details,
                     trackExtensionId = action.trackExtensionId,
                     wakeSleeping = action.wakeSleeping,
+                    trackersSnapshot = trackersSnapshot,
                 )
                 is TrackerAction.PlayingChanged -> notifyPlayingChanged(
                     details = action.details,
                     isPlaying = action.isPlaying,
                     trackExtensionId = action.trackExtensionId,
+                    trackersSnapshot = trackersSnapshot,
                 )
-                is TrackerAction.Seeked -> notifySeeked(action.details)
+                is TrackerAction.Seeked -> notifySeeked(action.details, trackersSnapshot)
             }
         }
     }
@@ -369,6 +453,8 @@ internal class ExtensionTrackerCoordinator(
         val prev = state.lastDetails
         state.lastEntryId = entryId
         state.notifiedEntryId = -1
+        state.notifiedPlayingEntryId = -1
+        state.lastLoaded = false
         state.lastPlaying = false
         state.lastDetails = null
         state.lastPositionMs = 0L
@@ -413,6 +499,8 @@ internal class ExtensionTrackerCoordinator(
             actions += TrackerAction.PlayingChanged(prevDetails, isPlaying = false, trackExtensionId = prev.extensionId)
         }
         state.lastEntryId = entryId
+        state.notifiedPlayingEntryId = -1
+        state.lastLoaded = details.isLoaded
         state.lastPlaying = false
         state.lastDetails = details
         state.lastPositionMs = details.positionMs
@@ -448,6 +536,7 @@ internal class ExtensionTrackerCoordinator(
             context = source?.toPlaybackContext(),
             positionMs = positionMs,
             durationMs = durationMs,
+            isLoaded = media.isStreamResolved,
         )
     }
 
@@ -457,27 +546,40 @@ internal class ExtensionTrackerCoordinator(
             TrackerScope.OwnExtension -> id == trackExtensionId
         }
 
-    private suspend fun forEachEligibleTracker(
+    private suspend fun enqueueForEligibleTrackers(
         details: TrackPlaybackDetails?,
         trackExtensionId: String? = details?.extensionId,
         materializeCover: Boolean = false,
+        trackersSnapshot: List<ManagedExtension> = extensions.trackerExtensions,
         operationLabel: (extensionId: String) -> String,
         shouldNotify: (ManagedExtension, EchoExtensionHandle) -> Boolean = { _, _ -> true },
         notify: suspend (EchoExtensionHandle, TrackPlaybackDetails?) -> Unit,
     ) {
-        var materializedDetails: TrackPlaybackDetails? = null
-        for (trackerExt in extensions.trackerExtensions) {
-            if (Capability.Tracker !in trackerExt.capabilities) continue
-            if (trackExtensionId != null && !trackerExt.shouldTrack(trackExtensionId)) continue
+        val targets = trackersSnapshot.filter { trackerExt ->
+            if (Capability.Tracker !in trackerExt.capabilities) return@filter false
+            if (trackExtensionId != null && !trackerExt.shouldTrack(trackExtensionId)) return@filter false
+            val handle = trackerExt.handle ?: return@filter false
+            shouldNotify(trackerExt, handle)
+        }
+        if (targets.isEmpty()) return
+        val needsMaterialization = materializeCover &&
+            details != null &&
+            details.hasLocalCoverUri() &&
+            targets.any { it.handle?.needsMaterializedLocalCovers == true }
+        val materializedDeferred = if (needsMaterialization) lazyMaterializedCover(details) else null
+
+        for (trackerExt in targets) {
             val handle = trackerExt.handle ?: continue
-            if (!shouldNotify(trackerExt, handle)) continue
-            val payload = if (materializeCover && details != null && handle.needsMaterializedLocalCovers) {
-                materializedDetails ?: materializeTrackerCoverForWasm(details).also { materializedDetails = it }
-            } else {
-                details
-            }
-            invokeTrackerSafely(trackerExt, operationLabel(trackerExt.id)) {
-                notify(handle, payload)
+            val label = operationLabel(trackerExt.id)
+            enqueueForTracker(trackerExt.id) {
+                val payload = if (materializedDeferred != null && handle.needsMaterializedLocalCovers) {
+                    materializedDeferred.await()
+                } else {
+                    details
+                }
+                invokeTrackerSafely(trackerExt, label) {
+                    notify(handle, payload)
+                }
             }
         }
     }
@@ -505,10 +607,12 @@ internal class ExtensionTrackerCoordinator(
         details: TrackPlaybackDetails?,
         trackExtensionId: String? = details?.extensionId,
         wakeSleeping: Boolean = true,
-    ) = forEachEligibleTracker(
+        trackersSnapshot: List<ManagedExtension> = extensions.trackerExtensions,
+    ) = enqueueForEligibleTrackers(
         details = details,
         trackExtensionId = trackExtensionId,
         materializeCover = true,
+        trackersSnapshot = trackersSnapshot,
         operationLabel = { "trackChanged($it)" },
         shouldNotify = { _, handle ->
             wakeSleeping || (handle as? LazyWasmEchoExtensionHandle)?.isAwake != false
@@ -519,22 +623,22 @@ internal class ExtensionTrackerCoordinator(
         details: TrackPlaybackDetails?,
         isPlaying: Boolean,
         trackExtensionId: String? = details?.extensionId,
+        trackersSnapshot: List<ManagedExtension> = extensions.trackerExtensions,
     ) {
-        var materializedWakeDetails: TrackPlaybackDetails? = null
-        forEachEligibleTracker(
+        val wakeCoverDeferred = if (isPlaying) lazyMaterializedCover(details) else null
+        enqueueForEligibleTrackers(
             details = details,
             trackExtensionId = trackExtensionId,
             materializeCover = false,
+            trackersSnapshot = trackersSnapshot,
             operationLabel = { "playingChanged($it, $isPlaying)" },
             shouldNotify = { _, handle ->
                 isPlaying || (handle as? LazyWasmEchoExtensionHandle)?.isAwake != false
             },
         ) { handle, payload ->
             if (isPlaying && payload != null && handle is LazyWasmEchoExtensionHandle && !handle.isAwake) {
-                val trackPayload = if (handle.needsMaterializedLocalCovers) {
-                    materializedWakeDetails ?: materializeTrackerCoverForWasm(payload).also {
-                        materializedWakeDetails = it
-                    }
+                val trackPayload = if (wakeCoverDeferred != null && handle.needsMaterializedLocalCovers) {
+                    wakeCoverDeferred.await()
                 } else {
                     payload
                 }
@@ -544,39 +648,53 @@ internal class ExtensionTrackerCoordinator(
         }
     }
 
-    private suspend fun notifySeeked(details: TrackPlaybackDetails) =
-        forEachEligibleTracker(
-            details = details,
-            materializeCover = false,
-            operationLabel = { "seeked($it)" },
-        ) { handle, payload -> if (payload != null) handle.seeked(payload) }
+    private suspend fun notifySeeked(
+        details: TrackPlaybackDetails,
+        trackersSnapshot: List<ManagedExtension> = extensions.trackerExtensions,
+    ) = enqueueForEligibleTrackers(
+        details = details,
+        materializeCover = false,
+        trackersSnapshot = trackersSnapshot,
+        operationLabel = { "seeked($it)" },
+    ) { handle, payload -> if (payload != null) handle.seeked(payload) }
 
     private fun collectDueProgressTrackersLocked(
+        state: TrackerObserverState,
         trackExtensionId: String,
-        lastProgressAt: MutableMap<String, TimeMark>,
     ): List<Pair<ManagedExtension, EchoExtensionHandle>> {
         val now = TimeSource.Monotonic.markNow()
         val due = mutableListOf<Pair<ManagedExtension, EchoExtensionHandle>>()
         for (trackerExt in extensions.trackerExtensions) {
             if (Capability.Tracker !in trackerExt.capabilities) continue
             if (!trackerExt.shouldTrack(trackExtensionId)) continue
+            if (trackerExt.id in state.inFlightProgressTrackers) continue
             val handle = trackerExt.handle ?: continue
             val intervalMs = handle.trackerProgressIntervalMs ?: continue
-            val lastMark = lastProgressAt[trackerExt.id]
+            val lastMark = state.lastProgressAt[trackerExt.id]
             if (lastMark != null && lastMark.elapsedNow() < intervalMs.milliseconds) continue
-            lastProgressAt[trackerExt.id] = now
+            state.lastProgressAt[trackerExt.id] = now
+            state.inFlightProgressTrackers += trackerExt.id
             due += trackerExt to handle
         }
         return due
     }
 
     private suspend fun dispatchProgressToTrackers(
+        state: TrackerObserverState,
         details: TrackPlaybackDetails,
         trackers: List<Pair<ManagedExtension, EchoExtensionHandle>>,
     ) {
         for ([trackerExt, handle] in trackers) {
-            invokeTrackerSafely(trackerExt, "trackerProgress(${trackerExt.id})") {
-                handle.trackerProgress(details)
+            enqueueForTracker(trackerExt.id) {
+                try {
+                    invokeTrackerSafely(trackerExt, "trackerProgress(${trackerExt.id})") {
+                        handle.trackerProgress(details)
+                    }
+                } finally {
+                    state.lock.withLock {
+                        state.inFlightProgressTrackers.remove(trackerExt.id)
+                    }
+                }
             }
         }
     }
@@ -600,7 +718,15 @@ internal class ExtensionTrackerCoordinator(
             buildMarkCheckCandidatesLocked(state, entryId, details.extensionId)
         }
         for (candidate in candidates) {
-            runMarkCheckForCandidate(state, candidate, details, hasKnownDuration)
+            enqueueForTracker(candidate.trackerExt.id) {
+                try {
+                    runMarkCheckForCandidate(state, candidate, details, hasKnownDuration)
+                } finally {
+                    state.lock.withLock {
+                        state.inFlightMarkChecks.remove(candidate.markKey)
+                    }
+                }
+            }
         }
     }
 
@@ -614,7 +740,8 @@ internal class ExtensionTrackerCoordinator(
             if (!trackerExt.shouldTrack(trackExtensionId)) continue
             val handle = trackerExt.handle ?: continue
             val markKey = trackerExt.id to entryId
-            if (markKey in state.markedEntries) continue
+            if (markKey in state.markedEntries || markKey in state.inFlightMarkChecks) continue
+            state.inFlightMarkChecks += markKey
             add(
                 MarkCheckCandidate(
                     trackerExt = trackerExt,
@@ -710,6 +837,11 @@ internal class ExtensionTrackerCoordinator(
         }
     }
 
+    private fun TrackPlaybackDetails.hasLocalCoverUri(): Boolean {
+        val trackCover = track.cover
+        return trackCover is ImageSource.Uri || (trackCover == null && track.album?.cover is ImageSource.Uri)
+    }
+
     private suspend fun materializeTrackerCoverForWasm(details: TrackPlaybackDetails): TrackPlaybackDetails {
         val track = details.track
         val trackCover = track.cover
@@ -751,7 +883,7 @@ internal class ExtensionTrackerCoordinator(
     }
 
     private companion object {
-        const val MAX_LOCAL_COVER_CACHE_ENTRIES = 8
+        const val MAX_LOCAL_COVER_CACHE_ENTRIES = 4
         const val MAX_MARKED_TRACKER_ENTRIES = 256
         const val HISTORY_CHECKPOINT_INTERVAL_MS = 10_000L
     }

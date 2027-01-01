@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import dev.brahmkshatriya.echo.app.extensions.VideoSurfacePlayerEngine
+import dev.brahmkshatriya.echo.app.extensions.BackgroundVideoPlayerEngine
 import dev.brahmkshatriya.echo.app.playback.PlayableSource
 import dev.brahmkshatriya.echo.app.playback.PlayerDeck
 import dev.brahmkshatriya.echo.app.playback.PlayerDeckConfig
@@ -61,7 +61,7 @@ private const val VIDEO_PAUSED_SETTLE_POLLS = 3
  */
 class RemoteShmVideoEngine(
     private val client: EchoCoreClient,
-) : VideoSurfacePlayerEngine {
+) : BackgroundVideoPlayerEngine {
     var playbackActiveProvider: () -> Boolean = { true }
     var frameWakeKeyProvider: () -> Long = { 0L }
 
@@ -180,9 +180,102 @@ class RemoteShmVideoEngine(
         }
     }
 
+    @Composable
+    override fun BackgroundVideoSurface(
+        url: String,
+        headers: Map<String, String>,
+        scale: VideoScale,
+        playing: Boolean,
+        modifier: Modifier,
+    ) {
+        var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
+        var debouncedSize by remember { mutableStateOf(IntSize.Zero) }
+        var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+        var frameTick by remember { mutableIntStateOf(0) }
+        val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+        val windowVisible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+
+        LaunchedEffect(surfaceSize) {
+            if (surfaceSize.width < 16 || surfaceSize.height < 16) return@LaunchedEffect
+            if (debouncedSize == IntSize.Zero) {
+                debouncedSize = surfaceSize
+            } else {
+                delay(VIDEO_RESIZE_DEBOUNCE_MS.milliseconds)
+                debouncedSize = surfaceSize
+            }
+        }
+
+        DisposableEffect(client, url, headers, windowVisible) {
+            if (!windowVisible) client.detachBackgroundVideo()
+            onDispose { client.detachBackgroundVideo() }
+        }
+
+        var attachedShm by remember(url, headers) { mutableStateOf<CoreResponse.VideoAttached?>(null) }
+
+        LaunchedEffect(client, url, headers, debouncedSize, scale, windowVisible) {
+            if (!windowVisible || url.isBlank()) {
+                attachedShm = null
+                return@LaunchedEffect
+            }
+            val width = debouncedSize.width.coerceIn(0, 1280)
+            val height = debouncedSize.height.coerceIn(0, 1280)
+            if (width < 16 || height < 16) return@LaunchedEffect
+            attachedShm = client.attachBackgroundVideo(
+                url = url,
+                headers = headers,
+                width = width,
+                height = height,
+                scale = scale,
+                playing = playing,
+            )
+        }
+
+        LaunchedEffect(client, attachedShm, playing, windowVisible) {
+            if (attachedShm != null && windowVisible) {
+                client.setBackgroundVideoPlaying(playing)
+            }
+        }
+
+        LaunchedEffect(attachedShm, windowVisible, playing) {
+            val attached = attachedShm
+            if (!windowVisible || attached == null) return@LaunchedEffect
+            val reader = openCoreShmVideoReader(attached.shmName, attached.sizeBytes) ?: return@LaunchedEffect
+            val skiaBitmap = Bitmap()
+            try {
+                pollShmVideoFrames(
+                    reader = reader,
+                    skiaBitmap = skiaBitmap,
+                    isActivePlayback = { playing },
+                    onFrame = { nextBitmap ->
+                        bitmap = nextBitmap
+                        frameTick++
+                    },
+                )
+            } finally {
+                bitmap = null
+                reader.close()
+                skiaBitmap.close()
+            }
+        }
+
+        Box(modifier = modifier.onSizeChanged { surfaceSize = it }) {
+            val currentBitmap = bitmap
+            val tick = frameTick
+            if (currentBitmap != null && tick >= 0) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawImage(
+                        image = currentBitmap,
+                        dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+                    )
+                }
+            }
+        }
+    }
+
     private suspend fun pollShmVideoFrames(
         reader: CoreShmVideoReader,
         skiaBitmap: Bitmap,
+        isActivePlayback: () -> Boolean = { playbackActiveProvider() },
         onFrame: (ImageBitmap) -> Unit,
     ) {
         var lastSeq = 0L
@@ -201,7 +294,7 @@ class RemoteShmVideoEngine(
                 skiaBitmap.installPixels(info, frame.bgra, frame.stride)
                 onFrame(skiaBitmap.asComposeImageBitmap())
             }
-            if (playbackActiveProvider()) {
+            if (isActivePlayback()) {
                 pausedIdlePolls = 0
                 delay(VIDEO_POLL_INTERVAL_MS.milliseconds)
             } else if (pausedIdlePolls < VIDEO_PAUSED_SETTLE_POLLS) {
@@ -210,7 +303,7 @@ class RemoteShmVideoEngine(
             } else {
                 val wakeKey = frameWakeKeyProvider()
                 snapshotFlow {
-                    playbackActiveProvider() || frameWakeKeyProvider() != wakeKey
+                    isActivePlayback() || frameWakeKeyProvider() != wakeKey
                 }.first { it }
                 pausedIdlePolls = 0
             }

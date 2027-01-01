@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -76,7 +77,9 @@ import androidx.compose.ui.unit.sp
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.playback.MediaQuality
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
+import dev.brahmkshatriya.echo.app.playback.PlayableSource
 import dev.brahmkshatriya.echo.app.playback.PlayerAudioStreamInfo
+import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.ResolvedAudioQualityInfo
 import dev.brahmkshatriya.echo.app.playback.resolveAudioQualityInfo
 import dev.brahmkshatriya.echo.app.ui.components.EchoModalBottomSheet
@@ -91,7 +94,15 @@ import dev.brahmkshatriya.echo.app.ui.feed.MediaCoverOutlineWidth
 import dev.brahmkshatriya.echo.app.ui.feed.MediaCoverShape
 import dev.brahmkshatriya.echo.app.ui.feed.SheetGroupOuterRadius
 import dev.brahmkshatriya.echo.app.ui.feed.SheetHorizontalPadding
+import dev.brahmkshatriya.echo.app.ui.player.LocalPlayerPresentation
+import dev.brahmkshatriya.echo.app.ui.player.PlayerAudioSettingsTab
+import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationMode
+import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationState
 import dev.brahmkshatriya.echo.app.ui.player.artwork.grayCoverOutline
+import dev.brahmkshatriya.echo.app.ui.player.song.LocalTrackBackgroundController
+import dev.brahmkshatriya.echo.app.ui.player.song.TrackBackgroundController
+import dev.brahmkshatriya.echo.app.ui.theme.LocalSongItemTheme
+import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.googleSansFont
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
 import dev.brahmkshatriya.echo.models.ImageSource
@@ -108,14 +119,10 @@ import echo.client.generated.resources.ic_info
 import echo.client.generated.resources.ic_sensors
 import echo.client.generated.resources.ic_tune
 import echo.client.generated.resources.ic_volume_up
+import echo.client.generated.resources.ic_wallpaper
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
-
-private enum class AudioSettingsSheet {
-    Quality,
-    Output,
-}
 
 /** Optional UI content supplied by a host that requires a system route picker. */
 val LocalAudioOutputPicker =
@@ -129,87 +136,136 @@ private val AudioSheetModeSwitcherTrackPadding = 4.dp
 
 @Composable
 fun PlayerAudioSettings(
-    entryId: Int,
     media: PlayableMedia,
     quality: MediaQuality,
     outputs: AudioOutputs,
-    onQualitySelected: (String) -> Unit,
-    onOutputSelected: (String?) -> Unit,
     modifier: Modifier = Modifier,
     liveAudioInfo: PlayerAudioStreamInfo? = null,
-    isAutoQualityActive: Boolean = false,
-    autoQualityStatus: String? = null,
-    onAutoQualitySelected: (() -> Unit)? = null,
-    onSheetVisibilityChanged: (Boolean) -> Unit = {},
 ) {
-    // Keep the sheet open across track auto-advance; quality metadata updates reactively.
-    @Suppress("UNUSED_VARIABLE")
-    val currentEntryId = entryId
-    var openSheet by remember { mutableStateOf<AudioSettingsSheet?>(null) }
+    val presentation = LocalPlayerPresentation.current
+    val hasSelectedStream = media.isStreamResolved || quality.isResolved || liveAudioInfo != null
     val resolvedQuality = remember(quality, liveAudioInfo) {
         resolveAudioQualityInfo(quality = quality, liveInfo = liveAudioInfo)
     }
-    val pillLabel = resolvedQuality.pillLabel()
+    val pillLabel = if (hasSelectedStream) resolvedQuality.pillLabel() else null
+    val outputState by outputs.state.collectAsState()
+    val activeOutputIcon = remember(outputState) {
+        resolveActiveOutputDevice(outputState)?.kind?.icon() ?: Res.drawable.ic_headphones
+    }
+    val backgroundController = LocalTrackBackgroundController.current
+    val globalThemeState = LocalSongItemTheme.current
+    val visualsSummary = backgroundController?.headerSummary
+        ?: globalThemeState.value.backgroundPickerLabel()
+
     Row(
-        modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .height(PlayerAudioSettingsButtonHeight)
+            .clip(RoundedCornerShape(100))
+            .background(playerItemContentColor.copy(alpha = 0.1f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AudioSettingsPillButton(
+        AudioSettingsPillSegment(
+            icon = Res.drawable.ic_wallpaper,
+            iconSize = 18.dp,
+            label = null,
+            clickLabel = "Choose player visuals",
+            contentDescription = "Visuals, $visualsSummary",
+            padding = PaddingValues(start = 11.dp, end = 9.dp),
+            onClick = { presentation.openAudioSettingsTab = PlayerAudioSettingsTab.Visuals },
+        )
+        AudioSettingsPillDivider()
+        AudioSettingsPillSegment(
             icon = Res.drawable.ic_graphic_eq,
             iconSize = 18.dp,
             label = pillLabel,
             clickLabel = "Choose audio quality",
-            contentDescription = "Audio quality, $pillLabel",
-            onClick = { openSheet = AudioSettingsSheet.Quality },
+            contentDescription = pillLabel?.let { "Audio quality, $it" } ?: "Audio quality",
+            padding = PaddingValues(horizontal = 10.dp),
+            onClick = { presentation.openAudioSettingsTab = PlayerAudioSettingsTab.Quality },
         )
-        AudioSettingsPillButton(
-            icon = Res.drawable.ic_headphones,
-            iconSize = 20.dp,
+        AudioSettingsPillDivider()
+        AudioSettingsPillSegment(
+            icon = activeOutputIcon,
+            iconSize = 18.dp,
             label = null,
             clickLabel = "Choose audio output",
             contentDescription = "Audio output",
-            onClick = { openSheet = AudioSettingsSheet.Output },
+            padding = PaddingValues(start = 9.dp, end = 11.dp),
+            onClick = { presentation.openAudioSettingsTab = PlayerAudioSettingsTab.Output },
         )
     }
+}
 
-    val sheet = openSheet ?: return
+/**
+ * Player-root host for the Visuals / Quality / Output modal sheet so all tabs update reactively
+ * when playback advances to the next track while the sheet remains open.
+ */
+@Composable
+internal fun PlayerAudioSettingsSheetHost(
+    session: PlayerSession,
+    presentation: PlayerPresentationState,
+    backgroundController: TrackBackgroundController?,
+    onSheetVisibilityChanged: (Boolean) -> Unit = {},
+) {
+    val sheet = presentation.openAudioSettingsTab ?: return
+    val entryId = session.currentEntryId
+    val media = session.mediaFor(entryId) ?: return
+    val quality = session.qualityFor(entryId) ?: return
+    val liveAudioInfo = session.audioInfoFor(entryId)
+    val resolvedQuality = remember(quality, liveAudioInfo) {
+        resolveAudioQualityInfo(quality = quality, liveInfo = liveAudioInfo)
+    }
+    val globalThemeState = LocalSongItemTheme.current
+
     PlayerAudioSettingsModalSheet(
         sheet = sheet,
         media = media,
         quality = quality,
         resolvedQuality = resolvedQuality,
         liveAudioInfo = liveAudioInfo,
-        isAutoQualityActive = isAutoQualityActive,
-        autoQualityStatus = autoQualityStatus,
-        outputs = outputs,
-        onSheetChange = { openSheet = it },
-        onQualitySelected = onQualitySelected,
-        onAutoQualitySelected = onAutoQualitySelected,
-        onOutputSelected = onOutputSelected,
-        onDismiss = { openSheet = null },
+        isAutoQualityActive = session.isAutoQualityActiveFor(entryId),
+        autoQualityStatus = session.autoQualityStatusLabel,
+        outputs = session.audioOutputs,
+        backgroundController = backgroundController,
+        fallbackBuiltInTheme = globalThemeState.value,
+        onFallbackBuiltInSelected = { globalThemeState.value = it },
+        onSheetChange = { presentation.openAudioSettingsTab = it },
+        onQualitySelected = { id -> session.selectQuality(entryId, id) },
+        onAutoQualitySelected = { session.selectAutoQuality(entryId) },
+        onOutputSelected = session::selectAudioOutput,
+        onDismiss = { presentation.openAudioSettingsTab = null },
         onSheetVisibilityChanged = onSheetVisibilityChanged,
     )
 }
 
 @Composable
-private fun AudioSettingsPillButton(
+private fun AudioSettingsPillDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(14.dp)
+            .background(playerItemContentColor.copy(alpha = 0.18f)),
+    )
+}
+
+@Composable
+private fun AudioSettingsPillSegment(
     icon: DrawableResource,
     iconSize: Dp,
     label: String?,
     clickLabel: String,
     contentDescription: String,
+    padding: PaddingValues,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.clip(RoundedCornerShape(100))
-            .background(playerItemContentColor.copy(alpha = 0.1f))
+        Modifier
+            .height(PlayerAudioSettingsButtonHeight)
             .clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 this.contentDescription = contentDescription
             }
-            .heightIn(min = PlayerAudioSettingsButtonHeight)
-            .padding(horizontal = 12.dp),
+            .padding(padding),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -231,7 +287,7 @@ private data class PendingOutputSwitch(
 
 @Composable
 private fun PlayerAudioSettingsModalSheet(
-    sheet: AudioSettingsSheet,
+    sheet: PlayerAudioSettingsTab,
     media: PlayableMedia,
     quality: MediaQuality,
     resolvedQuality: ResolvedAudioQualityInfo,
@@ -239,7 +295,10 @@ private fun PlayerAudioSettingsModalSheet(
     isAutoQualityActive: Boolean,
     autoQualityStatus: String?,
     outputs: AudioOutputs,
-    onSheetChange: (AudioSettingsSheet) -> Unit,
+    backgroundController: TrackBackgroundController?,
+    fallbackBuiltInTheme: SongItemTheme,
+    onFallbackBuiltInSelected: (SongItemTheme) -> Unit,
+    onSheetChange: (PlayerAudioSettingsTab) -> Unit,
     onQualitySelected: (String) -> Unit,
     onAutoQualitySelected: (() -> Unit)?,
     onOutputSelected: (String?) -> Unit,
@@ -291,6 +350,9 @@ private fun PlayerAudioSettingsModalSheet(
             autoQualityStatus = autoQualityStatus,
             outputs = outputs,
             outputState = outputState,
+            backgroundController = backgroundController,
+            fallbackBuiltInTheme = fallbackBuiltInTheme,
+            onFallbackBuiltInSelected = onFallbackBuiltInSelected,
             onSheetChange = onSheetChange,
             onQualitySelected = { id ->
                 onQualitySelected(id)
@@ -317,7 +379,7 @@ private fun PlayerAudioSettingsModalSheet(
 
 @Composable
 private fun AudioSettingsSheetContent(
-    sheet: AudioSettingsSheet,
+    sheet: PlayerAudioSettingsTab,
     media: PlayableMedia,
     extensionPackageId: String?,
     quality: MediaQuality,
@@ -327,7 +389,10 @@ private fun AudioSettingsSheetContent(
     autoQualityStatus: String?,
     outputs: AudioOutputs,
     outputState: AudioOutputState,
-    onSheetChange: (AudioSettingsSheet) -> Unit,
+    backgroundController: TrackBackgroundController?,
+    fallbackBuiltInTheme: SongItemTheme,
+    onFallbackBuiltInSelected: (SongItemTheme) -> Unit,
+    onSheetChange: (PlayerAudioSettingsTab) -> Unit,
     onQualitySelected: (String) -> Unit,
     onAutoQualitySelected: (() -> Unit)?,
     onOutputSelected: (String?) -> Unit,
@@ -354,6 +419,9 @@ private fun AudioSettingsSheetContent(
                 autoQualityStatus = autoQualityStatus,
                 outputs = outputs,
                 outputState = outputState,
+                backgroundController = backgroundController,
+                fallbackBuiltInTheme = fallbackBuiltInTheme,
+                onFallbackBuiltInSelected = onFallbackBuiltInSelected,
                 spatialSizeSpec = spatialSizeSpec,
                 onSheetChange = onSheetChange,
                 onQualitySelected = onQualitySelected,
@@ -378,7 +446,10 @@ private fun AudioSettingsSheetContent(
                         extensionPackageId = extensionPackageId,
                         resolvedQuality = resolvedQuality,
                         isAutoQualityActive = isAutoQualityActive,
+                        autoQualityStatus = autoQualityStatus,
                         outputState = outputState,
+                        backgroundController = backgroundController,
+                        fallbackBuiltInTheme = fallbackBuiltInTheme,
                         onClose = onDismiss,
                     )
                     AudioSettingsAnimatedTabBody(
@@ -388,9 +459,11 @@ private fun AudioSettingsSheetContent(
                         resolvedQuality = resolvedQuality,
                         liveAudioInfo = liveAudioInfo,
                         isAutoQualityActive = isAutoQualityActive,
-                        autoQualityStatus = autoQualityStatus,
                         outputs = outputs,
                         outputState = outputState,
+                        backgroundController = backgroundController,
+                        fallbackBuiltInTheme = fallbackBuiltInTheme,
+                        onFallbackBuiltInSelected = onFallbackBuiltInSelected,
                         spatialSizeSpec = spatialSizeSpec,
                         scrollable = false,
                         horizontalPadding = PaddingValues(horizontal = SheetHorizontalPadding),
@@ -406,7 +479,10 @@ private fun AudioSettingsSheetContent(
                     extensionPackageId = extensionPackageId,
                     resolvedQuality = resolvedQuality,
                     isAutoQualityActive = isAutoQualityActive,
+                    autoQualityStatus = autoQualityStatus,
                     outputState = outputState,
+                    backgroundController = backgroundController,
+                    fallbackBuiltInTheme = fallbackBuiltInTheme,
                     onClose = onDismiss,
                 )
                 AudioSettingsAnimatedTabBody(
@@ -416,9 +492,11 @@ private fun AudioSettingsSheetContent(
                     resolvedQuality = resolvedQuality,
                     liveAudioInfo = liveAudioInfo,
                     isAutoQualityActive = isAutoQualityActive,
-                    autoQualityStatus = autoQualityStatus,
                     outputs = outputs,
                     outputState = outputState,
+                    backgroundController = backgroundController,
+                    fallbackBuiltInTheme = fallbackBuiltInTheme,
+                    onFallbackBuiltInSelected = onFallbackBuiltInSelected,
                     spatialSizeSpec = spatialSizeSpec,
                     scrollable = true,
                     horizontalPadding = PaddingValues(horizontal = SheetHorizontalPadding),
@@ -442,7 +520,7 @@ private fun AudioSettingsSheetContent(
 
 @Composable
 private fun AudioSettingsLandscapeBody(
-    sheet: AudioSettingsSheet,
+    sheet: PlayerAudioSettingsTab,
     media: PlayableMedia,
     extensionPackageId: String?,
     quality: MediaQuality,
@@ -452,8 +530,11 @@ private fun AudioSettingsLandscapeBody(
     autoQualityStatus: String?,
     outputs: AudioOutputs,
     outputState: AudioOutputState,
+    backgroundController: TrackBackgroundController?,
+    fallbackBuiltInTheme: SongItemTheme,
+    onFallbackBuiltInSelected: (SongItemTheme) -> Unit,
     spatialSizeSpec: FiniteAnimationSpec<IntSize>,
-    onSheetChange: (AudioSettingsSheet) -> Unit,
+    onSheetChange: (PlayerAudioSettingsTab) -> Unit,
     onQualitySelected: (String) -> Unit,
     onAutoQualitySelected: (() -> Unit)?,
     onOutputSelected: (String?) -> Unit,
@@ -470,7 +551,10 @@ private fun AudioSettingsLandscapeBody(
             extensionPackageId = extensionPackageId,
             resolvedQuality = resolvedQuality,
             isAutoQualityActive = isAutoQualityActive,
+            autoQualityStatus = autoQualityStatus,
             outputState = outputState,
+            backgroundController = backgroundController,
+            fallbackBuiltInTheme = fallbackBuiltInTheme,
             modifier = Modifier
                 .weight(0.35f)
                 .verticalScroll(rememberScrollState()),
@@ -508,9 +592,11 @@ private fun AudioSettingsLandscapeBody(
                 resolvedQuality = resolvedQuality,
                 liveAudioInfo = liveAudioInfo,
                 isAutoQualityActive = isAutoQualityActive,
-                autoQualityStatus = autoQualityStatus,
                 outputs = outputs,
                 outputState = outputState,
+                backgroundController = backgroundController,
+                fallbackBuiltInTheme = fallbackBuiltInTheme,
+                onFallbackBuiltInSelected = onFallbackBuiltInSelected,
                 spatialSizeSpec = spatialSizeSpec,
                 scrollable = true,
                 horizontalPadding = PaddingValues(end = SheetHorizontalPadding),
@@ -581,19 +667,30 @@ private fun AudioSettingsHeaderDetails(
 
 @Composable
 private fun AudioSettingsSheetHeader(
-    sheet: AudioSettingsSheet,
+    sheet: PlayerAudioSettingsTab,
     media: PlayableMedia,
     extensionPackageId: String?,
     resolvedQuality: ResolvedAudioQualityInfo,
     isAutoQualityActive: Boolean,
+    autoQualityStatus: String?,
     outputState: AudioOutputState,
+    backgroundController: TrackBackgroundController?,
+    fallbackBuiltInTheme: SongItemTheme,
     onClose: () -> Unit,
 ) {
     val titleStyle = rememberAudioSettingsTitleStyle(fontSize = 21.sp, lineHeight = 26.sp)
     val activeDevice = resolveActiveOutputDevice(outputState)
-    val title = if (sheet == AudioSettingsSheet.Quality) "Audio quality" else "Audio output"
-    val subtitle = resolveHeaderSubtitle(sheet, media, activeDevice)
-    val badges = resolveHeaderBadges(sheet, resolvedQuality, isAutoQualityActive, outputState, activeDevice)
+    val title = resolveHeaderTitle(sheet)
+    val subtitle = resolveHeaderSubtitle(sheet, media, activeDevice, backgroundController, fallbackBuiltInTheme)
+    val badges = resolveHeaderBadges(
+        sheet = sheet,
+        media = media,
+        resolvedQuality = resolvedQuality,
+        isAutoQualityActive = isAutoQualityActive,
+        autoQualityStatus = autoQualityStatus,
+        outputState = outputState,
+        activeDevice = activeDevice,
+    )
 
     Box(
         modifier = Modifier
@@ -636,19 +733,30 @@ private fun AudioSettingsSheetHeader(
 
 @Composable
 private fun AudioSettingsLandscapeHeader(
-    sheet: AudioSettingsSheet,
+    sheet: PlayerAudioSettingsTab,
     media: PlayableMedia,
     extensionPackageId: String?,
     resolvedQuality: ResolvedAudioQualityInfo,
     isAutoQualityActive: Boolean,
+    autoQualityStatus: String?,
     outputState: AudioOutputState,
+    backgroundController: TrackBackgroundController?,
+    fallbackBuiltInTheme: SongItemTheme,
     modifier: Modifier = Modifier,
 ) {
     val titleStyle = rememberAudioSettingsTitleStyle(fontSize = 19.sp, lineHeight = 24.sp)
     val activeDevice = resolveActiveOutputDevice(outputState)
-    val title = if (sheet == AudioSettingsSheet.Quality) "Audio quality" else "Audio output"
-    val subtitle = resolveHeaderSubtitle(sheet, media, activeDevice)
-    val badges = resolveHeaderBadges(sheet, resolvedQuality, isAutoQualityActive, outputState, activeDevice)
+    val title = resolveHeaderTitle(sheet)
+    val subtitle = resolveHeaderSubtitle(sheet, media, activeDevice, backgroundController, fallbackBuiltInTheme)
+    val badges = resolveHeaderBadges(
+        sheet = sheet,
+        media = media,
+        resolvedQuality = resolvedQuality,
+        isAutoQualityActive = isAutoQualityActive,
+        autoQualityStatus = autoQualityStatus,
+        outputState = outputState,
+        activeDevice = activeDevice,
+    )
 
     Column(
         modifier = modifier.padding(
@@ -677,7 +785,7 @@ private fun AudioSettingsLandscapeHeader(
 
 @Composable
 private fun AudioSettingsHeaderVisual(
-    sheet: AudioSettingsSheet,
+    sheet: PlayerAudioSettingsTab,
     media: PlayableMedia,
     extensionPackageId: String?,
     activeDevice: AudioOutputDevice?,
@@ -685,7 +793,7 @@ private fun AudioSettingsHeaderVisual(
     val coverSource = remember(media.sourceTrack?.cover, media.artworkUri) {
         media.sourceTrack?.cover ?: media.artworkUri?.takeIf { it.isNotBlank() }?.let(ImageSource::Uri)
     }
-    if (sheet == AudioSettingsSheet.Quality && coverSource != null) {
+    if (sheet == PlayerAudioSettingsTab.Quality && coverSource != null) {
         Box(
             modifier = Modifier
                 .size(AudioSheetHeaderVisualSize)
@@ -703,20 +811,20 @@ private fun AudioSettingsHeaderVisual(
         }
         return
     }
-    val containerColor = if (sheet == AudioSettingsSheet.Quality) {
-        colorScheme.primaryContainer
-    } else {
-        colorScheme.secondaryContainer
+    val containerColor = when (sheet) {
+        PlayerAudioSettingsTab.Visuals -> colorScheme.tertiaryContainer
+        PlayerAudioSettingsTab.Quality -> colorScheme.primaryContainer
+        PlayerAudioSettingsTab.Output -> colorScheme.secondaryContainer
     }
-    val contentColor = if (sheet == AudioSettingsSheet.Quality) {
-        colorScheme.onPrimaryContainer
-    } else {
-        colorScheme.onSecondaryContainer
+    val contentColor = when (sheet) {
+        PlayerAudioSettingsTab.Visuals -> colorScheme.onTertiaryContainer
+        PlayerAudioSettingsTab.Quality -> colorScheme.onPrimaryContainer
+        PlayerAudioSettingsTab.Output -> colorScheme.onSecondaryContainer
     }
-    val icon = if (sheet == AudioSettingsSheet.Quality) {
-        Res.drawable.ic_graphic_eq
-    } else {
-        activeDevice?.kind?.icon() ?: Res.drawable.ic_headphones
+    val icon = when (sheet) {
+        PlayerAudioSettingsTab.Visuals -> Res.drawable.ic_wallpaper
+        PlayerAudioSettingsTab.Quality -> Res.drawable.ic_graphic_eq
+        PlayerAudioSettingsTab.Output -> activeDevice?.kind?.icon() ?: Res.drawable.ic_headphones
     }
     Box(
         modifier = Modifier
@@ -750,6 +858,7 @@ private fun AudioSettingsMicroBadges(badges: List<String>) {
                     text = badge,
                     style = typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -759,15 +868,17 @@ private fun AudioSettingsMicroBadges(badges: List<String>) {
 
 @Composable
 private fun AudioSettingsAnimatedTabBody(
-    sheet: AudioSettingsSheet,
+    sheet: PlayerAudioSettingsTab,
     media: PlayableMedia,
     quality: MediaQuality,
     resolvedQuality: ResolvedAudioQualityInfo,
     liveAudioInfo: PlayerAudioStreamInfo?,
     isAutoQualityActive: Boolean,
-    autoQualityStatus: String?,
     outputs: AudioOutputs,
     outputState: AudioOutputState,
+    backgroundController: TrackBackgroundController?,
+    fallbackBuiltInTheme: SongItemTheme,
+    onFallbackBuiltInSelected: (SongItemTheme) -> Unit,
     spatialSizeSpec: FiniteAnimationSpec<IntSize>,
     scrollable: Boolean,
     horizontalPadding: PaddingValues,
@@ -801,17 +912,23 @@ private fun AudioSettingsAnimatedTabBody(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (targetSheet) {
-                AudioSettingsSheet.Quality -> AudioQualityTabContent(
+                PlayerAudioSettingsTab.Visuals -> PlayerBackgroundTabContent(
+                    controller = backgroundController,
+                    mediaArtworkUri = media.artworkUri,
+                    isKineticMode = LocalPlayerPresentation.current.mode == PlayerPresentationMode.Kinetic,
+                    fallbackBuiltInTheme = fallbackBuiltInTheme,
+                    onFallbackBuiltInSelected = onFallbackBuiltInSelected,
+                )
+                PlayerAudioSettingsTab.Quality -> AudioQualityTabContent(
                     media = media,
                     quality = quality,
                     resolvedQuality = resolvedQuality,
                     liveAudioInfo = liveAudioInfo,
                     isAutoQualityActive = isAutoQualityActive,
-                    autoQualityStatus = autoQualityStatus,
                     onQualitySelected = onQualitySelected,
                     onAutoQualitySelected = onAutoQualitySelected,
                 )
-                AudioSettingsSheet.Output -> AudioOutputTabContent(
+                PlayerAudioSettingsTab.Output -> AudioOutputTabContent(
                     outputs = outputs,
                     outputState = outputState,
                     onOutputSelected = onOutputSelected,
@@ -828,13 +945,21 @@ private fun AudioQualityTabContent(
     resolvedQuality: ResolvedAudioQualityInfo,
     liveAudioInfo: PlayerAudioStreamInfo?,
     isAutoQualityActive: Boolean,
-    autoQualityStatus: String?,
     onQualitySelected: (String) -> Unit,
     onAutoQualitySelected: (() -> Unit)?,
 ) {
-    val options = media.availableQualities
+    val options = if (!media.isStreamResolved && media.qualities.isEmpty()) {
+        emptyList()
+    } else {
+        media.availableQualities
+    }
     if (options.isEmpty()) {
-        AudioSettingsInfoCard("No selectable audio qualities are available for this track.")
+        val message = if (!media.isStreamResolved) {
+            "Audio qualities will appear once the stream loads."
+        } else {
+            "No selectable audio qualities are available for this track."
+        }
+        AudioSettingsInfoCard(message)
         return
     }
     val showAutoOption = options.size > 1 && onAutoQualitySelected != null
@@ -846,22 +971,18 @@ private fun AudioQualityTabContent(
         verticalArrangement = Arrangement.spacedBy(MaterialGroupDefaults.CardGap),
     ) {
         if (showAutoOption) {
+            val activeOption = options.firstOrNull { it.id == quality.id } ?: quality
+            val activeQualityTitle = formatQualityOptionTitle(activeOption, resolvedQuality)
             val autoSubtitle = buildAutoQualitySubtitle(
                 isAutoQualityActive = isAutoQualityActive,
+                activeQualityTitle = activeQualityTitle,
                 resolvedQuality = resolvedQuality,
-                autoQualityStatus = autoQualityStatus,
             )
             AudioSettingsOptionCard(
                 title = "Auto",
                 subtitle = autoSubtitle,
-                icon = Res.drawable.ic_sensors,
                 selected = isAutoQualityActive,
-                shape = outlinedGroupItemShape(
-                    index = 0,
-                    count = totalCount,
-                    outerRadius = SheetGroupOuterRadius,
-                    gap = MaterialGroupDefaults.CardGap,
-                ),
+                shape = audioGroupItemShape(index = 0, count = totalCount),
                 onClick = onAutoQualitySelected,
             )
         }
@@ -885,14 +1006,8 @@ private fun AudioQualityTabContent(
                 AudioSettingsOptionCard(
                     title = title,
                     subtitle = subtitle,
-                    icon = Res.drawable.ic_graphic_eq,
                     selected = !isAutoQualityActive && isActiveStream,
-                    shape = outlinedGroupItemShape(
-                        index = cardIndex,
-                        count = totalCount,
-                        outerRadius = SheetGroupOuterRadius,
-                        gap = MaterialGroupDefaults.CardGap,
-                    ),
+                    shape = audioGroupItemShape(index = cardIndex, count = totalCount),
                     onClick = { onQualitySelected(option.id) },
                 )
             }
@@ -1004,30 +1119,23 @@ private fun audioGroupItemShape(index: Int, count: Int) = outlinedGroupItemShape
 private fun AudioSettingsOptionCard(
     title: String,
     subtitle: String?,
-    icon: DrawableResource,
     selected: Boolean,
     shape: RoundedCornerShape,
     onClick: () -> Unit,
+    icon: DrawableResource? = null,
 ) {
-    val badgeBg = if (selected) {
-        colorScheme.onSecondaryContainer.copy(alpha = 0.14f)
-    } else {
-        colorScheme.surfaceContainerHighest
-    }
-    val badgeFg = if (selected) {
-        colorScheme.onSecondaryContainer
-    } else {
-        colorScheme.onSurfaceVariant
-    }
-    EchoSelectableOptionRow(
-        title = title,
-        subtitle = subtitle,
-        subtitleMaxLines = 1,
-        selected = selected,
-        shape = shape,
-        minHeight = 60.dp,
-        contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-        leadingContent = {
+    val leadingContent: (@Composable () -> Unit)? = icon?.let { drawable ->
+        {
+            val badgeBg = if (selected) {
+                colorScheme.onSecondaryContainer.copy(alpha = 0.14f)
+            } else {
+                colorScheme.surfaceContainerHighest
+            }
+            val badgeFg = if (selected) {
+                colorScheme.onSecondaryContainer
+            } else {
+                colorScheme.onSurfaceVariant
+            }
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -1036,13 +1144,22 @@ private fun AudioSettingsOptionCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = painterResource(icon),
+                    painter = painterResource(drawable),
                     contentDescription = null,
                     tint = badgeFg,
                     modifier = Modifier.size(20.dp),
                 )
             }
-        },
+        }
+    }
+    EchoSelectableOptionRow(
+        title = title,
+        subtitle = subtitle,
+        subtitleMaxLines = 1,
+        selected = selected,
+        shape = shape,
+        minHeight = 60.dp,
+        leadingContent = leadingContent,
         onClick = onClick,
     )
 }
@@ -1165,14 +1282,19 @@ private fun AudioSettingsBannerCard(
 
 @Composable
 private fun AudioSettingsModeSwitcher(
-    sheet: AudioSettingsSheet,
-    onSelect: (AudioSettingsSheet) -> Unit,
+    sheet: PlayerAudioSettingsTab,
+    onSelect: (PlayerAudioSettingsTab) -> Unit,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = SheetHorizontalPadding,
     compact: Boolean = false,
 ) {
+    val targetIndex = when (sheet) {
+        PlayerAudioSettingsTab.Visuals -> 0f
+        PlayerAudioSettingsTab.Quality -> 1f
+        PlayerAudioSettingsTab.Output -> 2f
+    }
     val fraction = animateFloatAsState(
-        targetValue = if (sheet == AudioSettingsSheet.Quality) 0f else 1f,
+        targetValue = targetIndex,
         animationSpec = motionScheme.fastSpatialSpec(),
         label = "AudioModeIndicatorSlide",
     )
@@ -1198,33 +1320,40 @@ private fun AudioSettingsModeSwitcher(
                         .background(colorScheme.tertiary),
                 )
                 AudioModeSegmentTab(
+                    label = "Visuals",
+                    icon = Res.drawable.ic_wallpaper,
+                    selected = sheet == PlayerAudioSettingsTab.Visuals,
+                    onClick = { onSelect(PlayerAudioSettingsTab.Visuals) },
+                )
+                AudioModeSegmentTab(
                     label = "Quality",
                     icon = Res.drawable.ic_graphic_eq,
-                    selected = sheet == AudioSettingsSheet.Quality,
-                    onClick = { onSelect(AudioSettingsSheet.Quality) },
+                    selected = sheet == PlayerAudioSettingsTab.Quality,
+                    onClick = { onSelect(PlayerAudioSettingsTab.Quality) },
                 )
                 AudioModeSegmentTab(
                     label = "Output",
                     icon = Res.drawable.ic_headphones,
-                    selected = sheet == AudioSettingsSheet.Output,
-                    onClick = { onSelect(AudioSettingsSheet.Output) },
+                    selected = sheet == PlayerAudioSettingsTab.Output,
+                    onClick = { onSelect(PlayerAudioSettingsTab.Output) },
                 )
             },
         ) { measurables, constraints ->
             val totalWidth = constraints.maxWidth
             val totalHeight = constraints.maxHeight
-            val halfWidth = (totalWidth / 2).coerceAtLeast(1)
-            val tabConstraints = Constraints.fixed(halfWidth, totalHeight)
+            val tabWidth = (totalWidth / 3).coerceAtLeast(1)
+            val lastTabWidth = (totalWidth - tabWidth * 2).coerceAtLeast(1)
+            val tabConstraints = Constraints.fixed(tabWidth, totalHeight)
             val indicatorPlaceable = measurables[0].measure(tabConstraints)
-            val qualityPlaceable = measurables[1].measure(tabConstraints)
-            val outputPlaceable = measurables[2].measure(
-                Constraints.fixed((totalWidth - halfWidth).coerceAtLeast(1), totalHeight),
-            )
+            val backgroundPlaceable = measurables[1].measure(tabConstraints)
+            val qualityPlaceable = measurables[2].measure(tabConstraints)
+            val outputPlaceable = measurables[3].measure(Constraints.fixed(lastTabWidth, totalHeight))
             layout(totalWidth, totalHeight) {
-                val indicatorX = (fraction.value * halfWidth).roundToInt()
+                val indicatorX = (fraction.value * tabWidth).roundToInt()
                 indicatorPlaceable.placeRelative(indicatorX, 0)
-                qualityPlaceable.placeRelative(0, 0)
-                outputPlaceable.placeRelative(halfWidth, 0)
+                backgroundPlaceable.placeRelative(0, 0)
+                qualityPlaceable.placeRelative(tabWidth, 0)
+                outputPlaceable.placeRelative(tabWidth * 2, 0)
             }
         }
     }
@@ -1247,27 +1376,29 @@ private fun AudioModeSegmentTab(
             .fillMaxSize()
             .clip(RoundedCornerShape(100))
             .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp)
             .semantics {
                 role = Role.Tab
                 this.selected = selected
             },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
             tint = fg,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
-            style = typography.titleSmall.copy(
+            style = typography.labelLarge.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
             color = fg,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1284,26 +1415,46 @@ private fun resolveActiveOutputDevice(outputState: AudioOutputState): AudioOutpu
     }
 }
 
-private fun resolveHeaderSubtitle(
-    sheet: AudioSettingsSheet,
-    media: PlayableMedia,
-    activeDevice: AudioOutputDevice?,
-): String = when (sheet) {
-    AudioSettingsSheet.Quality -> listOf(media.title, media.artist)
-        .filter { it.isNotBlank() }
-        .joinToString(" • ")
-    AudioSettingsSheet.Output -> activeDevice?.name ?: "System default"
+private fun resolveHeaderTitle(sheet: PlayerAudioSettingsTab): String = when (sheet) {
+    PlayerAudioSettingsTab.Visuals -> "Visuals"
+    PlayerAudioSettingsTab.Quality -> "Audio quality"
+    PlayerAudioSettingsTab.Output -> "Audio output"
 }
 
+private fun resolveHeaderSubtitle(
+    sheet: PlayerAudioSettingsTab,
+    media: PlayableMedia,
+    activeDevice: AudioOutputDevice?,
+    backgroundController: TrackBackgroundController?,
+    fallbackBuiltInTheme: SongItemTheme,
+): String = when (sheet) {
+    PlayerAudioSettingsTab.Visuals -> backgroundController?.headerSummary
+        ?: fallbackBuiltInTheme.backgroundPickerLabel()
+    PlayerAudioSettingsTab.Quality -> listOf(media.title, media.artist)
+        .filter { it.isNotBlank() }
+        .joinToString(" • ")
+    PlayerAudioSettingsTab.Output -> activeDevice?.name ?: "System default"
+}
+
+private const val DEFAULT_AUTO_QUALITY_SUBTITLE = "Adjusts to network speed"
+
 private fun resolveHeaderBadges(
-    sheet: AudioSettingsSheet,
+    sheet: PlayerAudioSettingsTab,
+    media: PlayableMedia,
     resolvedQuality: ResolvedAudioQualityInfo,
     isAutoQualityActive: Boolean,
+    autoQualityStatus: String?,
     outputState: AudioOutputState,
     activeDevice: AudioOutputDevice?,
 ): List<String> = when (sheet) {
-    AudioSettingsSheet.Quality -> resolvedQuality.headerBadges(isAutoManaged = isAutoQualityActive)
-    AudioSettingsSheet.Output -> buildList {
+    PlayerAudioSettingsTab.Visuals -> emptyList()
+    PlayerAudioSettingsTab.Quality -> resolveQualityHeaderBadges(
+        media = media,
+        resolvedQuality = resolvedQuality,
+        isAutoQualityActive = isAutoQualityActive,
+        autoQualityStatus = autoQualityStatus,
+    )
+    PlayerAudioSettingsTab.Output -> buildList {
         add(activeDevice?.kind?.description() ?: "Automatic")
         if (outputState.devices.size > 1) {
             add("${outputState.devices.size} devices")
@@ -1311,16 +1462,49 @@ private fun resolveHeaderBadges(
     }
 }
 
-private fun buildAutoQualitySubtitle(
-    isAutoQualityActive: Boolean,
+internal fun resolveQualityHeaderBadges(
+    media: PlayableMedia,
     resolvedQuality: ResolvedAudioQualityInfo,
+    isAutoQualityActive: Boolean,
     autoQualityStatus: String?,
+): List<String> = buildList {
+    addAll(resolvedQuality.headerBadges(isAutoManaged = isAutoQualityActive))
+    if (!isLocalMedia(media)) {
+        val networkBadge = autoQualityStatus
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals(DEFAULT_AUTO_QUALITY_SUBTITLE, ignoreCase = true) }
+        if (networkBadge != null) {
+            add(networkBadge)
+        }
+    }
+}
+
+private fun isLocalMedia(media: PlayableMedia): Boolean {
+    if (media.source is PlayableSource.LocalFile) return true
+    if (media.qualities.isNotEmpty() && media.qualities.all { it.source is PlayableSource.LocalFile }) return true
+    val uri = media.uri.trim()
+    return uri.startsWith("file://", ignoreCase = true) ||
+        uri.startsWith("content://", ignoreCase = true) ||
+        uri.startsWith("/")
+}
+
+internal fun buildAutoQualitySubtitle(
+    isAutoQualityActive: Boolean,
+    activeQualityTitle: String?,
+    resolvedQuality: ResolvedAudioQualityInfo,
 ): String {
-    val status = autoQualityStatus?.takeIf { it.isNotBlank() } ?: "Adjusts to network speed"
-    return if (isAutoQualityActive) {
-        "Current: ${resolvedQuality.pillLabel()} · $status"
+    if (!isAutoQualityActive) return DEFAULT_AUTO_QUALITY_SUBTITLE
+    val picked = activeQualityTitle?.takeIf { it.isNotBlank() }
+        ?: resolvedQuality.pillLabel().takeIf { it.isNotBlank() }
+        ?: return DEFAULT_AUTO_QUALITY_SUBTITLE
+    val pill = resolvedQuality.pillLabel()
+    val showPillSuffix = pill.isNotBlank() &&
+        !picked.contains(pill, ignoreCase = true) &&
+        picked.none { it.isDigit() }
+    return if (showPillSuffix) {
+        "Using $picked · $pill"
     } else {
-        status
+        "Using $picked"
     }
 }
 

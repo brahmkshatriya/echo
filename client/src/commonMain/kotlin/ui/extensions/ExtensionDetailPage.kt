@@ -82,6 +82,7 @@ import dev.brahmkshatriya.echo.app.ui.feed.feedScaffoldBodyPadding
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import dev.brahmkshatriya.echo.models.Capability
+import dev.brahmkshatriya.echo.models.filterVisible
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
 import echo.client.generated.resources.ic_close
@@ -224,8 +225,8 @@ fun ExtensionDetailPage(
             Capability.Auth in extension.capabilities ||
                 extension.authMethods.isNotEmpty() ||
                 extension.accounts.isNotEmpty()
-        val settingsSections = remember(extension.settingsSchema) {
-            partitionSettingsSchema(extension.settingsSchema)
+        val settingsSections = remember(extension.settingsSchema, extension.settingsValues) {
+            partitionSettingsSchema(extension.settingsSchema.filterVisible(extension.settingsValues))
         }
         val otherWasmExtensions = remember(extensionComponent.extensions, extension.id) {
             extensionComponent.extensions

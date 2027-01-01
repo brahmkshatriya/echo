@@ -40,6 +40,7 @@ import dev.brahmkshatriya.echo.app.ui.components.ExtensionIcon
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupDefaults
 import dev.brahmkshatriya.echo.app.ui.components.materialGroup
 import dev.brahmkshatriya.echo.models.SettingSchemaItem
+import dev.brahmkshatriya.echo.models.filterVisible
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_chevron_right
 import echo.client.generated.resources.ic_error
@@ -593,7 +594,7 @@ private fun extensionSearchEntries(extension: ManagedExtension): List<SettingsSe
     )
     collectSchemaEntries(
         extension = extension,
-        items = extension.settingsSchema,
+        items = extension.settingsSchema.filterVisible(extension.settingsValues),
         categoryPath = null,
         pageKeyPath = emptyList(),
         pageTitle = null,

@@ -1,5 +1,7 @@
 package dev.brahmkshatriya.echo.app.playback
 
+import dev.brahmkshatriya.echo.models.EchoError
+
 /**
  * Serializable-friendly snapshot of a [PlaybackError] mirrored from headless `echo --core` into
  * an attached UI client.
@@ -11,6 +13,7 @@ data class RemotePlaybackErrorInfo(
     val header: String = "Playback Error",
     val subtitle: String? = null,
     val extensionId: String? = null,
+    val echoError: EchoError? = null,
     val rawMessage: String? = null,
 )
 

@@ -422,7 +422,7 @@ internal class KmPlayerDriverEngine(
         val canonicalRequestedUri = arg.uriOverride ?: arg.source.uri
             ?: if (arg.source.kind == "merged") "kmplayer-merged://stream" else null
         deck.customLoadedUri = canonicalRequestedUri
-        if (effectiveSource.requiresCustomHttpOrDrm()) {
+        if (effectiveSource.requiresCustomHttpOrDrm() || effectiveSource.shouldBypassDriverCache()) {
             val handled = try {
                 customLoadHandler?.invoke(deck, effectiveSource, arg.playWhenReady, null) == true
             } catch (t: Throwable) {
@@ -682,6 +682,48 @@ private fun KMPlayerState.toDto(backend: KMBackendKind): DriverDeckStateDto = Dr
 
 private fun DriverSourceDto.requiresCustomHttpOrDrm(): Boolean =
     firstDrmConfig() != null || firstNonGetMethod() != null
+
+private fun DriverSourceDto.shouldBypassDriverCache(): Boolean =
+    !cacheable ||
+        (kind == "http" && isDriverLoopbackHttpUrl(uri)) ||
+        audio?.shouldBypassDriverCache() == true ||
+        video?.shouldBypassDriverCache() == true
+
+private fun isDriverLoopbackHttpUrl(url: String?): Boolean {
+    if (url == null) return false
+    val schemeEnd = url.indexOf("://")
+    if (schemeEnd < 0) return false
+    val scheme = url.substring(0, schemeEnd).lowercase()
+    if (scheme != "http" && scheme != "https") return false
+    val rest = url.substring(schemeEnd + 3)
+    val authorityEnd = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+    val authority = (if (authorityEnd >= 0) rest.substring(0, authorityEnd) else rest)
+        .substringAfterLast('@')
+    if (authority.isEmpty()) return false
+    val host = if (authority.startsWith('[')) {
+        val close = authority.indexOf(']')
+        if (close <= 1) return false
+        authority.substring(1, close)
+    } else {
+        authority.substringBefore(':')
+    }.lowercase().trimEnd('.')
+    if (host == "localhost" ||
+        host.endsWith(".localhost") ||
+        host == "::1" ||
+        host == "0:0:0:0:0:0:0:1" ||
+        host == "0.0.0.0" ||
+        host == "::"
+    ) {
+        return true
+    }
+    val ipv4Part = if (host.startsWith("::ffff:")) host.removePrefix("::ffff:") else host
+    val parts = ipv4Part.split('.')
+    if (parts.size != 4) return false
+    return parts[0].toIntOrNull() == 127 && parts.drop(1).all { part ->
+        val octet = part.toIntOrNull()
+        octet != null && octet in 0..255
+    }
+}
 
 private fun DriverSourceDto.firstDrmConfig(): DriverDrmDto? =
     drm ?: audio?.firstDrmConfig() ?: video?.firstDrmConfig()

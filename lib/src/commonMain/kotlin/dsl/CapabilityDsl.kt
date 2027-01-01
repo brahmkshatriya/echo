@@ -39,7 +39,7 @@ internal fun formatDslErrors(extensionId: String, errors: List<String>): String 
  *
  * Inherited by all extension DSL scopes so host services (`http`, `storage`, `packageStorage`,
  * `accounts`, `messages`, `webView`, `extensions`, `network`, `log`, `events`, `driver`, `files`,
- * `info`, and `renderCustomFeedItem`) can be called directly inside nested handlers while [EchoDsl]
+ * `imageProcessor`, `info`, and `renderCustomFeedItem`) can be called directly inside nested handlers while [EchoDsl]
  * prevents calling outer registration blocks by mistake.
  *
  * @see EchoScope
@@ -51,6 +51,7 @@ internal fun formatDslErrors(extensionId: String, errors: List<String>): String 
  * @see EchoEventEmitter
  * @see EchoNativeDriver
  * @see EchoFiles
+ * @see EchoImageProcessor
  */
 public interface EchoServices {
     /** Runtime metadata (extension ID, package ID, version, platform, and runtime tier). */
@@ -164,6 +165,12 @@ public interface EchoServices {
      * Check [EchoFiles.capabilities] before invoking platform-specific operations.
      */
     public val files: EchoFiles
+
+    /**
+     * Host-backed image resizing and re-encoding service (always available, no extra permission required).
+     */
+    public val imageProcessor: EchoImageProcessor
+        get() = UnsupportedEchoImageProcessor
 
     /**
      * Renders a named UI block registered via `ui { block(blockId) { ... } }` into a
@@ -523,6 +530,24 @@ public interface EchoScope : EchoServices {
      * @see dev.brahmkshatriya.echo.models.TrackPlaybackDetails
      */
     public fun tracker(block: TrackerFeatureScope.() -> Unit)
+
+    /**
+     * Configures custom song-player backgrounds ([Capability.Background]) supporting looping
+     * muted videos, images, and SkSL/AGSL runtime shaders.
+     *
+     * - **Required inside:** [BackgroundFeatureScope.forTrack]
+     * - **Optional inside:** [BackgroundFeatureScope.scope] ([BackgroundScope.OwnExtension][dev.brahmkshatriya.echo.models.BackgroundScope.OwnExtension]
+     *   by default, or [BackgroundScope.AllExtensions][dev.brahmkshatriya.echo.models.BackgroundScope.AllExtensions]),
+     *   [BackgroundFeatureScope.load]
+     *
+     * See [BackgroundFeatureScope] and [PlayerBackground][dev.brahmkshatriya.echo.models.PlayerBackground] for examples.
+     *
+     * @see BackgroundFeatureScope
+     * @see dev.brahmkshatriya.echo.models.BackgroundScope
+     * @see dev.brahmkshatriya.echo.models.PlayerBackground
+     * @see dev.brahmkshatriya.echo.models.BackgroundMedia
+     */
+    public fun background(block: BackgroundFeatureScope.() -> Unit)
 
     /**
      * Registers a persistent pull-driven [ExtensionEventReader] factory ([Capability.BackgroundEvents])

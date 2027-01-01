@@ -125,6 +125,189 @@ public data class ChoiceOption(
 )
 
 /**
+ * Serializable visibility predicate attached to [SettingSchemaItem.visibleWhen] so Echo's settings
+ * UI can show or hide native setting rows, categories, sub-pages, and custom blocks dynamically
+ * from other settings' live values without waking a hibernated Wasm extension.
+ *
+ * When a referenced setting key is unset in persisted settings, Echo resolves its declared default
+ * from the extension's [SettingSchemaItem] tree before evaluating the condition. Unrendered
+ * `state(...)` keys evaluate as unset (`null`) until written via `SettingProperty.set(...)`.
+ *
+ * @see SettingSchemaItem.visibleWhen
+ * @see evaluate
+ * @see filterVisible
+ */
+@Serializable
+public sealed interface SettingCondition {
+    /** Matches when the effective wire-encoded value of [key] equals [value] (e.g. `"true"`, `"42"`, `"custom"`). */
+    @Serializable
+    public data class Equals(
+        public val key: String,
+        public val value: String,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.Equals key must not be blank" }
+        }
+    }
+
+    /** Matches when the effective wire-encoded value of [key] does not equal [value]. */
+    @Serializable
+    public data class NotEquals(
+        public val key: String,
+        public val value: String,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.NotEquals key must not be blank" }
+        }
+    }
+
+    /** Matches when the effective wire-encoded value of [key] is in [values]. */
+    @Serializable
+    public data class In(
+        public val key: String,
+        public val values: Set<String>,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.In key must not be blank" }
+        }
+    }
+
+    /**
+     * Matches when [key] contains [value]:
+     * - For set-valued settings (`MultiChoice`, `ExtensionPicker`, `state<Set<String>>`), checks set membership.
+     * - Otherwise checks substring containment on the string value.
+     */
+    @Serializable
+    public data class Contains(
+        public val key: String,
+        public val value: String,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.Contains key must not be blank" }
+        }
+    }
+
+    /**
+     * Matches when [key] is non-empty:
+     * - For set-valued settings (`MultiChoice`, `ExtensionPicker`), checks `!set.isEmpty()`.
+     * - For boolean switches, checks `value == true`.
+     * - For strings/other values, checks `!value.isBlank()`.
+     */
+    @Serializable
+    public data class NotEmpty(
+        public val key: String,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.NotEmpty key must not be blank" }
+        }
+    }
+
+    /** Matches when the integer/long value of [key] is strictly greater than [value]. */
+    @Serializable
+    public data class GreaterThan(
+        public val key: String,
+        public val value: Long,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.GreaterThan key must not be blank" }
+        }
+    }
+
+    /** Matches when the integer/long value of [key] is greater than or equal to [value]. */
+    @Serializable
+    public data class GreaterOrEqual(
+        public val key: String,
+        public val value: Long,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.GreaterOrEqual key must not be blank" }
+        }
+    }
+
+    /** Matches when the integer/long value of [key] is strictly less than [value]. */
+    @Serializable
+    public data class LessThan(
+        public val key: String,
+        public val value: Long,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.LessThan key must not be blank" }
+        }
+    }
+
+    /** Matches when the integer/long value of [key] is less than or equal to [value]. */
+    @Serializable
+    public data class LessOrEqual(
+        public val key: String,
+        public val value: Long,
+    ) : SettingCondition {
+        init {
+            require(key.isNotBlank()) { "SettingCondition.LessOrEqual key must not be blank" }
+        }
+    }
+
+    /** Logical negation of [condition]. */
+    @Serializable
+    public data class Not(
+        public val condition: SettingCondition,
+    ) : SettingCondition
+
+    /** Logical conjunction: matches when every condition in [conditions] matches (`true` if empty). */
+    @Serializable
+    public data class All(
+        public val conditions: List<SettingCondition>,
+    ) : SettingCondition
+
+    /** Logical disjunction: matches when at least one condition in [conditions] matches (`false` if empty). */
+    @Serializable
+    public data class Any(
+        public val conditions: List<SettingCondition>,
+    ) : SettingCondition
+
+    public companion object {
+        /** Matches when boolean setting [key] is `true`. */
+        public fun isTrue(key: String): SettingCondition = Equals(key, "true")
+
+        /** Matches when boolean setting [key] is `false`. */
+        public fun isFalse(key: String): SettingCondition = Equals(key, "false")
+
+        /** Matches when setting [key] is empty/blank/`false`. */
+        public fun isEmpty(key: String): SettingCondition = Not(NotEmpty(key))
+
+        /** Matches when setting [key] is not in [values]. */
+        public fun isNotIn(key: String, values: Set<String>): SettingCondition = Not(In(key, values))
+
+        /** Matches when all [conditions] hold. */
+        public fun all(vararg conditions: SettingCondition): SettingCondition = All(conditions.toList())
+
+        /** Matches when any of [conditions] holds. */
+        public fun any(vararg conditions: SettingCondition): SettingCondition = Any(conditions.toList())
+    }
+}
+
+/** Combines two [SettingCondition]s with logical `AND`, flattening nested [SettingCondition.All] nodes. */
+public infix fun SettingCondition.and(other: SettingCondition): SettingCondition {
+    val combined = buildList {
+        if (this@and is SettingCondition.All) addAll(conditions) else add(this@and)
+        if (other is SettingCondition.All) addAll(other.conditions) else add(other)
+    }
+    return SettingCondition.All(combined)
+}
+
+/** Combines two [SettingCondition]s with logical `OR`, flattening nested [SettingCondition.Any] nodes. */
+public infix fun SettingCondition.or(other: SettingCondition): SettingCondition {
+    val combined = buildList {
+        if (this@or is SettingCondition.Any) addAll(conditions) else add(this@or)
+        if (other is SettingCondition.Any) addAll(other.conditions) else add(other)
+    }
+    return SettingCondition.Any(combined)
+}
+
+/** Negates this [SettingCondition], unwrapping double [SettingCondition.Not] nodes. */
+public operator fun SettingCondition.not(): SettingCondition =
+    if (this is SettingCondition.Not) condition else SettingCondition.Not(this)
+
+/**
  * Serializable UI schema item emitted by [dev.brahmkshatriya.echo.dsl.SettingsScope] so the Echo
  * app can render an extension's settings screen on any platform (including sandboxed Wasm extensions).
  */
@@ -136,6 +319,8 @@ public sealed interface SettingSchemaItem {
     public val title: String
     /** Optional explanatory summary shown beneath [title][dev.brahmkshatriya.echo.models.SettingSchemaItem.title]. */
     public val summary: String?
+    /** Optional visibility predicate evaluated dynamically against live extension settings (`null` = always visible). */
+    public val visibleWhen: SettingCondition?
 
     /** Boolean toggle switch ([Boolean]). */
     @Serializable
@@ -144,6 +329,7 @@ public sealed interface SettingSchemaItem {
         override val title: String,
         public val default: Boolean = false,
         override val summary: String? = null,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /** Single-line or masked text input ([String]). */
@@ -155,6 +341,7 @@ public sealed interface SettingSchemaItem {
         public val hint: String? = null,
         public val secret: Boolean = false,
         override val summary: String? = null,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /** Integer slider within `[min, max]` advancing by [step][dev.brahmkshatriya.echo.models.SettingSchemaItem.Slider.step] ([Int]). */
@@ -167,6 +354,7 @@ public sealed interface SettingSchemaItem {
         public val step: Int = 1,
         public val default: Int = min,
         override val summary: String? = null,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /** Single-selection dropdown/radio list ([String] matching [ChoiceOption.value][dev.brahmkshatriya.echo.models.ChoiceOption.value]). */
@@ -178,6 +366,7 @@ public sealed interface SettingSchemaItem {
         public val default: String,
         override val summary: String? = null,
         public val searchBar: Boolean? = null,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /** Multi-selection checklist ([Set]`<String>` matching selected [ChoiceOption.value][dev.brahmkshatriya.echo.models.ChoiceOption.value] entries). */
@@ -189,6 +378,7 @@ public sealed interface SettingSchemaItem {
         public val default: Set<String> = emptySet(),
         override val summary: String? = null,
         public val searchBar: Boolean? = null,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /**
@@ -211,6 +401,7 @@ public sealed interface SettingSchemaItem {
         public val excludeSelf: Boolean = true,
         public val default: Set<String> = emptySet(),
         override val summary: String? = null,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /** Clickable button row invoking the extension's registered action handler. */
@@ -219,6 +410,7 @@ public sealed interface SettingSchemaItem {
         override val key: String,
         override val title: String,
         override val summary: String? = null,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /** Collapsible/grouped container holding nested [items][dev.brahmkshatriya.echo.models.SettingSchemaItem.Category.items]. */
@@ -228,6 +420,7 @@ public sealed interface SettingSchemaItem {
         override val title: String,
         override val summary: String? = null,
         public val items: List<SettingSchemaItem> = emptyList(),
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /** Declarative custom UI block embedded directly inside the settings screen (rendered via [EchoUiSurfaceId.setting]). */
@@ -236,6 +429,7 @@ public sealed interface SettingSchemaItem {
         override val key: String,
         override val title: String = "",
         override val summary: String? = null,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 
     /** Navigable sub-page row opening a dedicated child settings screen containing [items][dev.brahmkshatriya.echo.models.SettingSchemaItem.Page.items]. */
@@ -246,6 +440,7 @@ public sealed interface SettingSchemaItem {
         override val summary: String? = null,
         public val items: List<SettingSchemaItem> = emptyList(),
         public val searchBar: Boolean = false,
+        override val visibleWhen: SettingCondition? = null,
     ) : SettingSchemaItem
 }
 
@@ -464,6 +659,111 @@ public enum class TrackerScope {
 }
 
 /**
+ * Controls which tracks a `background { ... }` capability supplies player backgrounds for.
+ *
+ * @see dev.brahmkshatriya.echo.dsl.BackgroundFeatureScope.scope
+ */
+@Serializable
+public enum class BackgroundScope {
+    /** Only supplies backgrounds for tracks originating from this extension. */
+    OwnExtension,
+
+    /** Can supply backgrounds for tracks played from any loaded Echo extension (e.g. shader/canvas packs). */
+    AllExtensions,
+}
+
+/**
+ * Resolved renderable payload of a [PlayerBackground].
+ *
+ * - [Video]: looping muted canvas video URL (with optional HTTP headers)
+ * - [Image]: static or animated artwork/wallpaper via [ImageSource]
+ * - [Shader]: custom SkSL / AGSL runtime shader compiled natively on Android 13+ and Skia platforms
+ *
+ * @see PlayerBackground
+ * @see dev.brahmkshatriya.echo.dsl.BackgroundFeatureScope
+ */
+@Serializable
+public sealed interface BackgroundMedia {
+    /**
+     * Looping muted video background (e.g. Spotify Canvas MP4).
+     *
+     * @property url Direct video URL.
+     * @property headers Optional HTTP headers sent when fetching the video stream.
+     */
+    @Serializable
+    public data class Video(
+        public val url: String,
+        public val headers: Map<String, String> = emptyMap(),
+    ) : BackgroundMedia
+
+    /**
+     * Image background rendered full-bleed behind the song player.
+     *
+     * Supports [ImageSource.Url], [ImageSource.Bytes], [ImageSource.Uri], and
+     * [ImageSource.Custom] (resolved via this extension's `images { load { ... } }` handler).
+     *
+     * @property source Image payload or URL.
+     */
+    @Serializable
+    public data class Image(
+        public val source: ImageSource,
+    ) : BackgroundMedia
+
+    /**
+     * Custom SkSL / AGSL runtime shader background.
+     *
+     * Declare only the standard uniforms your shader reads; Echo inspects declared uniforms and
+     * feeds them automatically on each frame:
+     * - `uniform float2 uResolution;` — surface width and height in pixels
+     * - `uniform float uTime;` — monotonic elapsed time in seconds
+     * - `uniform float uBeat;` — live audio beat level (`0.0` .. `1.0+`)
+     * - `uniform float uEnergy;` — smoothed bass/beat energy (`0.0` .. `1.0+`)
+     * - `uniform float2 uTilt;` — device motion tilt vector `(x, y)`
+     * - `uniform float uIsDark;` — `1.0` in dark theme, `0.0` in light theme
+     * - `uniform float3 uColorPrimary;` — active theme primary RGB (`0..1`)
+     * - `uniform float3 uColorSecondary;` — active theme secondary RGB (`0..1`)
+     * - `uniform float3 uColorTertiary;` — active theme tertiary RGB (`0..1`)
+     * - `uniform float3 uColorSurface;` — active theme surface RGB (`0..1`)
+     * - `uniform shader uArtwork;` — track cover texture shader
+     * - `uniform float2 uArtworkSize;` — cover texture width and height in pixels
+     * - `uniform float uArtworkMix;` — `1.0` once track cover is loaded, `0.0` when unavailable
+     *
+     * @property sksl SkSL / AGSL shader source containing `half4 main(float2 fragCoord)`.
+     */
+    @Serializable
+    public data class Shader(
+        public val sksl: String,
+    ) : BackgroundMedia
+}
+
+/**
+ * Candidate or resolved custom background offered in Echo's song player background picker.
+ *
+ * When [media] is `null`, Echo calls `background { load { ... } }` lazily once the user selects
+ * the background (keeping initial discovery fast while still showing [preview] cards).
+ *
+ * @property id Stable identifier unique within the providing extension.
+ * @property title User-visible display title shown beneath the preview card.
+ * @property subtitle Optional secondary label (e.g. "Canvas", "Shader", artist credit).
+ * @property preview Optional thumbnail shown on the background picker card.
+ * @property media Resolved [BackgroundMedia], or `null` to resolve lazily via `background { load { ... } }`.
+ * @property showAbstractShapes Default visibility for floating abstract shapes over this background (`false` by default).
+ * @property showKineticLyrics Default visibility for kinetic lyrics over this background (`true` by default).
+ * @property extras Opaque extension-specific metadata preserved across `forTrack` -> `load`.
+ */
+@Serializable
+public data class PlayerBackground(
+    public val id: String,
+    public val title: String,
+    public val subtitle: String? = null,
+    public val preview: ImageSource? = null,
+    public val media: BackgroundMedia? = null,
+    public val showAbstractShapes: Boolean = false,
+    public val showKineticLyrics: Boolean = true,
+    public val extras: Map<String, String> = emptyMap(),
+)
+
+/**
  * Structured origin from which playback was started, forwarded to trackers via
  * [TrackPlaybackDetails.context][dev.brahmkshatriya.echo.models.TrackPlaybackDetails.context].
  */
@@ -500,11 +800,16 @@ public sealed interface PlaybackContext {
 /**
  * Playback progress snapshot forwarded to [dev.brahmkshatriya.echo.dsl.TrackerFeatureScope] hooks.
  *
+ * When a track starts from a feed or playlist before `tracks { load { ... } }` has completed,
+ * Echo emits an initial snapshot with [isLoaded] set to `false` (carrying the partial [Track]) and
+ * emits again with [isLoaded] set to `true` once the full [Track] metadata has loaded.
+ *
  * @property extensionId Identifier of the extension currently providing playback.
  * @property track Currently playing [Track][dev.brahmkshatriya.echo.models.Track].
  * @property context Structured [PlaybackContext][dev.brahmkshatriya.echo.models.PlaybackContext] describing where playback originated, or `null` for standalone track plays.
  * @property positionMs Current playback position in milliseconds.
  * @property durationMs Known track duration in milliseconds, if available.
+ * @property isLoaded Whether [track] contains full metadata loaded from the extension (`false` while only partial metadata is available before loading completes).
  */
 @Serializable
 public data class TrackPlaybackDetails(
@@ -513,4 +818,5 @@ public data class TrackPlaybackDetails(
     public val context: PlaybackContext? = null,
     public val positionMs: Long,
     public val durationMs: Long? = null,
+    public val isLoaded: Boolean = false,
 )

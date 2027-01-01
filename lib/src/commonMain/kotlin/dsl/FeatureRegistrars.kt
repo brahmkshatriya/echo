@@ -8,6 +8,7 @@ import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.AuthResult
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.Chapter
 import dev.brahmkshatriya.echo.models.CustomActionSpec
 import dev.brahmkshatriya.echo.models.DeepLinkTarget
@@ -18,6 +19,7 @@ import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FormField
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
 import dev.brahmkshatriya.echo.models.StreamMedia
@@ -762,6 +764,29 @@ internal class ImagesRegistrar(
     fun validate() {
         if (loader == null) {
             dslErrors += "images { ... } requires `load { id -> ... }`"
+        }
+    }
+}
+
+internal class BackgroundRegistrar(
+    private val services: EchoServices,
+    private val dslErrors: MutableList<String>,
+) : BackgroundFeatureScope, EchoServices by services {
+    override var scope: BackgroundScope = BackgroundScope.OwnExtension
+    var forTrackHandler: (suspend (Track, String) -> List<PlayerBackground>)? = null
+    var loadHandler: (suspend (PlayerBackground) -> PlayerBackground)? = null
+
+    override fun forTrack(loader: suspend (track: Track, extensionId: String) -> List<PlayerBackground>) {
+        forTrackHandler = loader
+    }
+
+    override fun load(loader: suspend (PlayerBackground) -> PlayerBackground) {
+        loadHandler = loader
+    }
+
+    fun validate() {
+        if (forTrackHandler == null) {
+            dslErrors += "background { ... } requires `forTrack { track, extensionId -> ... }`"
         }
     }
 }

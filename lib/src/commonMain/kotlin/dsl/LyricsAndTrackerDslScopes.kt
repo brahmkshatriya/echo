@@ -1,8 +1,10 @@
 package dev.brahmkshatriya.echo.dsl
 
 import dev.brahmkshatriya.echo.EchoDsl
+import dev.brahmkshatriya.echo.models.BackgroundScope
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.Lyrics
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.TrackPlaybackDetails
 import dev.brahmkshatriya.echo.models.TrackerScope
@@ -118,10 +120,16 @@ public interface TrackerFeatureScope : EchoServices {
     /** Which tracks this tracker observes ([TrackerScope.OwnExtension] by default). */
     public var scope: TrackerScope
 
-    /** Called when the active track changes, or with `null` when the queue is cleared. */
+    /**
+     * Called when the active track changes, again once full track metadata finishes loading
+     * (`details.isLoaded == true`), or with `null` when the queue is cleared.
+     */
     public fun onTrackChanged(listener: suspend (TrackPlaybackDetails?) -> Unit)
 
-    /** Called when playback pauses, resumes, or stops because the queue cleared (`details == null`). */
+    /**
+     * Called when playback pauses, resumes, finishes loading full track metadata for an active
+     * entry (`details.isLoaded == true`), or stops because the queue cleared (`details == null`).
+     */
     public fun onPlayingChanged(listener: suspend (TrackPlaybackDetails?, isPlaying: Boolean) -> Unit)
 
     /** Called when playback seeks to a new position on the active track. */
@@ -135,4 +143,51 @@ public interface TrackerFeatureScope : EchoServices {
 
     /** Enables scrobbling/listen-marking via [TrackerMarkScope] (`thresholdMs` and `handle` required). */
     public fun mark(block: TrackerMarkScope.() -> Unit)
+}
+
+/**
+ * Capability DSL for custom song-player backgrounds ([EchoScope.background],
+ * [Capability.Background][dev.brahmkshatriya.echo.models.Capability.Background]).
+ *
+ * - **Required:** [forTrack]
+ * - **Optional:** [scope] ([BackgroundScope.OwnExtension] by default, or [BackgroundScope.AllExtensions]),
+ *   [load] (fetches [PlayerBackground.media] lazily when candidates omit it)
+ *
+ * ```kotlin
+ * background {
+ *     scope = BackgroundScope.AllExtensions
+ *     forTrack { track, extensionId ->
+ *         listOf(
+ *             PlayerBackground(
+ *                 id = "aurora",
+ *                 title = "Aurora",
+ *                 subtitle = "Shader",
+ *                 media = BackgroundMedia.Shader(sksl = mySksl),
+ *                 showAbstractShapes = false,
+ *                 showKineticLyrics = true,
+ *             ),
+ *         )
+ *     }
+ * }
+ * ```
+ *
+ * @see EchoScope.background
+ * @see BackgroundScope
+ * @see PlayerBackground
+ * @see dev.brahmkshatriya.echo.models.BackgroundMedia
+ */
+@EchoDsl
+public interface BackgroundFeatureScope : EchoServices {
+    /** Which tracks this provider supplies backgrounds for ([BackgroundScope.OwnExtension] by default). */
+    public var scope: BackgroundScope
+
+    /**
+     * **Required.** Returns candidate [PlayerBackground] entries for a playing [Track] from `extensionId`.
+     */
+    public fun forTrack(loader: suspend (track: Track, extensionId: String) -> List<PlayerBackground>)
+
+    /**
+     * Optional lazy resolver called when a [PlayerBackground] returned by [forTrack] has `media == null`.
+     */
+    public fun load(loader: suspend (PlayerBackground) -> PlayerBackground)
 }

@@ -520,7 +520,7 @@ private fun SheetThemedBadgeArtwork(
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 extensionPackageId = extensionPackageId,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 fallbackIcon = fallbackIcon,
             )
         }

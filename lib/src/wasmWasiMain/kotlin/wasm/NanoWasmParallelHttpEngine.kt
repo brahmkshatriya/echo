@@ -16,6 +16,7 @@ import dev.brahmkshatriya.nanowasm.extension.ExtensionHostStream
 import dev.brahmkshatriya.nanowasm.extension.ExtensionHttp
 import dev.brahmkshatriya.nanowasm.extension.ExtensionHttpHeader
 import dev.brahmkshatriya.nanowasm.extension.ExtensionHttpRequest
+import dev.brahmkshatriya.nanowasm.extension.ExtensionHttpResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineBase
@@ -25,10 +26,12 @@ import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.ProxyConfig
 import io.ktor.client.engine.callContext
 import io.ktor.client.engine.engines
-import io.ktor.client.engine.wasi.Wasi
 import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.pluginOrNull
+import io.ktor.client.plugins.websocket.WEBSOCKETS_KEY
+import io.ktor.client.plugins.websocket.WebSocketCapability
+import io.ktor.client.plugins.websocket.WebSocketException
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.client.request.HttpSendPipeline
@@ -49,16 +52,44 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.FrameType
+import io.ktor.websocket.WebSocketChannelsConfig
+import io.ktor.websocket.WebSocketExtension
+import io.ktor.websocket.WebSocketSession
+import io.ktor.websocket.from
+import io.ktor.websocket.readReason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.io.readByteArray
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.seconds
 
+private const val KTOR_WASI_WEBSOCKET_URL: String = "ktor-wasi://websocket"
+private const val KTOR_WASI_HEADER_URL: String = "X-Ktor-Wasi-Url"
 private const val KTOR_WASI_HEADER_PROXY: String = "X-Ktor-Wasi-Proxy"
+private const val KTOR_WASI_HEADER_HANDLE: String = "X-Ktor-Wasi-Handle"
+private const val KTOR_WASI_HEADER_FRAME_TYPE: String = "X-Ktor-Wasi-Frame-Type"
+private const val KTOR_WASI_HEADER_FIN: String = "X-Ktor-Wasi-Fin"
+private const val KTOR_WASI_HEADER_TIMEOUT_MS: String = "X-Ktor-Wasi-Timeout-Ms"
+private const val KTOR_WASI_HEADER_CLOSE_CODE: String = "X-Ktor-Wasi-Close-Code"
+private const val WS_RECEIVE_SLICE_MS: Long = 15_000L
 private const val INLINE_UPLOAD_LIMIT_BYTES: Int = 1024 * 1024
 private const val STREAM_UPLOAD_CHUNK_BYTES: Int = 512 * 1024
 
@@ -69,15 +100,20 @@ internal object ActiveWasmHttpUploadBridge {
     var hostCallback: ExtensionHostCallback? = null
 }
 
+internal object ActiveNanoWasmExtensionDispatcher {
+    var dispatcher: CoroutineDispatcher? = null
+}
+
 /**
- * Ktor [HttpClientEngineFactory] that routes regular HTTP requests through NanoWasm's non-blocking
- * `ExtensionHttp.request` (`ktor_wasi.request_start` + `request_poll_any`) so concurrent `async`
- * requests execute in true parallel on the host, while:
- * - delegating WebSocket upgrades to [Wasi],
- * - forwarding `engine { proxy = ... }` settings to the host,
- * - forwarding `followRedirects = false` and `install(HttpTimeout)` timeouts to the host,
- * - streaming large responses over [ExtensionHostStream] without hitting the 16 MiB inline cap, and
- * - streaming large uploads (>1 MiB) in chunks through the Echo host callback.
+ * Ktor [HttpClientEngineFactory] that routes both regular HTTP requests and WebSocket sessions
+ * through NanoWasm's non-blocking `ExtensionHttp.request` (`ktor_wasi.request_start` +
+ * `request_poll_any`) on the guest's cooperative `ExtensionDispatcher`, so:
+ * - concurrent `async` HTTP requests and WebSocket sessions run in true parallel on the host,
+ * - Ktor plugins (`HttpTimeout`, `WebSockets` pinger, receive/close loops) never touch Kotlin/Wasm's
+ *   blocking `Dispatchers.Default` (`DefaultExecutor.runEventLoop`),
+ * - `engine { proxy = ... }`, `followRedirects = false`, and `install(HttpTimeout)` forward cleanly,
+ * - large responses stream over [ExtensionHostStream] without hitting the 16 MiB inline cap, and
+ * - large uploads (>1 MiB) stream in chunks through the Echo host callback.
  */
 internal object NanoWasmParallelWasi : HttpClientEngineFactory<HttpClientEngineConfig> {
     override fun create(block: HttpClientEngineConfig.() -> Unit): HttpClientEngine =
@@ -101,13 +137,13 @@ private class PreparedOutgoingBody(
 private class NanoWasmParallelHttpEngine(
     override val config: HttpClientEngineConfig,
 ) : HttpClientEngineBase("nanowasm-wasi") {
-    private val wasiDelegate: HttpClientEngine = Wasi.create()
     private val proxyUrl: String? = config.proxy?.formatProxyUrl()
 
-    override val dispatcher: CoroutineDispatcher = Dispatchers.Unconfined
+    override val dispatcher: CoroutineDispatcher =
+        config.dispatcher ?: ActiveNanoWasmExtensionDispatcher.dispatcher ?: Dispatchers.Unconfined
 
     override val supportedCapabilities: Set<HttpClientEngineCapability<*>> =
-        wasiDelegate.supportedCapabilities + HttpTimeoutCapability
+        setOf(WebSocketCapability, HttpTimeoutCapability)
 
     @InternalAPI
     override fun install(client: HttpClient) {
@@ -122,7 +158,7 @@ private class NanoWasmParallelHttpEngine(
     @InternalAPI
     override suspend fun execute(data: HttpRequestData): HttpResponseData {
         if (data.isUpgradeRequest()) {
-            return wasiDelegate.execute(withProxyHeader(data, proxyUrl))
+            return executeWebSocket(data)
         }
         val callContext = callContext()
         val requestTime = GMTDate()
@@ -167,11 +203,278 @@ private class NanoWasmParallelHttpEngine(
         )
     }
 
-    override fun close() {
+    @InternalAPI
+    private suspend fun executeWebSocket(data: HttpRequestData): HttpResponseData {
+        val callContext = callContext()
+        val requestTime = GMTDate()
+        val response = ExtensionHttp.request(
+            ExtensionHttpRequest(
+                method = "WS_CONNECT",
+                url = KTOR_WASI_WEBSOCKET_URL,
+                headers = collectWebSocketHeaders(data, proxyUrl),
+            ),
+        )
+        if (response.statusCode != HttpStatusCode.SwitchingProtocols.value) {
+            val detail = response.bodyAsText().trim()
+            if (response.statusCode == HttpStatusCode.NotImplemented.value) {
+                throw UnsupportedOperationException(
+                    detail.ifEmpty { "WebSockets are not supported by this host" },
+                )
+            }
+            throw WebSocketException(
+                detail.ifEmpty {
+                    "Handshake exception, expected status code ${HttpStatusCode.SwitchingProtocols.value} " +
+                        "but was ${response.statusCode}"
+                },
+            )
+        }
+        val handle = response.headers.headerValue(KTOR_WASI_HEADER_HANDLE)?.toLongOrNull()
+            ?: throw WebSocketException("Host did not return a valid WebSocket handle")
+        val cleanHeaders = HeadersBuilder().apply {
+            for ([name, value] in response.headers) {
+                if (!isReservedControlHeader(name)) {
+                    append(name, value)
+                }
+            }
+        }.build()
+        val wsConfig = data.attributes[WEBSOCKETS_KEY]
+        val session = NanoWasmWebSocketSession(
+            handle = handle,
+            callContext = callContext,
+            channelsConfig = wsConfig.channelsConfig,
+            sessionDispatcher = dispatcher,
+        )
+        return HttpResponseData(
+            statusCode = HttpStatusCode.SwitchingProtocols,
+            requestTime = requestTime,
+            headers = cleanHeaders,
+            version = HttpProtocolVersion.HTTP_1_1,
+            body = session,
+            callContext = callContext,
+        )
+    }
+}
+
+@OptIn(InternalAPI::class)
+private class NanoWasmWebSocketSession(
+    private val handle: Long,
+    callContext: CoroutineContext,
+    channelsConfig: WebSocketChannelsConfig,
+    sessionDispatcher: CoroutineDispatcher,
+) : WebSocketSession {
+    private var closed: Boolean = false
+    private var hostClosed: Boolean = false
+    private val socketJob = Job(callContext[Job])
+    private val closeJob = SupervisorJob()
+    private val closeScope = CoroutineScope(closeJob + sessionDispatcher)
+    private val _incoming: Channel<Frame> = Channel.from(channelsConfig.incoming)
+    private val _outgoing: Channel<Frame> = Channel.from(channelsConfig.outgoing)
+
+    override val coroutineContext: CoroutineContext =
+        callContext + socketJob + CoroutineName("nanowasm-ws")
+
+    override var masking: Boolean = true
+    override var maxFrameSize: Long = Long.MAX_VALUE
+
+    override val incoming: ReceiveChannel<Frame> get() = _incoming
+    override val outgoing: SendChannel<Frame> get() = _outgoing
+    override val extensions: List<WebSocketExtension<*>> get() = emptyList()
+
+    init {
+        socketJob.invokeOnCompletion {
+            closeSession(CloseReason.Codes.NORMAL.code, "")
+        }
+        launch(CoroutineName("nanowasm-ws-outgoing"), start = CoroutineStart.UNDISPATCHED) {
+            runOutgoingLoop()
+        }
+        launch(sessionDispatcher + CoroutineName("nanowasm-ws-incoming")) {
+            runIncomingLoop()
+        }
+    }
+
+    private suspend fun runOutgoingLoop() {
         try {
-            wasiDelegate.close()
+            for (frame in _outgoing) {
+                if (closed) break
+                if (frame.frameType == FrameType.CLOSE) {
+                    val reason = (frame as? Frame.Close)?.readReason()
+                    closeSession(
+                        code = reason?.code ?: CloseReason.Codes.NORMAL.code,
+                        reason = reason?.message.orEmpty(),
+                    )
+                    socketJob.complete()
+                    break
+                }
+                sendFrameToHost(frame)
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            _incoming.close(t)
+            _outgoing.close(t)
+            closeHostHandle(CloseReason.Codes.INTERNAL_ERROR.code, "")
+            socketJob.completeExceptionally(t)
         } finally {
-            super.close()
+            closeHostHandle(CloseReason.Codes.NORMAL.code, "")
+        }
+    }
+
+    private suspend fun runIncomingLoop() {
+        try {
+            while (!closed && !socketJob.isCompleted) {
+                val response = ExtensionHttp.request(
+                    ExtensionHttpRequest(
+                        method = "WS_RECEIVE",
+                        url = KTOR_WASI_WEBSOCKET_URL,
+                        headers = listOf(
+                            ExtensionHttpHeader(KTOR_WASI_HEADER_HANDLE, handle.toString()),
+                            ExtensionHttpHeader(KTOR_WASI_HEADER_TIMEOUT_MS, WS_RECEIVE_SLICE_MS.toString()),
+                        ),
+                    ),
+                )
+                if (!handleIncomingResponse(response)) break
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            _incoming.close(t)
+        } finally {
+            _incoming.close()
+            closeHostHandle(CloseReason.Codes.NORMAL.code, "")
+        }
+    }
+
+    private suspend fun handleIncomingResponse(
+        response: ExtensionHttpResponse,
+    ): Boolean = when (response.statusCode) {
+        200 -> deliverIncomingFrame(decodeIncomingFrame(response))
+        204, 404 -> false
+        408 -> true
+        501 -> {
+            val detail = response.bodyAsText().trim()
+                .ifEmpty { "WebSockets are not supported by this host" }
+            _incoming.close(UnsupportedOperationException(detail))
+            false
+        }
+        else -> {
+            val detail = response.bodyAsText().trim()
+                .ifEmpty { "WebSocket receive failed (HTTP ${response.statusCode})" }
+            _incoming.close(WebSocketException(detail))
+            false
+        }
+    }
+
+    private suspend fun deliverIncomingFrame(frame: Frame): Boolean {
+        if (frame.data.size.toLong() > maxFrameSize) {
+            val err = WebSocketException(
+                "WebSocket frame size ${frame.data.size} exceeds maxFrameSize $maxFrameSize",
+            )
+            _incoming.close(err)
+            closeHostHandle(CloseReason.Codes.TOO_BIG.code, "Frame too big")
+            return false
+        }
+        _incoming.send(frame)
+        return frame.frameType != FrameType.CLOSE
+    }
+
+    private suspend fun sendFrameToHost(frame: Frame) {
+        val typeName = when (frame.frameType) {
+            FrameType.TEXT -> "TEXT"
+            FrameType.BINARY -> "BINARY"
+            FrameType.CLOSE -> "CLOSE"
+            FrameType.PING -> "PING"
+            FrameType.PONG -> "PONG"
+        }
+        val response = ExtensionHttp.request(
+            ExtensionHttpRequest(
+                method = "WS_SEND",
+                url = KTOR_WASI_WEBSOCKET_URL,
+                headers = listOf(
+                    ExtensionHttpHeader(KTOR_WASI_HEADER_HANDLE, handle.toString()),
+                    ExtensionHttpHeader(KTOR_WASI_HEADER_FRAME_TYPE, typeName),
+                    ExtensionHttpHeader(KTOR_WASI_HEADER_FIN, if (frame.fin) "1" else "0"),
+                ),
+                body = frame.data,
+            ),
+        )
+        if (response.statusCode !in 200..299) {
+            val detail = response.bodyAsText().trim()
+                .ifEmpty { "WebSocket send failed (HTTP ${response.statusCode})" }
+            throw WebSocketException(detail)
+        }
+    }
+
+    private fun decodeIncomingFrame(
+        response: ExtensionHttpResponse,
+    ): Frame {
+        val fin = response.headers.headerValue(KTOR_WASI_HEADER_FIN) != "0"
+        val rawType = response.headers.headerValue(KTOR_WASI_HEADER_FRAME_TYPE)
+        val frameType = when (rawType?.uppercase()) {
+            "TEXT" -> FrameType.TEXT
+            "BINARY" -> FrameType.BINARY
+            "CLOSE" -> FrameType.CLOSE
+            "PING" -> FrameType.PING
+            "PONG" -> FrameType.PONG
+            else -> throw WebSocketException("Host returned unknown WebSocket frame type: $rawType")
+        }
+        return Frame.byType(
+            fin = fin,
+            frameType = frameType,
+            data = response.body,
+            rsv1 = false,
+            rsv2 = false,
+            rsv3 = false,
+        )
+    }
+
+    override suspend fun flush() {
+        yield()
+    }
+
+    @Deprecated(
+        "Use cancel() instead.",
+        ReplaceWith("cancel()", "kotlinx.coroutines.cancel"),
+        level = DeprecationLevel.ERROR,
+    )
+    override fun terminate() {
+        closeSession(CloseReason.Codes.NORMAL.code, "")
+        socketJob.cancel()
+    }
+
+    private fun closeSession(code: Short, reason: String) {
+        if (closed) return
+        closed = true
+        _incoming.close()
+        _outgoing.cancel()
+        closeHostHandle(code, reason)
+    }
+
+    private fun closeHostHandle(code: Short, reason: String) {
+        if (hostClosed) return
+        hostClosed = true
+        val closeHandle = handle
+        closeScope.launch {
+            try {
+                withTimeoutOrNull(3.seconds) {
+                    ExtensionHttp.request(
+                        ExtensionHttpRequest(
+                            method = "WS_CLOSE",
+                            url = KTOR_WASI_WEBSOCKET_URL,
+                            headers = listOf(
+                                ExtensionHttpHeader(KTOR_WASI_HEADER_HANDLE, closeHandle.toString()),
+                                ExtensionHttpHeader(KTOR_WASI_HEADER_CLOSE_CODE, code.toString()),
+                            ),
+                            body = reason.encodeToByteArray(),
+                        ),
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                // Best-effort close notification.
+            } finally {
+                closeJob.cancel()
+            }
         }
     }
 }
@@ -349,28 +652,36 @@ private fun ProxyConfig.formatProxyUrl(): String = buildString {
     append(u.hostWithPort)
 }
 
-@InternalAPI
-private fun withProxyHeader(data: HttpRequestData, proxyUrl: String?): HttpRequestData {
-    val hasManualProxy = data.headers.names().any { it.equals(KTOR_WASI_HEADER_PROXY, ignoreCase = true) }
-    if (proxyUrl == null && !hasManualProxy) return data
-    val rebuilt = HeadersBuilder().apply {
-        data.headers.forEach { name, values ->
-            if (!name.equals(KTOR_WASI_HEADER_PROXY, ignoreCase = true)) {
-                appendAll(name, values)
-            }
+private fun List<ExtensionHttpHeader>.headerValue(name: String): String? =
+    firstOrNull { it.name.equals(name, ignoreCase = true) }?.value
+
+private fun collectWebSocketHeaders(
+    data: HttpRequestData,
+    proxyUrl: String?,
+): List<ExtensionHttpHeader> {
+    val result = mutableListOf(ExtensionHttpHeader(KTOR_WASI_HEADER_URL, data.url.toString()))
+    var manualProxy: String? = null
+    data.headers.forEach { name, values ->
+        if (name.equals(KTOR_WASI_HEADER_PROXY, ignoreCase = true)) {
+            manualProxy = values.lastOrNull()
+            return@forEach
         }
-        if (proxyUrl != null) {
-            append(KTOR_WASI_HEADER_PROXY, proxyUrl)
+        if (isReservedControlHeader(name)) return@forEach
+        for (value in values) {
+            result += ExtensionHttpHeader(name, value)
         }
-    }.build()
-    return HttpRequestData(
-        url = data.url,
-        method = data.method,
-        headers = rebuilt,
-        body = data.body,
-        executionContext = data.executionContext,
-        attributes = data.attributes,
-    )
+    }
+    data.body.headers.forEach { name, values ->
+        if (isReservedControlHeader(name)) return@forEach
+        for (value in values) {
+            result += ExtensionHttpHeader(name, value)
+        }
+    }
+    val effectiveProxy = proxyUrl ?: manualProxy
+    if (effectiveProxy != null) {
+        result += ExtensionHttpHeader(KTOR_WASI_HEADER_PROXY, effectiveProxy)
+    }
+    return result
 }
 
 private fun isReservedControlHeader(name: String): Boolean =

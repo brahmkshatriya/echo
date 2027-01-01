@@ -1,8 +1,10 @@
 package dev.brahmkshatriya.echo.offline.scanner
 
 import dev.brahmkshatriya.echo.models.EchoFileScanChunk
+import dev.brahmkshatriya.echo.offline.ExternalPlaylistSource
 import dev.brahmkshatriya.echo.offline.IndexedAlbum
 import dev.brahmkshatriya.echo.offline.IndexedArtist
+import dev.brahmkshatriya.echo.offline.IndexedPlaylist
 import dev.brahmkshatriya.echo.offline.IndexedTrack
 import dev.brahmkshatriya.echo.offline.MusicRoot
 import dev.brahmkshatriya.echo.offline.OfflineLibraryController
@@ -10,11 +12,14 @@ import dev.brahmkshatriya.echo.offline.OfflineScanState
 import dev.brahmkshatriya.echo.offline.OfflineSettings
 import dev.brahmkshatriya.echo.offline.audio.AudioMetadata
 import dev.brahmkshatriya.echo.offline.audio.AudioMetadataParser
+import dev.brahmkshatriya.echo.offline.audio.M3uPlaylistParser
+import dev.brahmkshatriya.echo.offline.audio.M3uTrackResolver
 import dev.brahmkshatriya.echo.offline.audio.RandomAccessSource
 import dev.brahmkshatriya.echo.offline.audio.fnv1a64Hex
 import dev.brahmkshatriya.echo.offline.normalizeSortKey
 import dev.brahmkshatriya.echo.offline.source.LocalMusicSource
 import dev.brahmkshatriya.echo.offline.source.ScannedFileEntry
+import dev.brahmkshatriya.echo.offline.source.isPlaylistFileName
 import dev.brahmkshatriya.echo.offline.source.pathWithoutExtension
 import dev.brahmkshatriya.echo.offline.source.scoreCoverFile
 import dev.brahmkshatriya.echo.offline.source.toScannedFileEntry
@@ -55,6 +60,7 @@ class OfflineLibraryScanner(
     private class RootDiscoveryAccumulator {
         val audioFiles: MutableList<ScannedFileEntry> = mutableListOf()
         val sidecarLyrics: LinkedHashMap<String, ScannedFileEntry> = linkedMapOf()
+        val playlistFiles: MutableList<ScannedFileEntry> = mutableListOf()
         val folderCovers: LinkedHashMap<String, Pair<Int, ScannedFileEntry>> = linkedMapOf()
 
         fun addChunk(chunk: EchoFileScanChunk) {
@@ -63,7 +69,11 @@ class OfflineLibraryScanner(
             }
             for (raw in chunk.lyricFiles) {
                 val entry = raw.toScannedFileEntry()
-                sidecarLyrics[pathWithoutExtension(entry.relativePath).lowercase()] = entry
+                if (isPlaylistFileName(entry.fileName)) {
+                    playlistFiles += entry
+                } else {
+                    sidecarLyrics[pathWithoutExtension(entry.relativePath).lowercase()] = entry
+                }
             }
             for (raw in chunk.coverFiles) {
                 val entry = raw.toScannedFileEntry()
@@ -95,6 +105,7 @@ class OfflineLibraryScanner(
         var currentRoot: MusicRoot? = null
         var currentSessionId: String? = null
         val discoveredByRoot: LinkedHashMap<String, RootDiscoveryAccumulator> = linkedMapOf()
+        val discoveredPlaylists: MutableList<Pair<MusicRoot, ScannedFileEntry>> = mutableListOf()
         val keptTracks: LinkedHashMap<String, IndexedTrack> = linkedMapOf()
         val upsertedTracks: MutableList<IndexedTrack> = mutableListOf()
         val completedRootIds: HashSet<String> = hashSetOf()
@@ -250,6 +261,9 @@ class OfflineLibraryScanner(
     ): Boolean {
         activeSession = null
         val existing = database.loadAllTracks()
+        val externalPlaylistIds = database.listPlaylists()
+            .filter { it.isExternal }
+            .map { it.id }
         if (existing.isNotEmpty()) {
             database.replaceIndexedCatalog(
                 upsertedTracks = emptyList(),
@@ -260,10 +274,13 @@ class OfflineLibraryScanner(
             val activeCoverKeys = extraActiveCoverKeys()
             runCatchingNonCancellation { coverCache.pruneOrphans(activeCoverKeys) }
         }
+        if (externalPlaylistIds.isNotEmpty()) {
+            database.syncExternalPlaylists(emptyList(), externalPlaylistIds)
+        }
         database.putMeta(KEY_SCAN_IN_PROGRESS, "0")
         _state.value = OfflineScanState(lastCompletedAtMs = offlineNowMs())
         onProgress(_state.value)
-        return existing.isNotEmpty()
+        return existing.isNotEmpty() || externalPlaylistIds.isNotEmpty()
     }
 
     private suspend fun stepScanLocked(
@@ -346,7 +363,11 @@ class OfflineLibraryScanner(
         while (session.remainingRoots.isNotEmpty()) {
             val nextRoot = session.remainingRoots.removeFirst()
             val sid = try {
-                source.startScan(nextRoot, ignoreNomedia = session.settings.ignoreNomedia)
+                source.startScan(
+                    root = nextRoot,
+                    ignoreNomedia = session.settings.ignoreNomedia,
+                    includePlaylists = session.settings.importM3uPlaylists,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -417,6 +438,12 @@ class OfflineLibraryScanner(
                 val lrc = acc.sidecarLyrics[pathWithoutExtension(entry.relativePath).lowercase()]
                 val cover = acc.folderCovers[entry.parentRelativeDir.lowercase()]?.second
                 session.pendingQueue.addLast(PendingScanItem(root, entry, lrc, cover))
+            }
+            for (playlistEntry in acc.playlistFiles) {
+                val folderPath = buildFolderPath(root, playlistEntry.parentRelativeDir)
+                if (!isExcludedFolder(folderPath, session.settings, session.folderKeywords)) {
+                    session.discoveredPlaylists += root to playlistEntry
+                }
             }
         }
         session.discoveredByRoot.clear()
@@ -534,14 +561,14 @@ class OfflineLibraryScanner(
         val hasAnyArtist = session.keptTracks.values.any { it.artists.isNotEmpty() || it.albumArtists.isNotEmpty() }
         val missingAggregates = (hasAnyAlbum && database.albumCount() == 0L) ||
             (hasAnyArtist && database.artistCount() == 0L)
-        val catalogChanged = validUpserts.isNotEmpty() ||
+        val tracksChanged = validUpserts.isNotEmpty() ||
             session.flushedAnyTracks ||
             removedIds.isNotEmpty() ||
             session.forceReparse ||
             session.wasResumedFromIncompleteScan ||
             missingAggregates
 
-        if (catalogChanged) {
+        if (tracksChanged) {
             val (albums, artists) = materializeAggregates(session.keptTracks.values.toList())
             database.replaceIndexedCatalog(
                 upsertedTracks = validUpserts,
@@ -550,6 +577,13 @@ class OfflineLibraryScanner(
                 artists = artists,
             )
         }
+        val playlistsChanged = syncExternalPlaylistsLocked(
+            session = session,
+            enabledRootIds = enabledRootIds,
+            prunableRootIds = prunableRootIds,
+            tracksChanged = tracksChanged,
+        )
+        val catalogChanged = tracksChanged || playlistsChanged
         val completedAt = offlineNowMs()
         for (rootId in prunableRootIds) {
             database.updateRootScanTimestamp(rootId, completedAt)
@@ -581,6 +615,126 @@ class OfflineLibraryScanner(
         onProgress(_state.value)
         return catalogChanged
     }
+
+    private suspend fun syncExternalPlaylistsLocked(
+        session: ActiveScanSession,
+        enabledRootIds: Set<String>,
+        prunableRootIds: Set<String>,
+        tracksChanged: Boolean,
+    ): Boolean {
+        val existingExternal = database.listPlaylists()
+            .filter { it.isExternal }
+            .associateBy { it.id }
+
+        if (!session.settings.importM3uPlaylists) {
+            if (existingExternal.isEmpty()) return false
+            database.syncExternalPlaylists(emptyList(), existingExternal.keys.toList())
+            return true
+        }
+
+        val seenIds = hashSetOf<String>()
+        val upserted = mutableListOf<IndexedPlaylist>()
+        var resolver: M3uTrackResolver? = null
+
+        for ([root, entry] in session.discoveredPlaylists) {
+            currentCoroutineContext().ensureActive()
+            val playlistId = stableExternalPlaylistId(root.id, entry.relativePath)
+            val existing = existingExternal[playlistId]
+            val prevSource = existing?.externalSource
+            val canReuseUnchanged = existing != null &&
+                prevSource != null &&
+                !session.forceReparse &&
+                !tracksChanged &&
+                entry.mtimeMs > 0L &&
+                prevSource.mtimeMs == entry.mtimeMs &&
+                prevSource.fileSize == entry.sizeBytes
+
+            if (canReuseUnchanged) {
+                seenIds += playlistId
+                if (prevSource.uri != entry.playUri) {
+                    upserted += existing.copy(externalSource = prevSource.copy(uri = entry.playUri))
+                }
+                continue
+            }
+
+            val rawText = source.readTextFile(entry.rootId, entry.relativePath, entry.playUri)
+            if (rawText == null) {
+                if (existing != null) seenIds += playlistId
+                continue
+            }
+            val parsed = M3uPlaylistParser.parse(rawText)
+            val activeResolver = resolver ?: M3uTrackResolver(
+                tracks = session.keptTracks.values,
+                rootsById = session.rootsById,
+            ).also { resolver = it }
+            val resolvedTrackIds = activeResolver.resolveTrackIds(
+                parsed = parsed,
+                playlistRootId = root.id,
+                playlistParentDir = entry.parentRelativeDir,
+            )
+            if (resolvedTrackIds.isEmpty()) continue
+
+            val candidate = buildExternalPlaylist(
+                playlistId = playlistId,
+                root = root,
+                entry = entry,
+                parsedTitle = parsed.title,
+                trackIds = resolvedTrackIds,
+                existing = existing,
+                nowMs = session.startedAt,
+            )
+            seenIds += playlistId
+            if (candidate != existing) {
+                upserted += candidate
+            }
+        }
+
+        val removedIds = existingExternal.values
+            .filter { pl ->
+                pl.id !in seenIds &&
+                    (pl.externalSource?.rootId in prunableRootIds || pl.externalSource?.rootId !in enabledRootIds)
+            }
+            .map { it.id }
+
+        if (upserted.isEmpty() && removedIds.isEmpty()) return false
+        database.syncExternalPlaylists(upserted = upserted, removedIds = removedIds)
+        return true
+    }
+
+    private fun buildExternalPlaylist(
+        playlistId: String,
+        root: MusicRoot,
+        entry: ScannedFileEntry,
+        parsedTitle: String?,
+        trackIds: List<String>,
+        existing: IndexedPlaylist?,
+        nowMs: Long,
+    ): IndexedPlaylist {
+        val fallbackTitle = entry.fileName.substringBeforeLast('.', entry.fileName).trim()
+        val title = parsedTitle?.takeIf(String::isNotBlank)
+            ?: fallbackTitle.ifEmpty { "Untitled Playlist" }
+        val format = entry.fileName.substringAfterLast('.', "m3u").lowercase()
+        val timestamp = entry.mtimeMs.takeIf { it > 0L } ?: nowMs
+        return IndexedPlaylist(
+            id = playlistId,
+            title = title,
+            description = null,
+            createdAtMs = existing?.createdAtMs ?: timestamp,
+            updatedAtMs = timestamp,
+            trackIds = trackIds,
+            externalSource = ExternalPlaylistSource(
+                rootId = root.id,
+                relativePath = entry.relativePath,
+                uri = entry.playUri,
+                format = format,
+                mtimeMs = entry.mtimeMs,
+                fileSize = entry.sizeBytes,
+            ),
+        )
+    }
+
+    private fun stableExternalPlaylistId(rootId: String, relativePath: String): String =
+        "m3u_${fnv1a64Hex("$rootId\u0000${relativePath.lowercase()}")}"
 
     private suspend fun pruneOrphanCoversLocked(keptTracks: Collection<IndexedTrack>) {
         val activeCoverKeys = hashSetOf<String>()

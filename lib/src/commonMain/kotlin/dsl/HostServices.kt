@@ -2,10 +2,12 @@ package dev.brahmkshatriya.echo.dsl
 
 import dev.brahmkshatriya.echo.EchoDsl
 import dev.brahmkshatriya.echo.models.Account
+import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.Album
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthResult
 import dev.brahmkshatriya.echo.models.Capability
+import dev.brahmkshatriya.echo.models.Chapter
 import dev.brahmkshatriya.echo.models.ChoiceOption
 import dev.brahmkshatriya.echo.models.DbFilter
 import dev.brahmkshatriya.echo.models.DbMutation
@@ -14,23 +16,30 @@ import dev.brahmkshatriya.echo.models.DbPageResult
 import dev.brahmkshatriya.echo.models.DbQuery
 import dev.brahmkshatriya.echo.models.DbSchema
 import dev.brahmkshatriya.echo.models.DbValue
+import dev.brahmkshatriya.echo.models.DeepLinkTarget
 import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.EchoFileRoot
 import dev.brahmkshatriya.echo.models.EchoFileScanChunk
 import dev.brahmkshatriya.echo.models.EchoFileSliceResult
 import dev.brahmkshatriya.echo.models.EchoFilesCapabilities
 import dev.brahmkshatriya.echo.models.EchoUiActionResponse
+import dev.brahmkshatriya.echo.models.EncodedImage
 import dev.brahmkshatriya.echo.models.ExtensionEvent
 import dev.brahmkshatriya.echo.models.ExtensionInfo
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
+import dev.brahmkshatriya.echo.models.ImageEncodeOptions
+import dev.brahmkshatriya.echo.models.ImageFormat
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.Lyrics
 import dev.brahmkshatriya.echo.models.NetworkState
+import dev.brahmkshatriya.echo.models.PlayerBackground
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
+import dev.brahmkshatriya.echo.models.Radio
 import dev.brahmkshatriya.echo.models.RemoteExtensionInfo
+import dev.brahmkshatriya.echo.models.SettingCondition
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Tab
@@ -77,6 +86,110 @@ public interface SettingProperty<T> {
      */
     public fun onChange(listener: suspend (T) -> Unit)
 }
+
+/** Matches when this boolean setting is `true`. */
+public fun SettingProperty<Boolean>.isTrue(): SettingCondition =
+    SettingCondition.Equals(key, EchoSettingCodec.encodeBoolean(true))
+
+/** Matches when this boolean setting is `false`. */
+public fun SettingProperty<Boolean>.isFalse(): SettingCondition =
+    SettingCondition.Equals(key, EchoSettingCodec.encodeBoolean(false))
+
+/** Matches when this boolean setting equals [value]. */
+public fun SettingProperty<Boolean>.isEqualTo(value: Boolean): SettingCondition =
+    SettingCondition.Equals(key, EchoSettingCodec.encodeBoolean(value))
+
+/** Matches when this string/choice setting equals [value]. */
+public fun SettingProperty<String>.isEqualTo(value: String): SettingCondition =
+    SettingCondition.Equals(key, value)
+
+/** Matches when this string/choice setting does not equal [value]. */
+public fun SettingProperty<String>.isNotEqualTo(value: String): SettingCondition =
+    SettingCondition.NotEquals(key, value)
+
+/** Matches when this string/choice setting equals any of [values]. */
+public fun SettingProperty<String>.isIn(vararg values: String): SettingCondition =
+    SettingCondition.In(key, values.toSet())
+
+/** Matches when this string/choice setting equals any value in [values]. */
+public fun SettingProperty<String>.isIn(values: Iterable<String>): SettingCondition =
+    SettingCondition.In(key, values.toSet())
+
+/** Matches when this string/choice setting is not among [values]. */
+public fun SettingProperty<String>.isNotIn(vararg values: String): SettingCondition =
+    SettingCondition.Not(SettingCondition.In(key, values.toSet()))
+
+/** Matches when this string/choice setting is not in [values]. */
+public fun SettingProperty<String>.isNotIn(values: Iterable<String>): SettingCondition =
+    SettingCondition.Not(SettingCondition.In(key, values.toSet()))
+
+/** Matches when this string setting is non-blank. */
+public fun SettingProperty<String>.isNotBlank(): SettingCondition =
+    SettingCondition.NotEmpty(key)
+
+/** Matches when this string setting is empty or blank. */
+public fun SettingProperty<String>.isBlank(): SettingCondition =
+    SettingCondition.Not(SettingCondition.NotEmpty(key))
+
+/** Matches when this multi-choice or extension-picker setting contains [value]. */
+public fun SettingProperty<Set<String>>.contains(value: String): SettingCondition =
+    SettingCondition.Contains(key, value)
+
+/** Matches when this multi-choice or extension-picker setting has at least one selection. */
+public fun SettingProperty<Set<String>>.isNotEmpty(): SettingCondition =
+    SettingCondition.NotEmpty(key)
+
+/** Matches when this multi-choice or extension-picker setting has no selections. */
+public fun SettingProperty<Set<String>>.isEmpty(): SettingCondition =
+    SettingCondition.Not(SettingCondition.NotEmpty(key))
+
+/** Matches when this integer setting equals [value]. */
+public fun SettingProperty<Int>.isEqualTo(value: Int): SettingCondition =
+    SettingCondition.Equals(key, EchoSettingCodec.encodeInt(value))
+
+/** Matches when this integer setting does not equal [value]. */
+public fun SettingProperty<Int>.isNotEqualTo(value: Int): SettingCondition =
+    SettingCondition.NotEquals(key, EchoSettingCodec.encodeInt(value))
+
+/** Matches when this integer setting is strictly greater than [value]. */
+public fun SettingProperty<Int>.isGreaterThan(value: Int): SettingCondition =
+    SettingCondition.GreaterThan(key, value.toLong())
+
+/** Matches when this integer setting is greater than or equal to [value]. */
+public fun SettingProperty<Int>.isAtLeast(value: Int): SettingCondition =
+    SettingCondition.GreaterOrEqual(key, value.toLong())
+
+/** Matches when this integer setting is strictly less than [value]. */
+public fun SettingProperty<Int>.isLessThan(value: Int): SettingCondition =
+    SettingCondition.LessThan(key, value.toLong())
+
+/** Matches when this integer setting is less than or equal to [value]. */
+public fun SettingProperty<Int>.isAtMost(value: Int): SettingCondition =
+    SettingCondition.LessOrEqual(key, value.toLong())
+
+/** Matches when this 64-bit integer setting equals [value]. */
+public fun SettingProperty<Long>.isEqualTo(value: Long): SettingCondition =
+    SettingCondition.Equals(key, EchoSettingCodec.encodeLong(value))
+
+/** Matches when this 64-bit integer setting does not equal [value]. */
+public fun SettingProperty<Long>.isNotEqualTo(value: Long): SettingCondition =
+    SettingCondition.NotEquals(key, EchoSettingCodec.encodeLong(value))
+
+/** Matches when this 64-bit integer setting is strictly greater than [value]. */
+public fun SettingProperty<Long>.isGreaterThan(value: Long): SettingCondition =
+    SettingCondition.GreaterThan(key, value)
+
+/** Matches when this 64-bit integer setting is greater than or equal to [value]. */
+public fun SettingProperty<Long>.isAtLeast(value: Long): SettingCondition =
+    SettingCondition.GreaterOrEqual(key, value)
+
+/** Matches when this 64-bit integer setting is strictly less than [value]. */
+public fun SettingProperty<Long>.isLessThan(value: Long): SettingCondition =
+    SettingCondition.LessThan(key, value)
+
+/** Matches when this 64-bit integer setting is less than or equal to [value]. */
+public fun SettingProperty<Long>.isAtMost(value: Long): SettingCondition =
+    SettingCondition.LessOrEqual(key, value)
 
 /**
  * Declares unrendered persisted setting properties backed by Echo's settings store.
@@ -174,7 +287,9 @@ public interface CustomSettingScope : SettingStateScope {
  * - **Inputs:** [switch] (`Boolean`), [text] (`String`), [slider] (`Int`), [choice] (`String`),
  *   [multiChoice] (`Set<String>`), [extensionPicker] (`Set<String>`)
  * - **Actions & UI:** [action], [custom] ([CustomSettingScope])
- * - **Structure:** [category], [page] (both return the block result so handles need no `lateinit var`)
+ * - **Structure & conditional visibility:** [category], [page], [visibleWhen] (all return the block
+ *   result so handles need no `lateinit var`; every control also accepts an optional `visibleWhen`
+ *   [SettingCondition])
  * - **Hidden state & listeners:** [state][SettingStateScope.state] / [jsonState][SettingStateScope.jsonState] (inherited from [SettingStateScope]), [onChange]
  *
  * ```kotlin
@@ -210,6 +325,7 @@ public interface SettingsScope : SettingStateScope {
         title: String,
         default: Boolean = false,
         summary: String? = null,
+        visibleWhen: SettingCondition? = null,
     ): ReadOnlyProperty<Any?, SettingProperty<Boolean>>
 
     /**
@@ -227,6 +343,7 @@ public interface SettingsScope : SettingStateScope {
         hint: String? = null,
         secret: Boolean = false,
         summary: String? = null,
+        visibleWhen: SettingCondition? = null,
     ): ReadOnlyProperty<Any?, SettingProperty<String>>
 
     /** Declares an integer slider over non-empty [range] with positive [step] (`SettingProperty<Int>`). See [SettingsScope]. */
@@ -237,6 +354,7 @@ public interface SettingsScope : SettingStateScope {
         step: Int = 1,
         default: Int = range.first,
         summary: String? = null,
+        visibleWhen: SettingCondition? = null,
     ): ReadOnlyProperty<Any?, SettingProperty<Int>>
 
     /**
@@ -250,6 +368,7 @@ public interface SettingsScope : SettingStateScope {
         default: String = options.firstOrNull()?.value.orEmpty(),
         summary: String? = null,
         searchBar: Boolean? = null,
+        visibleWhen: SettingCondition? = null,
     ): ReadOnlyProperty<Any?, SettingProperty<String>>
 
     /**
@@ -271,6 +390,7 @@ public interface SettingsScope : SettingStateScope {
         default: Set<String> = emptySet(),
         summary: String? = null,
         searchBar: Boolean? = null,
+        visibleWhen: SettingCondition? = null,
     ): ReadOnlyProperty<Any?, SettingProperty<Set<String>>>
 
     /**
@@ -292,6 +412,7 @@ public interface SettingsScope : SettingStateScope {
         excludeSelf: Boolean = true,
         default: Set<String> = emptySet(),
         summary: String? = null,
+        visibleWhen: SettingCondition? = null,
     ): ReadOnlyProperty<Any?, SettingProperty<Set<String>>>
 
     /** Declares a clickable button row invoking [onClick]. See [SettingsScope]. */
@@ -299,6 +420,7 @@ public interface SettingsScope : SettingStateScope {
         key: String,
         title: String,
         summary: String? = null,
+        visibleWhen: SettingCondition? = null,
         onClick: suspend () -> Unit,
     )
 
@@ -307,6 +429,7 @@ public interface SettingsScope : SettingStateScope {
         key: String,
         title: String,
         summary: String? = null,
+        visibleWhen: SettingCondition? = null,
         block: SettingsScope.() -> T,
     ): T
 
@@ -332,6 +455,7 @@ public interface SettingsScope : SettingStateScope {
         key: String,
         title: String = "",
         summary: String? = null,
+        visibleWhen: SettingCondition? = null,
         block: CustomSettingScope.() -> T,
     ): T
 
@@ -350,6 +474,27 @@ public interface SettingsScope : SettingStateScope {
         title: String,
         summary: String? = null,
         searchBar: Boolean = false,
+        visibleWhen: SettingCondition? = null,
+        block: SettingsScope.() -> T,
+    ): T
+
+    /**
+     * Attaches [condition] to every setting, action, custom block, category, or sub-page declared
+     * inside [block] without adding a visual section header, and returns the result of [block].
+     *
+     * Nested [visibleWhen] blocks and per-item `visibleWhen` parameters combine with logical `AND`.
+     *
+     * ```kotlin
+     * val mode by choice("proxy_mode", "Proxy", options = ..., default = "none")
+     * visibleWhen(mode.isNotEqualTo("none")) {
+     *     val host by text("proxy_host", "Host")
+     *     val port by text("proxy_port", "Port")
+     *     host to port
+     * }
+     * ```
+     */
+    public fun <T> visibleWhen(
+        condition: SettingCondition,
         block: SettingsScope.() -> T,
     ): T
 
@@ -1081,11 +1226,32 @@ public interface RemoteExtension {
     /** Set of [Capability][dev.brahmkshatriya.echo.models.Capability] flags supported by the target extension. */
     public val capabilities: Set<Capability>
 
+    /** Loads tabs for the target extension's home feed. */
+    public suspend fun homeTabs(): List<Tab>
+
+    /** Loads a page of the target extension's home feed. */
+    public suspend fun homePage(tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
+
+    /** Loads tabs for the target extension's library feed. */
+    public suspend fun libraryTabs(): List<Tab>
+
+    /** Loads a page of the target extension's library feed. */
+    public suspend fun libraryPage(tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
+
+    /** Loads search filter tabs for [query] on the target extension. */
+    public suspend fun searchTabs(query: String): List<Tab>
+
     /** Runs search on the target extension. */
     public suspend fun search(query: String, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     /** Requests autocomplete suggestions from the target extension. */
     public suspend fun quickSearch(query: String): List<QuickSearchItem>
+
+    /** Loads tabs for a dynamic feed referenced by [ref] from the target extension. */
+    public suspend fun loadFeedTabs(ref: FeedRef): List<Tab>
+
+    /** Loads a dynamic feed page referenced by [ref] from the target extension. */
+    public suspend fun loadFeed(ref: FeedRef, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     /** Loads full track metadata (and [Streamable][dev.brahmkshatriya.echo.models.Streamable] entries when supported) from the target extension. */
     public suspend fun loadTrack(track: Track): Track
@@ -1093,14 +1259,53 @@ public interface RemoteExtension {
     /** Resolves a [Streamable][dev.brahmkshatriya.echo.models.Streamable] from [track] into a playable [StreamMedia][dev.brahmkshatriya.echo.models.StreamMedia] via the target extension. */
     public suspend fun resolveStream(track: Track, streamable: Streamable): StreamMedia
 
+    /** Loads chapter markers for [track] from the target extension. */
+    public suspend fun loadTrackChapters(track: Track): List<Chapter>
+
+    /** Loads related-feed tabs for [track] from the target extension. */
+    public suspend fun loadTrackFeedTabs(track: Track): List<Tab>
+
+    /** Loads a page of the related feed for [track] from the target extension. */
+    public suspend fun loadTrackFeed(track: Track, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
+
     /** Loads full [Album][dev.brahmkshatriya.echo.models.Album] metadata from the target extension. */
     public suspend fun loadAlbum(album: Album): Album
+
+    /** Loads paginated tracks for [album] from the target extension. */
+    public suspend fun loadAlbumTracks(album: Album, cursor: String? = null): FeedPage<Track>
+
+    /** Loads related-feed tabs for [album] from the target extension. */
+    public suspend fun loadAlbumFeedTabs(album: Album): List<Tab>
+
+    /** Loads a page of the related feed for [album] from the target extension. */
+    public suspend fun loadAlbumFeed(album: Album, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
 
     /** Loads full [Artist][dev.brahmkshatriya.echo.models.Artist] metadata from the target extension. */
     public suspend fun loadArtist(artist: Artist): Artist
 
+    /** Loads feed tabs for [artist] from the target extension. */
+    public suspend fun loadArtistFeedTabs(artist: Artist): List<Tab>
+
+    /** Loads a page of the feed for [artist] from the target extension. */
+    public suspend fun loadArtistFeed(artist: Artist, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
+
     /** Loads full [Playlist][dev.brahmkshatriya.echo.models.Playlist] metadata from the target extension. */
     public suspend fun loadPlaylist(playlist: Playlist): Playlist
+
+    /** Loads paginated tracks for [playlist] from the target extension. */
+    public suspend fun loadPlaylistTracks(playlist: Playlist, cursor: String? = null): FeedPage<Track>
+
+    /** Loads related-feed tabs for [playlist] from the target extension. */
+    public suspend fun loadPlaylistFeedTabs(playlist: Playlist): List<Tab>
+
+    /** Loads a page of the related feed for [playlist] from the target extension. */
+    public suspend fun loadPlaylistFeed(playlist: Playlist, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
+
+    /** Creates or resolves a [Radio][dev.brahmkshatriya.echo.models.Radio] station seeded from [item] (and optional [context]) on the target extension. */
+    public suspend fun radioFrom(item: Actionable, context: Actionable? = null): Radio
+
+    /** Loads paginated tracks for [radio] from the target extension. */
+    public suspend fun loadRadioTracks(radio: Radio, cursor: String? = null): FeedPage<Track>
 
     /** Searches lyrics entries matching [query] on the target extension. */
     public suspend fun searchLyrics(query: String, cursor: String? = null): FeedPage<Lyrics>
@@ -1111,8 +1316,35 @@ public interface RemoteExtension {
     /** Loads full lyrics content for [lyrics] from the target extension. */
     public suspend fun loadLyrics(lyrics: Lyrics): Lyrics
 
-    /** Loads a dynamic feed page referenced by [ref] from the target extension. */
-    public suspend fun loadFeed(ref: FeedRef, tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem>
+    /** Queries candidate player backgrounds for [track] (originating from [extensionId]) on the target extension. */
+    public suspend fun backgroundsForTrack(track: Track, extensionId: String): List<PlayerBackground>
+
+    /** Resolves [PlayerBackground.media] for [background] on the target extension. */
+    public suspend fun loadBackground(background: PlayerBackground): PlayerBackground
+
+    /** Resolves the canonical share URL for [item] via the target extension's `actions { share { ... } }` handler. */
+    public suspend fun shareUrl(item: Actionable): String
+
+    /** Resolves an external [url] into a [DeepLinkTarget][dev.brahmkshatriya.echo.models.DeepLinkTarget] via the target extension, or `null` if unhandled. */
+    public suspend fun resolveLink(url: String): DeepLinkTarget?
+
+    /** Resolves an [ImageSource.Custom][dev.brahmkshatriya.echo.models.ImageSource.Custom] identifier into a concrete [ImageSource][dev.brahmkshatriya.echo.models.ImageSource], or `null` if unavailable. */
+    public suspend fun loadImage(id: String): ImageSource?
+
+    /** Checks whether [item] is liked on the target extension. */
+    public suspend fun isLiked(item: Actionable): Boolean
+
+    /** Checks whether [item] is saved in the library on the target extension. */
+    public suspend fun isSaved(item: Actionable): Boolean
+
+    /** Checks whether [item] is followed on the target extension. */
+    public suspend fun isFollowing(item: Actionable): Boolean
+
+    /** Returns the follower count for [item] on the target extension, or `null` if unavailable. */
+    public suspend fun followCount(item: Actionable): Long?
+
+    /** Checks whether [item] is hidden on the target extension. */
+    public suspend fun isHidden(item: Actionable): Boolean
 }
 
 /**
@@ -1435,6 +1667,69 @@ public object UnsupportedEchoFiles : EchoFiles {
 }
 
 /**
+ * Host-backed image resizing and re-encoding service exposed via
+ * [EchoServices.imageProcessor][dev.brahmkshatriya.echo.dsl.EchoServices.imageProcessor].
+ *
+ * Always available to extensions without declaring Gradle permissions; transforms in-memory encoded
+ * image bytes (JPEG, PNG, WebP, etc.) using platform codecs on the host so sandboxed Wasm
+ * extensions do not have to bundle heavy decoders or encoders.
+ *
+ * ```kotlin
+ * val thumb = imageProcessor.reencode(
+ *     bytes = rawCoverBytes,
+ *     format = ImageFormat.Jpeg,
+ *     quality = 80,
+ *     maxHeight = 256,
+ * )
+ * ```
+ *
+ * @see ImageEncodeOptions
+ * @see ImageFormat
+ * @see EncodedImage
+ */
+public interface EchoImageProcessor {
+    /**
+     * Decodes [bytes], optionally scales down proportionally to fit [options], and re-encodes into
+     * the target format.
+     *
+     * Throws [EchoError.NotSupported] if the host does not support image re-encoding or the
+     * requested target [ImageFormat], or [EchoError.Custom] if [bytes] cannot be decoded or exceeds
+     * host safety limits.
+     */
+    public suspend fun reencode(
+        bytes: ByteArray,
+        options: ImageEncodeOptions = ImageEncodeOptions(),
+    ): EncodedImage
+
+    /** Convenience overload constructing [ImageEncodeOptions] inline. */
+    public suspend fun reencode(
+        bytes: ByteArray,
+        format: ImageFormat = ImageFormat.Jpeg,
+        quality: Int = 85,
+        maxWidth: Int? = null,
+        maxHeight: Int? = null,
+    ): EncodedImage = reencode(
+        bytes = bytes,
+        options = ImageEncodeOptions(
+            format = format,
+            quality = quality,
+            maxWidth = maxWidth,
+            maxHeight = maxHeight,
+        ),
+    )
+}
+
+/** Default [EchoImageProcessor] used when host-side image re-encoding is unavailable. */
+public object UnsupportedEchoImageProcessor : EchoImageProcessor {
+    override suspend fun reencode(
+        bytes: ByteArray,
+        options: ImageEncodeOptions,
+    ): EncodedImage = throw EchoError.NotSupported.asException(
+        "Image re-encoding is not available in this host",
+    )
+}
+
+/**
  * Host service bundle injected by the Echo runtime when instantiating an [ExtensionDefinition][dev.brahmkshatriya.echo.dsl.ExtensionDefinition].
  *
  * @property info Runtime metadata identifying this extension instance.
@@ -1453,6 +1748,7 @@ public object UnsupportedEchoFiles : EchoFiles {
  * @property driver Optional bundled native driver bridge.
  * @property cliSession Interactive CLI session used by `cli { ... }` commands.
  * @property files Permission-gated local file and folder service.
+ * @property imageProcessor Host-backed image resizing and re-encoding service.
  */
 public class EchoHostServices(
     public val info: ExtensionInfo,
@@ -1471,4 +1767,5 @@ public class EchoHostServices(
     public val driver: EchoNativeDriver = UnsupportedEchoNativeDriver,
     public val cliSession: EchoCliSession = NonInteractiveEchoCliSession,
     public val files: EchoFiles = UnsupportedEchoFiles,
+    public val imageProcessor: EchoImageProcessor = UnsupportedEchoImageProcessor,
 )

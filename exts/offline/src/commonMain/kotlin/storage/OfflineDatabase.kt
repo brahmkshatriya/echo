@@ -246,18 +246,28 @@ class OfflineDatabase(
                 filter = rootFilter,
             ),
         ).mapTo(hashSetOf()) { it.getString("id") }
+        val removedExternalPlaylistIds = playlists.values
+            .filter { it.externalSource?.rootId == rootId }
+            .mapTo(hashSetOf()) { it.id }
         val modifiedPlaylists = computeModifiedPlaylistsLocked(removedIds)
+            .filter { it.id !in removedExternalPlaylistIds }
         database.write {
             deleteByKey(TABLE_ROOTS, rootId)
             deleteWhere(TABLE_TRACKS, rootFilter)
             if (removedIds.isNotEmpty()) {
                 deleteByKeys(TABLE_LIKES, removedIds.map(DbValue::Text))
             }
+            if (removedExternalPlaylistIds.isNotEmpty()) {
+                deleteByKeys(TABLE_PLAYLISTS, removedExternalPlaylistIds.map(DbValue::Text))
+            }
             for (playlist in modifiedPlaylists) {
                 put(TABLE_PLAYLISTS, toPlaylistRow(playlist))
             }
         }
         roots.remove(rootId)
+        for (playlistId in removedExternalPlaylistIds) {
+            playlists.remove(playlistId)
+        }
         if (catalogLoaded) {
             val toRemove = tracksMap.values.filter { it.rootId == rootId || it.id in removedIds }.map { it.id }
             for (id in toRemove) tracksMap.remove(id)
@@ -846,6 +856,28 @@ class OfflineDatabase(
             put(TABLE_PLAYLISTS, toPlaylistRow(updated))
         }
         playlists[playlistId] = updated
+    }
+
+    suspend fun syncExternalPlaylists(
+        upserted: List<IndexedPlaylist>,
+        removedIds: List<String>,
+    ) = lock.withLock {
+        if (upserted.isEmpty() && removedIds.isEmpty()) return@withLock
+        ensurePlaylistsLocked()
+        ensureDbLocked().write {
+            if (removedIds.isNotEmpty()) {
+                deleteByKeys(TABLE_PLAYLISTS, removedIds.map(DbValue::Text))
+            }
+            for (playlist in upserted) {
+                put(TABLE_PLAYLISTS, toPlaylistRow(playlist))
+            }
+        }
+        for (id in removedIds) {
+            playlists.remove(id)
+        }
+        for (playlist in upserted) {
+            playlists[playlist.id] = playlist
+        }
     }
 
     // ---- Play History ----

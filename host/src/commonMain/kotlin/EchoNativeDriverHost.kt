@@ -41,6 +41,7 @@ internal data class DirectDriverSourceDto(
     val audio: DirectDriverSourceDto? = null,
     val video: DirectDriverSourceDto? = null,
     val proxyUrl: String? = null,
+    val cacheable: Boolean = true,
 )
 
 @Serializable
@@ -104,6 +105,7 @@ internal fun EchoPlayerSource.toDirectDriverSource(): DirectDriverSourceDto = wh
         uri = proxyUrl ?: error("Raw byte stream proxy URL unavailable"),
         mimeType = mimeType,
         format = "progressive",
+        cacheable = false,
     )
 }
 

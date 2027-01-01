@@ -35,6 +35,7 @@ import dev.brahmkshatriya.echo.app.ui.errors.report
 import dev.brahmkshatriya.echo.dsl.EchoSettingCodec
 import dev.brahmkshatriya.echo.models.EchoUiSurfaceId
 import dev.brahmkshatriya.echo.models.SettingSchemaItem
+import dev.brahmkshatriya.echo.models.filterVisible
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -164,7 +165,7 @@ internal fun LazyListScope.extensionSettingsSections(
     onMessage: (String) -> Unit,
 ) {
     val resolvedSections = sections ?: partitionSettingsSchema(
-        schema = extension.settingsSchema,
+        schema = extension.settingsSchema.filterVisible(extension.settingsValues),
         defaultTitle = defaultSectionTitle,
     )
     val includeCustomBlocks = extension.enabled && extension.isLoaded

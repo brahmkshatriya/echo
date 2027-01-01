@@ -17,6 +17,7 @@ import dev.brahmkshatriya.echo.models.AuthMethodSpec
 import dev.brahmkshatriya.echo.models.EchoUiSurfaceId
 import dev.brahmkshatriya.echo.models.FormField
 import dev.brahmkshatriya.echo.models.SettingSchemaItem
+import dev.brahmkshatriya.echo.models.isVisible
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import dev.brahmkshatriya.ktui.cli.CliChoice
 import dev.brahmkshatriya.ktui.style.TuiColor
@@ -511,7 +512,14 @@ private fun printExtensionSettingsList(
     }
     val rows = mutableListOf<CliSettingSchemaRow>()
     val seenKeys = hashSetOf<String>()
-    collectSettingSchemaRows(ext.settingsSchema, ext.settingsValues, emptyList(), rows, seenKeys)
+    collectSettingSchemaRows(
+        items = ext.settingsSchema,
+        rootSchema = ext.settingsSchema,
+        values = ext.settingsValues,
+        path = emptyList(),
+        out = rows,
+        seenKeys = seenKeys,
+    )
     for ([k, v] in ext.settingsValues) {
         if (k !in seenKeys) {
             rows += CliSettingSchemaRow(k, "Persisted", k, v)
@@ -580,16 +588,21 @@ private fun hasCustomSettingKey(items: List<SettingSchemaItem>, key: String): Bo
 
 private fun collectSettingSchemaRows(
     items: List<SettingSchemaItem>,
+    rootSchema: List<SettingSchemaItem>,
     values: Map<String, String>,
     path: List<String>,
     out: MutableList<CliSettingSchemaRow>,
     seenKeys: MutableSet<String>,
 ) {
     for (item in items) {
+        if (!item.isVisible(values, rootSchema)) {
+            markSchemaKeysSeen(item, seenKeys)
+            continue
+        }
         when (item) {
             is SettingSchemaItem.Category -> {
                 val nextPath = (path + item.title).filter(String::isNotBlank)
-                collectSettingSchemaRows(item.items, values, nextPath, out, seenKeys)
+                collectSettingSchemaRows(item.items, rootSchema, values, nextPath, out, seenKeys)
             }
             is SettingSchemaItem.Page -> {
                 val pagePath = (path + item.title).filter(String::isNotBlank)
@@ -597,7 +610,7 @@ private fun collectSettingSchemaRows(
                     seenKeys += item.key
                     out += CliSettingSchemaRow(item.key, "Page", pagePath.joinToString(" > "), "(empty)")
                 } else {
-                    collectSettingSchemaRows(item.items, values, pagePath, out, seenKeys)
+                    collectSettingSchemaRows(item.items, rootSchema, values, pagePath, out, seenKeys)
                 }
             }
             is SettingSchemaItem.Custom -> {
@@ -611,6 +624,25 @@ private fun collectSettingSchemaRows(
                 out += formatLeafSettingRow(item, values, label)
             }
         }
+    }
+}
+
+private fun markSchemaKeysSeen(
+    item: SettingSchemaItem,
+    seenKeys: MutableSet<String>,
+) {
+    when (item) {
+        is SettingSchemaItem.Category -> item.items.forEach { markSchemaKeysSeen(it, seenKeys) }
+        is SettingSchemaItem.Page -> item.items.forEach { markSchemaKeysSeen(it, seenKeys) }
+        is SettingSchemaItem.Switch,
+        is SettingSchemaItem.Text,
+        is SettingSchemaItem.Slider,
+        is SettingSchemaItem.Choice,
+        is SettingSchemaItem.MultiChoice,
+        is SettingSchemaItem.ExtensionPicker,
+        is SettingSchemaItem.Action,
+        is SettingSchemaItem.Custom,
+        -> seenKeys += item.key
     }
 }
 

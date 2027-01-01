@@ -1,14 +1,17 @@
 package dev.brahmkshatriya.echo.offline
 
-import dev.brahmkshatriya.echo.models.CategoryColor
+import dev.brahmkshatriya.echo.models.CardColor
 import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedQuery
 import dev.brahmkshatriya.echo.models.FeedRef
+import dev.brahmkshatriya.echo.models.MediaCardStyle
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playlist
+import dev.brahmkshatriya.echo.models.SectionLayout
 import dev.brahmkshatriya.echo.models.toFeedPage
+import dev.brahmkshatriya.echo.models.toSection
 import dev.brahmkshatriya.echo.offline.storage.OfflineDatabase
 import dev.brahmkshatriya.echo.runCatchingNonCancellation
 import kotlin.random.Random
@@ -75,21 +78,20 @@ internal suspend fun OfflineExtensionBackend.buildOfflineHomePage(
         albumsById = albumsById,
     )
     if (jumpBackItems.isNotEmpty()) {
-        items += FeedItem.Section(
+        items += jumpBackItems.toSection(
             id = "home:jump-back-in",
             title = if (recentlyPlayed.isNotEmpty()) "Jump Back In" else "Quick Access",
-            layout = FeedItem.Layout.Grid,
-            items = jumpBackItems,
+            style = MediaCardStyle.Row,
+            layout = SectionLayout.Grid,
         )
     }
 
     val recentlyAdded = newestTracks.take(HOME_RECENTLY_ADDED_LIMIT)
     if (recentlyAdded.isNotEmpty()) {
-        items += FeedItem.Section(
+        items += controller.toEchoTracks(recentlyAdded).toSection(
             id = "home:recently-added",
             title = "Recently Added",
-            layout = FeedItem.Layout.Horizontal,
-            items = controller.toEchoTracks(recentlyAdded),
+            layout = SectionLayout.Horizontal(),
             more = FeedRef(
                 id = FEED_SONGS_ADDED,
                 title = "Recently Added",
@@ -107,11 +109,10 @@ internal suspend fun OfflineExtensionBackend.buildOfflineHomePage(
 
     if (allAlbums.isNotEmpty()) {
         val pickAlbums = pickHomeAlbums(allAlbums, homeShuffleSeed)
-        items += FeedItem.Section(
+        items += controller.toEchoAlbums(pickAlbums).toSection(
             id = "home:albums",
             title = "Albums",
-            layout = FeedItem.Layout.Horizontal,
-            items = controller.toEchoAlbums(pickAlbums),
+            layout = SectionLayout.Horizontal(),
             more = FeedRef(id = FEED_ALBUMS, title = "Albums"),
         )
     }
@@ -126,11 +127,10 @@ internal suspend fun OfflineExtensionBackend.buildOfflineHomePage(
 
     if (allArtists.isNotEmpty()) {
         val pickArtists = pickHomeArtists(allArtists, homeShuffleSeed)
-        items += FeedItem.Section(
+        items += controller.toEchoArtists(pickArtists).toSection(
             id = "home:artists",
             title = "Artists",
-            layout = FeedItem.Layout.Horizontal,
-            items = controller.toEchoArtists(pickArtists),
+            layout = SectionLayout.Horizontal(),
             more = FeedRef(id = FEED_ARTISTS, title = "Artists"),
         )
     }
@@ -138,11 +138,10 @@ internal suspend fun OfflineExtensionBackend.buildOfflineHomePage(
     buildHomeFoldersSection(allTracks)?.let { items += it }
 
     if (allPlaylists.size >= 2) {
-        items += FeedItem.Section(
+        items += allPlaylists.take(12).toSection(
             id = "home:playlists",
             title = "Your Playlists",
-            layout = FeedItem.Layout.Horizontal,
-            items = allPlaylists.take(12),
+            layout = SectionLayout.Horizontal(),
         )
     }
 
@@ -223,7 +222,7 @@ private suspend fun OfflineExtensionBackend.buildJumpBackInItems(
 private suspend fun OfflineExtensionBackend.buildHomeExploreSection(
     allTracks: List<IndexedTrack>,
     mostPlayed: List<IndexedTrack>,
-): FeedItem.Categories? {
+): FeedItem.Section? {
     val taxonomies = OfflineDatabase.summarizeGenresAndOrigins(allTracks)
     val usedCoverKeys = hashSetOf<String>()
     val categories = mutableListOf<FeedItem.Category>()
@@ -244,7 +243,7 @@ private suspend fun OfflineExtensionBackend.buildHomeExploreSection(
             title = "Lossless",
             count = losslessTracks.size,
             cover = pickSampleCover(losslessTracks, usedCoverKeys),
-            backgroundColor = CategoryColor.Custom(GENRE_PALETTE[7]),
+            backgroundColor = CardColor.Custom(GENRE_PALETTE[7]),
             feedId = FEED_SONGS,
             query = FeedQuery(filters = mapOf("lossless" to listOf(FeedQuery.TOGGLE_TRUE))),
         )
@@ -257,7 +256,7 @@ private suspend fun OfflineExtensionBackend.buildHomeExploreSection(
             title = "With Lyrics",
             count = lyricsTracks.size,
             cover = pickSampleCover(lyricsTracks, usedCoverKeys),
-            backgroundColor = CategoryColor.Custom(GENRE_PALETTE[9]),
+            backgroundColor = CardColor.Custom(GENRE_PALETTE[9]),
             feedId = FEED_LYRICS,
         )
     }
@@ -274,7 +273,7 @@ private suspend fun OfflineExtensionBackend.buildHomeExploreSection(
             title = "Top Played",
             count = mostPlayed.size,
             cover = pickSampleCover(mostPlayed, usedCoverKeys),
-            backgroundColor = CategoryColor.Custom(GENRE_PALETTE[1]),
+            backgroundColor = CardColor.Custom(GENRE_PALETTE[1]),
             feedId = FEED_SONGS,
             query = FeedQuery(sortId = "plays"),
         )
@@ -282,11 +281,10 @@ private suspend fun OfflineExtensionBackend.buildHomeExploreSection(
 
     if (categories.isEmpty()) return null
     val hasGenres = topGenres.isNotEmpty()
-    return FeedItem.Categories(
+    return categories.toSection(
         id = "home:explore",
         title = if (hasGenres) "Explore & Genres" else "Explore",
-        layout = FeedItem.Layout.Horizontal,
-        categories = categories,
+        layout = SectionLayout.Horizontal(),
         more = if (hasGenres) FeedRef(id = FEED_GENRES, title = "Genres") else null,
     )
 }
@@ -294,14 +292,14 @@ private suspend fun OfflineExtensionBackend.buildHomeExploreSection(
 private suspend fun OfflineExtensionBackend.buildFeaturedTrackListSection(
     mostPlayed: List<IndexedTrack>,
     allTracks: List<IndexedTrack>,
-): FeedItem.TrackList? {
+): FeedItem.Section? {
     val topTracks = mostPlayed.take(HOME_MOST_PLAYED_LIMIT)
     if (topTracks.isNotEmpty()) {
-        return FeedItem.TrackList(
+        return controller.toEchoTracks(topTracks).toSection(
             id = "home:most-played",
             title = "Most Played",
-            layout = FeedItem.Layout.Horizontal,
-            tracks = controller.toEchoTracks(topTracks),
+            layout = SectionLayout.Horizontal(rows = 3),
+            numbered = true,
             more = FeedRef(
                 id = FEED_SONGS,
                 title = "Most Played",
@@ -312,12 +310,11 @@ private suspend fun OfflineExtensionBackend.buildFeaturedTrackListSection(
 
     val discover = pickDiscoverTracks(allTracks)
     if (discover.isEmpty()) return null
-    return FeedItem.TrackList(
+    return controller.toEchoTracks(discover).toSection(
         id = "home:quick-picks",
         title = "Quick Picks",
         subtitle = "A mix from your library",
-        layout = FeedItem.Layout.Horizontal,
-        tracks = controller.toEchoTracks(discover),
+        layout = SectionLayout.Horizontal(rows = 3),
     )
 }
 
@@ -359,7 +356,7 @@ private suspend fun OfflineExtensionBackend.buildForgottenGemsSection(
     topTrackIds: List<String>,
     recentlyPlayed: List<IndexedTrack>,
     homeShuffleSeed: Long,
-): FeedItem.TrackList? {
+): FeedItem.Section? {
     val playedIds = topTrackIds.toHashSet().apply {
         recentlyPlayed.forEach { add(it.id) }
     }
@@ -370,39 +367,40 @@ private suspend fun OfflineExtensionBackend.buildForgottenGemsSection(
         emptyList()
     }
     if (unplayed.isNotEmpty()) {
-        return FeedItem.TrackList(
+        return controller.toEchoTracks(unplayed).toSection(
             id = "home:forgotten-gems",
             title = "Forgotten Gems",
             subtitle = "Songs you haven't played yet",
-            layout = FeedItem.Layout.Grid,
-            tracks = controller.toEchoTracks(unplayed),
+            style = MediaCardStyle.Row,
+            layout = SectionLayout.Grid,
+            numbered = true,
         )
     }
     if (allTracks.size <= HOME_JUMP_BACK_IN_LIMIT) return null
     val rediscover = allTracks.shuffled(random).take(HOME_FORGOTTEN_GEMS_LIMIT)
-    return FeedItem.TrackList(
+    return controller.toEchoTracks(rediscover).toSection(
         id = "home:rediscover",
         title = "Rediscover",
         subtitle = "Deep cuts from your library",
-        layout = FeedItem.Layout.Grid,
-        tracks = controller.toEchoTracks(rediscover),
+        style = MediaCardStyle.Row,
+        layout = SectionLayout.Grid,
+        numbered = true,
     )
 }
 
 private suspend fun OfflineExtensionBackend.buildHomeFoldersSection(
     allTracks: List<IndexedTrack>,
-): FeedItem.Categories? {
+): FeedItem.Section? {
     val folders = controller.listFoldersAt(
         allTracks = allTracks,
         parentPath = null,
         flat = controller.settings.value.flatFolderView,
     ).subfolders.sortedByDescending { it.trackCount }
     if (folders.size < 2) return null
-    return FeedItem.Categories(
+    return folders.take(HOME_FOLDERS_LIMIT).map { folderToCategory(it) }.toSection(
         id = "home:folders",
         title = "Folders",
-        layout = FeedItem.Layout.Grid,
-        categories = folders.take(HOME_FOLDERS_LIMIT).map { folderToCategory(it) },
+        layout = SectionLayout.Grid,
         more = if (folders.size > HOME_FOLDERS_LIMIT) {
             FeedRef(id = FEED_FOLDER, title = "Folders")
         } else {

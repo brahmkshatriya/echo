@@ -142,6 +142,7 @@ public class EchoBridgeDispatcher(
                 customActions = created.customActions,
                 trackerScope = created.trackerScope,
                 trackerProgressIntervalMs = created.trackerProgressIntervalMs,
+                backgroundScope = created.backgroundScope,
                 playerEngine = created.playerEngineDescriptor,
                 cliCommands = created.cliCommands,
                 hasSettingChangeListeners = created.hasSettingChangeListeners,
@@ -455,6 +456,10 @@ public class EchoBridgeDispatcher(
         is EchoWireRequest.LyricsForTrack -> encodeWire(active.lyricsForTrack(req.track, req.cursor).toWire())
         is EchoWireRequest.LyricsSearch -> encodeWire(active.searchLyrics(req.query, req.cursor).toWire())
         is EchoWireRequest.LyricsLoad -> encodeWire(active.loadLyrics(req.lyrics))
+
+        // Backgrounds
+        is EchoWireRequest.BackgroundsForTrack -> encodeWire(active.backgroundsForTrack(req.track, req.extensionId))
+        is EchoWireRequest.BackgroundLoad -> encodeWire(active.loadBackground(req.background))
 
         // Tracker
         is EchoWireRequest.TrackerTrackChanged -> {

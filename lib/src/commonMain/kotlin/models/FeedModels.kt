@@ -78,8 +78,8 @@ public data class FeedQuery(
 /**
  * Serializable pointer to a dynamic child feed resolved via `feeds { feed { ref -> ... } }`.
  *
- * Attach to [FeedItem.Section.more], [FeedItem.TrackList.more], [FeedItem.Categories.more],
- * [FeedItem.Category.feed], [FeedButtons.customFeed], or [FeedButtons.customTracks].
+ * Attach to [FeedItem.Section.more], [FeedItem.Category.feed], [FeedButtons.customFeed],
+ * or [FeedButtons.customTracks].
  * See [DynamicFeedsScope][dev.brahmkshatriya.echo.dsl.DynamicFeedsScope] and [FeedItem] for examples.
  *
  * @property id Extension-defined feed identifier (e.g., `"trending"` or `"genre:electronic"`).
@@ -435,12 +435,95 @@ public fun <T : Any> List<T>.toFeedPage(
 )
 
 /**
+ * Visual card presentation style for media items inside [FeedItem.Section] or standalone [FeedItem.Media].
+ *
+ * Defaults to [Auto], which deterministically picks the best card style from the item's semantic
+ * type ([Track.Type], [Album.Type]), metadata (`description`, `kicker`, `tracks`/`loadTracks`),
+ * and section layout—consistent across phone and desktop widths.
+ */
+@Serializable
+public enum class MediaCardStyle {
+    /** Deterministically resolved from media type, metadata, inline tracks, and layout. */
+    Auto,
+    /** Compact horizontal row (`48dp` cover + title/subtitle + optional inline rank + more). */
+    Row,
+    /** `1:1` cover artwork with title and subtitle below (circular cover for [Artist]). */
+    Square,
+    /** Full-bleed `1:1` cover with cover-derived gradient scrim, overlaid title, and corner menu. */
+    Tile,
+    /** Tall `3:4` full-bleed cover (`background ?: cover`) with cover-derived gradient scrim and optional kicker or giant rank. */
+    Portrait,
+    /** Rounded card with `16:9` cover (duration + resume bar), full-width title, creator avatar/stats, and inline [ItemAction]s. */
+    Wide,
+    /** Cover-tinted spotlight card with square cover, description blurb and/or horizontally paged inline tracks, and footer actions. */
+    Rich,
+}
+
+/**
+ * Visual tile style for [FeedItem.Category] entries inside [FeedItem.Section] or standalone feeds.
+ */
+@Serializable
+public enum class CategoryStyle {
+    /** Automatically resolved from [FeedItem.Category.image], [FeedItem.Category.backgroundColor], and section layout. */
+    Auto,
+    /** Compact horizontal pill chip (e.g. top mood strip). */
+    Chip,
+    /** Compact rectangular tile (`Start` image or left color accent stripe). */
+    Tile,
+    /** Taller tinted browse card with rotated `Angled` artwork in the bottom-end corner. */
+    Card,
+    /** Full-bleed `Cover` poster with cover-derived gradient scrim and overlaid title. */
+    Poster,
+}
+
+/**
+ * Arrangement of [FeedCard] items inside a [FeedItem.Section].
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@JsonClassDiscriminator("#class")
+@Serializable
+public sealed interface SectionLayout {
+    /**
+     * Horizontally scrollable carousel stacking [rows] items per column (`1..4`).
+     *
+     * @property rows Number of stacked rows per horizontal column (`1` to `4`).
+     */
+    @Serializable
+    public data class Horizontal(public val rows: Int = 1) : SectionLayout {
+        init {
+            require(rows in 1..4) { "SectionLayout.Horizontal.rows must be in 1..4, got $rows" }
+        }
+    }
+
+    /** Responsive multi-column grid using each card style's natural minimum cell width. */
+    @Serializable
+    public data object Grid : SectionLayout
+
+    /** Single-column vertical stack (uses compact side-by-side layout on desktop for [MediaCardStyle.Wide]). */
+    @Serializable
+    public data object Vertical : SectionLayout
+}
+
+/**
+ * Common card contract for items that can appear both standalone in a feed page and inside
+ * [FeedItem.Section.items] ([FeedItem.Media] and [FeedItem.Category]).
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@JsonClassDiscriminator("#class")
+@Serializable
+public sealed interface FeedCard {
+    /** Unique identifier used for list diffing/keys. */
+    public val id: String
+}
+
+/**
  * Serializable building blocks for Home, Library, Search, Media, and Dynamic feeds.
  *
- * - [Section] / [toSection]: titled carousel or grid of mixed [MediaItem] cards (optional `more` [FeedRef])
- * - [TrackList] / [toTrackList]: titled shelf styled specifically for [Track]s (optional `more` [FeedRef])
- * - [Categories] & [Category]: browseable genre/mood tiles linking to [FeedRef]s (or static labels when `feed = null`)
- * - [Media] / [toFeedItem]: single [MediaItem] row (common in search and library lists)
+ * - [Section] / [toSection] / [section]: unified titled shelf of [FeedCard]s ([Media] and/or [Category])
+ *   with [SectionLayout] (`Horizontal(rows = 1..4)`, `Grid`, `Vertical`) and optional `more` [FeedRef]
+ * - [Media] / [toFeedItem]: media card (standalone or inside [Section]) with optional `style`, `kicker`,
+ *   `rank`, `tint`, and inline `tracks` / lazy `loadTracks` for carded [MediaList] views
+ * - [Category]: browseable genre/mood tile (standalone or inside [Section]) linking to [FeedRef]
  * - [Header]: section header divider
  * - [Custom]: inline declarative Material3 UI block (via [echoUi][dev.brahmkshatriya.echo.dsl.echoUi] or [renderCustomFeedItem][dev.brahmkshatriya.echo.dsl.EchoServices.renderCustomFeedItem])
  *
@@ -450,21 +533,17 @@ public fun <T : Any> List<T>.toFeedPage(
  * val page = listOf(
  *     FeedItem.Header("welcome", "Discover"),
  *     listOf(release).toSection("featured", "Featured", more = FeedRef("featured", "All Featured")),
- *     listOf(song).toTrackList("trending", "Trending Now"),
- *     FeedItem.Categories(
- *         id = "moods",
- *         title = "Moods & Genres",
- *         layout = FeedItem.Layout.Grid,
- *         categories = listOf(
- *             FeedItem.Category(
- *                 id = "chill",
- *                 title = "Chill",
- *                 image = CategoryImage.Angled("https://cdn.example.com/chill.jpg".toImageSource()),
- *                 backgroundColor = CategoryColor.Custom("#3B82F6"),
- *                 feed = FeedRef("mood:chill", "Chill"),
- *             ),
- *         ),
- *     ),
+ *     listOf(song).toSection("trending", "Trending Now", layout = SectionLayout.Horizontal(rows = 4), numbered = true),
+ *     section("moods", "Moods & Genres") {
+ *         layout = SectionLayout.Grid
+ *         category(
+ *             id = "chill",
+ *             title = "Chill",
+ *             image = CategoryImage.Angled("https://cdn.example.com/chill.jpg".toImageSource()),
+ *             backgroundColor = CardColor.Custom("#3B82F6"),
+ *             feed = FeedRef("mood:chill", "Chill"),
+ *         )
+ *     },
  *     song.toFeedItem(),
  * ).toFeedPage()
  * ```
@@ -472,7 +551,7 @@ public fun <T : Any> List<T>.toFeedPage(
  * @see FeedPage
  * @see toFeedPage
  * @see toSection
- * @see toTrackList
+ * @see section
  * @see toFeedItem
  * @see toMediaFeedPage
  * @see dev.brahmkshatriya.echo.dsl.FeedScope
@@ -484,67 +563,37 @@ public sealed interface FeedItem {
     /** Unique identifier used for list diffing/keys within a feed page. */
     public val id: String
 
-    /** Arrangement of items inside a [Section], [TrackList], or [Categories] shelf. */
-    @Serializable
-    public enum class Layout {
-        /** Horizontally scrollable carousel row. */
-        Horizontal,
-        /** Compact vertical multi-column grid. */
-        Grid,
-    }
-
     /**
-     * Titled shelf of mixed [MediaItem] cards; optional [more] opens a full page via `feeds { ... }`.
-     * See [FeedItem] and [toSection] for examples.
+     * Unified titled shelf of [FeedCard] entries ([Media] and/or [Category]); optional [more] opens
+     * a full page via `feeds { ... }`.
+     *
+     * @property style Card presentation style for media cards ([MediaCardStyle.Auto] by default).
+     * @property categoryStyle Tile presentation style for category cards ([CategoryStyle.Auto] by default).
+     * @property layout Arrangement ([SectionLayout.Horizontal], [SectionLayout.Grid], or [SectionLayout.Vertical]).
+     * @property numbered When `true`, auto-numbers items `1..N` (shown on `Row`, `Portrait`, etc.).
+     * @property items Ordered [FeedCard] entries ([Media] and/or [Category]).
      */
     @Serializable
     public data class Section(
         override val id: String,
         public val title: String,
         public val subtitle: String? = null,
-        public val layout: Layout = Layout.Horizontal,
-        public val items: List<MediaItem>,
-        public val more: FeedRef? = null,
-        public val extras: Map<String, String> = emptyMap(),
-    ) : FeedItem
-
-    /**
-     * Titled shelf styled specifically for [Track] entries; use [Section] for mixed media types.
-     * See [FeedItem] and [toTrackList] for examples.
-     */
-    @Serializable
-    public data class TrackList(
-        override val id: String,
-        public val title: String,
-        public val subtitle: String? = null,
-        public val layout: Layout = Layout.Horizontal,
-        public val tracks: List<Track>,
-        public val more: FeedRef? = null,
-        public val extras: Map<String, String> = emptyMap(),
-    ) : FeedItem
-
-    /**
-     * Shelf grouping browseable [Category] tiles (genres, moods, charts).
-     * See [FeedItem] for an example.
-     */
-    @Serializable
-    public data class Categories(
-        override val id: String,
-        public val title: String,
-        public val subtitle: String? = null,
-        public val layout: Layout = Layout.Horizontal,
-        public val categories: List<Category>,
+        public val style: MediaCardStyle = MediaCardStyle.Auto,
+        public val categoryStyle: CategoryStyle = CategoryStyle.Auto,
+        public val layout: SectionLayout = SectionLayout.Horizontal(),
+        public val numbered: Boolean = false,
+        public val items: List<FeedCard>,
         public val more: FeedRef? = null,
         public val extras: Map<String, String> = emptyMap(),
     ) : FeedItem
 
     /**
      * Single category tile opening [feed] via `feeds { ... }` when tapped (or a non-clickable label
-     * when `feed == null`). See [FeedItem] for an example.
+     * when `feed == null`). Can be placed standalone in a [FeedPage] or inside [Section.items].
      *
-     * @property image Optional thumbnail artwork and placement ([CategoryImage.Start] or [CategoryImage.Angled]).
-     * @property backgroundColor Tile background tint mode ([CategoryColor.None] by default, [CategoryColor.Auto],
-     * or [CategoryColor.Custom]).
+     * @property image Optional thumbnail artwork and placement ([CategoryImage.Start], [CategoryImage.Angled], or [CategoryImage.Cover]).
+     * @property backgroundColor Tile background tint mode ([CardColor.None] by default, [CardColor.Auto], or [CardColor.Custom]).
+     * @property style Explicit tile style override ([CategoryStyle.Auto] by default).
      */
     @Serializable
     public data class Category(
@@ -552,21 +601,37 @@ public sealed interface FeedItem {
         override val title: String,
         override val subtitle: String? = null,
         public val image: CategoryImage? = null,
-        public val backgroundColor: CategoryColor = CategoryColor.None,
+        public val backgroundColor: CardColor = CardColor.None,
+        public val style: CategoryStyle = CategoryStyle.Auto,
         public val feed: FeedRef? = null,
         override val extras: Map<String, String> = emptyMap(),
         override val actions: Set<ItemAction> = emptySet(),
-    ) : FeedItem, Actionable
+    ) : FeedItem, FeedCard, Actionable
 
     /**
-     * Standalone [MediaItem] row (common in search results and library lists).
+     * Media item entry usable both standalone in a [FeedPage] (search, library, paginated feeds)
+     * and inside [Section.items].
      *
      * [id] delegates to `item.id`; if one page mixes media types with overlapping numeric IDs,
      * prefix them (e.g., `"track:1"` vs `"album:1"`) to keep feed keys unique.
-     * See [FeedItem], [toFeedItem], and [toMediaFeedPage].
+     *
+     * @property style Card presentation style ([MediaCardStyle.Auto] inherits section style or auto-detects).
+     * @property kicker Optional eyebrow caption (e.g. `"Listen Again"`, `"Trending"`).
+     * @property rank Optional explicit rank number (overrides [Section.numbered]).
+     * @property tint Background tint mode for [MediaCardStyle.Rich] and [MediaCardStyle.Wide] cards.
+     * @property tracks Optional preloaded inline tracks for a carded [MediaList] (`Album`, `Playlist`, or `Radio`).
+     * @property loadTracks When `true` on a [MediaList], Echo lazily fetches and renders all tracks inline.
      */
     @Serializable
-    public data class Media(public val item: MediaItem) : FeedItem {
+    public data class Media(
+        public val item: MediaItem,
+        public val style: MediaCardStyle = MediaCardStyle.Auto,
+        public val kicker: String? = null,
+        public val rank: Int? = null,
+        public val tint: CardColor = CardColor.Auto,
+        public val tracks: List<Track> = emptyList(),
+        public val loadTracks: Boolean = false,
+    ) : FeedItem, FeedCard {
         override val id: String
             get() = item.id
     }
@@ -593,47 +658,47 @@ public sealed interface FeedItem {
 }
 
 /**
- * Background tint mode for a [FeedItem.Category] tile.
+ * Background tint mode for [FeedItem.Category] tiles and [MediaCardStyle.Rich] / [MediaCardStyle.Wide] cards.
  *
- * - [None]: neutral surface tile without background tinting (default).
- * - [Auto]: automatically tinted from [FeedItem.Category.image] if present, or deterministically seeded from the category.
+ * - [None]: neutral surface without cover-derived tinting.
+ * - [Auto]: automatically tinted from cover/image artwork if present, or deterministically seeded.
  * - [Custom]: tinted using an explicit `#RRGGBB` or `#AARRGGBB` [hex][Custom.hex] color string.
  */
-@Serializable(with = CategoryColorSerializer::class)
-public sealed interface CategoryColor {
-    /** Neutral surface tile without background tinting. */
-    public data object None : CategoryColor
+@Serializable(with = CardColorSerializer::class)
+public sealed interface CardColor {
+    /** Neutral surface without background tinting. */
+    public data object None : CardColor
 
-    /** Automatically derive the tile tint from the category image or a deterministic seed. */
-    public data object Auto : CategoryColor
+    /** Automatically derive tint from artwork or a deterministic seed. */
+    public data object Auto : CardColor
 
     /**
      * Explicit hex color tint.
      *
      * @property hex Color string in `#RRGGBB` or `#AARRGGBB` format.
      */
-    public data class Custom(public val hex: String) : CategoryColor
+    public data class Custom(public val hex: String) : CardColor
 }
 
-/** Wire serializer for [CategoryColor], encoding `"none"`, `"auto"`, or the raw hex string. */
-public object CategoryColorSerializer : KSerializer<CategoryColor> {
+/** Wire serializer for [CardColor], encoding `"none"`, `"auto"`, or the raw hex string. */
+public object CardColorSerializer : KSerializer<CardColor> {
     override val descriptor: SerialDescriptor =
-        PrimitiveSerialDescriptor("dev.brahmkshatriya.echo.models.CategoryColor", PrimitiveKind.STRING)
+        PrimitiveSerialDescriptor("dev.brahmkshatriya.echo.models.CardColor", PrimitiveKind.STRING)
 
-    override fun serialize(encoder: Encoder, value: CategoryColor) {
+    override fun serialize(encoder: Encoder, value: CardColor) {
         when (value) {
-            CategoryColor.None -> encoder.encodeString("none")
-            CategoryColor.Auto -> encoder.encodeString("auto")
-            is CategoryColor.Custom -> encoder.encodeString(value.hex)
+            CardColor.None -> encoder.encodeString("none")
+            CardColor.Auto -> encoder.encodeString("auto")
+            is CardColor.Custom -> encoder.encodeString(value.hex)
         }
     }
 
-    override fun deserialize(decoder: Decoder): CategoryColor {
+    override fun deserialize(decoder: Decoder): CardColor {
         val raw = decoder.decodeString().trim()
         return when {
-            raw.isEmpty() || raw.equals("none", ignoreCase = true) -> CategoryColor.None
-            raw.equals("auto", ignoreCase = true) -> CategoryColor.Auto
-            else -> CategoryColor.Custom(raw)
+            raw.isEmpty() || raw.equals("none", ignoreCase = true) -> CardColor.None
+            raw.equals("auto", ignoreCase = true) -> CardColor.Auto
+            else -> CardColor.Custom(raw)
         }
     }
 }
@@ -643,6 +708,7 @@ public object CategoryColorSerializer : KSerializer<CategoryColor> {
  *
  * - [Start]: square thumbnail placed at the inline start before the category text.
  * - [Angled]: tilted thumbnail tucked into the bottom-end corner.
+ * - [Cover]: full-bleed cover behind a cover-derived gradient scrim.
  */
 @Serializable
 public sealed interface CategoryImage {
@@ -656,6 +722,10 @@ public sealed interface CategoryImage {
     /** Tilted thumbnail tucked into the bottom-end corner. */
     @Serializable
     public data class Angled(override val source: ImageSource) : CategoryImage
+
+    /** Full-bleed cover image behind a cover-derived gradient scrim. */
+    @Serializable
+    public data class Cover(override val source: ImageSource) : CategoryImage
 }
 
 /**

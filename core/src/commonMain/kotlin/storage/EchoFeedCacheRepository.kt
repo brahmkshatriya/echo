@@ -562,10 +562,10 @@ class EchoFeedCacheRepository internal constructor(
 
 /** Returns `true` if this [FeedItem] directly displays a [MediaItem] matching [itemId]. */
 fun FeedItem.containsMediaItem(itemId: String): Boolean = when (this) {
-    is FeedItem.Media -> item.id == itemId
-    is FeedItem.Section -> items.any { it.id == itemId }
-    is FeedItem.TrackList -> tracks.any { it.id == itemId }
-    is FeedItem.Categories,
+    is FeedItem.Media -> item.id == itemId || tracks.any { it.id == itemId }
+    is FeedItem.Section -> items.any { card ->
+        card is FeedItem.Media && (card.item.id == itemId || card.tracks.any { it.id == itemId })
+    }
     is FeedItem.Category,
     is FeedItem.Header,
     is FeedItem.Custom,

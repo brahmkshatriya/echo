@@ -19,10 +19,14 @@ import dev.brahmkshatriya.echo.app.ui.components.LocalSnackbarHostState
 import dev.brahmkshatriya.echo.app.ui.components.MaterialGroupScope
 import dev.brahmkshatriya.echo.app.ui.extensions.ExtensionFeedCustomBlock
 import dev.brahmkshatriya.echo.app.ui.extensions.LocalOpenExtensionCustomScreen
+import dev.brahmkshatriya.echo.models.CategoryStyle
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedRef
-import dev.brahmkshatriya.echo.models.MediaItem
+import dev.brahmkshatriya.echo.models.MediaCardStyle
+import dev.brahmkshatriya.echo.models.SectionLayout
 import dev.brahmkshatriya.echo.models.Track
+import dev.brahmkshatriya.echo.models.categories
+import dev.brahmkshatriya.echo.models.mediaCards
 import kotlinx.coroutines.launch
 
 @Composable
@@ -54,21 +58,28 @@ internal fun <T> WeightedGridRow(
     }
 }
 
-internal fun isVideoFeedTrack(item: MediaItem, suppressVideoCards: Boolean): Boolean =
-    !suppressVideoCards &&
-        item is Track &&
-        (
-            item.type == Track.Type.Video ||
-                item.type == Track.Type.HorizontalVideo ||
-                item.type == Track.Type.Movie ||
-                item.type == Track.Type.Episode
-            )
-
 internal fun isPureNonTrackMediaRun(items: List<FeedItem>, startIndex: Int, endExclusive: Int): Boolean {
     for (i in startIndex until endExclusive) {
         if ((items[i] as FeedItem.Media).item is Track) return false
     }
     return true
+}
+
+internal fun computeWideTrackRowColumns(
+    cards: List<FeedItem.Media>,
+): WideTrackRowColumns? {
+    var hasAlbum = false
+    var hasPlays = false
+    var hasDuration = false
+    for ((item) in cards) {
+        val track = item as? Track ?: continue
+        if (!track.album?.title.isNullOrBlank()) hasAlbum = true
+        if ((track.plays ?: 0L) > 0L) hasPlays = true
+        if ((track.durationMs ?: 0L) > 0L) hasDuration = true
+        if (hasAlbum && hasPlays && hasDuration) break
+    }
+    val cols = WideTrackRowColumns(showAlbum = hasAlbum, showPlays = hasPlays, showDuration = hasDuration)
+    return cols.takeIf { it.hasAny }
 }
 
 internal fun computeWideTrackRowColumns(
@@ -90,43 +101,104 @@ internal fun computeWideTrackRowColumns(
     return cols.takeIf { it.hasAny }
 }
 
-internal fun MaterialGroupScope.emitMediaGridRun(
+internal fun MaterialGroupScope.emitMediaStyleGridRun(
     keyPrefix: String,
-    items: List<FeedItem>,
-    startIndex: Int,
-    endExclusive: Int,
+    cards: List<FeedItem.Media>,
+    startFlatIndex: Int,
+    style: MediaCardStyle,
     columns: Int,
-    isVideo: Boolean,
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
+    numbered: Boolean,
     trackQueueForRows: List<Track>?,
     trackIndexByItemIndex: IntArray?,
+    queueTitle: String?,
+    shelfMore: FeedRef?,
     suppressTopPadding: Boolean,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
+    subtitleContext: LocalTransformSubtitleContext? = null,
 ) {
-    val gap = if (isVideo) WideVideoGridGap else WideMediaGridGap
-    val horizontalPad = if (isVideo) 12.dp else 8.dp
-    val contentType = if (isVideo) "media-video-grid-row-$columns" else "media-card-grid-row-$columns"
-    var rowStart = startIndex
-    while (rowStart < endExclusive) {
-        val rowStartOffset = rowStart
-        val rowEnd = minOf(rowStart + columns, endExclusive)
-        val rowItems = List(rowEnd - rowStart) { offset ->
-            items[rowStart + offset] as FeedItem.Media
+    val safeCols = columns.coerceAtLeast(1)
+    if (safeCols == 1 && style == MediaCardStyle.Wide) {
+        cards.forEachIndexed { localIdx, card ->
+            val flatIdx = startFlatIndex + localIdx
+            val mediaItem = card.item
+            val rowKey = animation.keys.next("$keyPrefix:single:Wide:${card.id}")
+            animatedFeedCard(
+                key = rowKey,
+                contentType = "media-single-Wide",
+                layout = layout,
+                animation = animation,
+            ) {
+                val isPlaying = isItemCurrentlyPlaying(session, extensionId, mediaItem)
+                val queueIdx = when {
+                    mediaItem !is Track || trackQueueForRows == null -> null
+                    trackIndexByItemIndex != null -> trackIndexByItemIndex.getOrNull(flatIdx)?.takeIf { it >= 0 }
+                    else -> localIdx
+                }
+                val number = card.rank ?: if (numbered) localIdx + 1 else null
+                val onClick = {
+                    actions.clickItem(
+                        item = mediaItem,
+                        queueTracks = trackQueueForRows,
+                        trackIndex = queueIdx,
+                        queueTitle = queueTitle,
+                        shelfMore = shelfMore,
+                    )
+                }
+                val onMore = { actions.onItemMore(mediaItem) }
+                WideMediaCard(
+                    card = card,
+                    extensionPackageId = extensionPackageId,
+                    isPlaying = isPlaying,
+                    actions = actions,
+                    number = number,
+                    compact = false,
+                    horizontalLayout = false,
+                    subtitleContext = subtitleContext,
+                    onClick = onClick,
+                    onMoreClick = onMore,
+                )
+            }
         }
-        val firstRow = rowStart == startIndex
-        val lastRow = rowEnd >= endExclusive
+        return
+    }
+
+    val gap = when (style) {
+        MediaCardStyle.Tile -> TileGridGap
+        MediaCardStyle.Wide -> 4.dp
+        MediaCardStyle.Rich -> WideVideoGridGap
+        MediaCardStyle.Row -> SectionGridGap
+        else -> WideMediaGridGap
+    }
+    val horizontalPad = when (style) {
+        MediaCardStyle.Rich, MediaCardStyle.Tile, MediaCardStyle.Portrait -> 12.dp
+        else -> 8.dp
+    }
+    val contentType = "media-grid-${style.name}-$safeCols"
+    var rowStart = 0
+    while (rowStart < cards.size) {
+        val rowEnd = minOf(rowStart + safeCols, cards.size)
+        val rowCards = cards.subList(rowStart, rowEnd)
+        val firstRow = rowStart == 0
+        val lastRow = rowEnd >= cards.size
         val rowTopPad = when {
             firstRow && suppressTopPadding -> 0.dp
             firstRow -> 8.dp
+            style == MediaCardStyle.Rich -> 6.dp
             else -> 4.dp
         }
-        val rowBottomPad = if (lastRow) 8.dp else 4.dp
+        val rowBottomPad = when {
+            lastRow -> 12.dp
+            style == MediaCardStyle.Rich -> 6.dp
+            else -> 4.dp
+        }
+        val baseRowOffset = rowStart
         val rowKey = animation.keys.next(
-            "$keyPrefix:grid:${if (isVideo) "vid" else "med"}:${rowItems.first().id}:$columns",
+            "$keyPrefix:grid:${style.name}:${rowCards.first().id}:$safeCols",
         )
         animatedFeedCard(
             key = rowKey,
@@ -134,144 +206,192 @@ internal fun MaterialGroupScope.emitMediaGridRun(
             layout = layout,
             animation = animation,
         ) {
-            FeedMediaGridRow(
-                rowItems = rowItems,
-                rowStartIndex = rowStartOffset,
-                columns = columns,
-                isVideo = isVideo,
-                gap = gap,
-                horizontalPadding = horizontalPad,
-                topPadding = rowTopPad,
-                bottomPadding = rowBottomPad,
-                trackQueueForRows = trackQueueForRows,
-                trackIndexByItemIndex = trackIndexByItemIndex,
-                extensionId = extensionId,
-                extensionPackageId = extensionPackageId,
-                session = session,
-                actions = actions,
-            )
+            WeightedGridRow(
+                rowItems = rowCards,
+                columns = safeCols,
+                horizontalGap = gap,
+                contentPadding = PaddingValues(
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = rowTopPad,
+                    bottom = rowBottomPad,
+                ),
+                verticalAlignment = if (style == MediaCardStyle.Row) Alignment.CenterVertically else Alignment.Top,
+            ) { colIdx, card ->
+                val localIdx = baseRowOffset + colIdx
+                val flatIdx = startFlatIndex + localIdx
+                val mediaItem = card.item
+                val isPlaying = isItemCurrentlyPlaying(session, extensionId, mediaItem)
+                val queueIdx = when {
+                    mediaItem !is Track || trackQueueForRows == null -> null
+                    trackIndexByItemIndex != null -> trackIndexByItemIndex.getOrNull(flatIdx)?.takeIf { it >= 0 }
+                    else -> localIdx
+                }
+                val number = card.rank ?: if (numbered) localIdx + 1 else null
+                val onClick = {
+                    actions.clickItem(
+                        item = mediaItem,
+                        queueTracks = trackQueueForRows,
+                        trackIndex = queueIdx,
+                        queueTitle = queueTitle,
+                        shelfMore = shelfMore,
+                    )
+                }
+                val onMore = { actions.onItemMore(mediaItem) }
+                RenderMediaGridCell(
+                    card = card,
+                    style = style,
+                    safeCols = safeCols,
+                    number = number,
+                    numbered = numbered,
+                    isPlaying = isPlaying,
+                    extensionId = extensionId,
+                    extensionPackageId = extensionPackageId,
+                    session = session,
+                    actions = actions,
+                    subtitleContext = subtitleContext,
+                    onClick = onClick,
+                    onMore = onMore,
+                )
+            }
         }
         rowStart = rowEnd
     }
 }
 
 @Composable
-private fun FeedMediaGridRow(
-    rowItems: List<FeedItem.Media>,
-    rowStartIndex: Int,
-    columns: Int,
-    isVideo: Boolean,
-    gap: Dp,
-    horizontalPadding: Dp,
-    topPadding: Dp,
-    bottomPadding: Dp,
-    trackQueueForRows: List<Track>?,
-    trackIndexByItemIndex: IntArray?,
+private fun RenderMediaGridCell(
+    card: FeedItem.Media,
+    style: MediaCardStyle,
+    safeCols: Int,
+    number: Int?,
+    numbered: Boolean,
+    isPlaying: Boolean,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
+    subtitleContext: LocalTransformSubtitleContext?,
+    onClick: () -> Unit,
+    onMore: () -> Unit,
 ) {
-    WeightedGridRow(
-        rowItems = rowItems,
-        columns = columns,
-        horizontalGap = gap,
-        contentPadding = PaddingValues(
-            start = horizontalPadding,
-            end = horizontalPadding,
-            top = topPadding,
-            bottom = bottomPadding,
-        ),
-        verticalAlignment = Alignment.Top,
-    ) { colIdx, feedMedia ->
-        val mediaItem = feedMedia.item
-        val isPlaying = isItemCurrentlyPlaying(session, extensionId, mediaItem)
-        val queueIdx = if (mediaItem is Track) {
-            trackIndexByItemIndex?.getOrNull(rowStartIndex + colIdx)?.takeIf { it >= 0 }
-        } else {
-            null
-        }
-        if (isVideo && mediaItem is Track) {
-            VideoItemCard(
-                track = mediaItem,
-                extensionPackageId = extensionPackageId,
-                isPlaying = isPlaying,
-                inGrid = true,
-                onClick = { actions.clickItem(mediaItem, trackQueueForRows, queueIdx) },
-                onMoreClick = { actions.onItemMore(mediaItem) },
-            )
-        } else {
-            MediaFeedGridCard(
-                item = mediaItem,
-                extensionPackageId = extensionPackageId,
-                isPlaying = isPlaying,
-                onClick = { actions.clickItem(mediaItem, trackQueueForRows, queueIdx) },
-                onMoreClick = { actions.onItemMore(mediaItem) },
-            )
-        }
+    val mediaItem = card.item
+    when (style) {
+        MediaCardStyle.Row -> MediaGridTile(
+            item = mediaItem,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            number = number,
+            onClick = onClick,
+            onLongClick = onMore,
+        )
+        MediaCardStyle.Tile -> MediaTileCard(
+            card = card,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            number = number,
+            onClick = { if (mediaItem is Track) onClick() else actions.onInlinePlay(mediaItem) },
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Portrait -> MediaPortraitCard(
+            card = card,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            number = number,
+            onClick = onClick,
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Wide -> WideMediaCard(
+            card = card,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            actions = actions,
+            number = number,
+            compact = safeCols >= 2,
+            horizontalLayout = false,
+            subtitleContext = subtitleContext,
+            onClick = onClick,
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Rich -> RichMediaCard(
+            card = card,
+            extensionId = extensionId,
+            extensionPackageId = extensionPackageId,
+            session = session,
+            isPlaying = isPlaying,
+            actions = actions,
+            number = number,
+            numberedTracks = numbered,
+            onClick = onClick,
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Square, MediaCardStyle.Auto -> MediaFeedGridCard(
+            item = mediaItem,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            subtitleContext = subtitleContext,
+            onClick = onClick,
+            onMoreClick = onMore,
+        )
     }
 }
 
 internal fun MaterialGroupScope.emitCategoryGridRun(
     keyPrefix: String,
-    items: List<FeedItem>,
-    startIndex: Int,
-    endExclusive: Int,
+    categories: List<FeedItem.Category>,
+    sectionCategoryStyle: CategoryStyle,
+    sectionLayout: SectionLayout,
     columns: Int,
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
     suppressTopPadding: Boolean,
+    atFeedStart: Boolean = false,
     extensionPackageId: String?,
     actions: FeedActions,
 ) {
-    var rowStart = startIndex
-    while (rowStart < endExclusive) {
-        val rowEnd = minOf(rowStart + columns, endExclusive)
-        val rowItems = List(rowEnd - rowStart) { offset ->
-            items[rowStart + offset] as FeedItem.Category
+    val safeCols = columns.coerceAtLeast(1)
+    var rowStart = 0
+    while (rowStart < categories.size) {
+        val rowEnd = minOf(rowStart + safeCols, categories.size)
+        val rowItems = categories.subList(rowStart, rowEnd)
+        val firstRow = rowStart == 0
+        val lastRow = rowEnd >= categories.size
+        val rowTopPad = when {
+            firstRow && suppressTopPadding -> 0.dp
+            firstRow && atFeedStart -> 12.dp
+            else -> 4.dp
         }
-        val firstRow = rowStart == startIndex
-        val rowTopPad = if (firstRow && suppressTopPadding) 0.dp else 4.dp
-        val rowKey = animation.keys.next("$keyPrefix:cat-grid:${rowItems.first().id}:$columns")
+        val rowBottomPad = if (lastRow) 8.dp else 4.dp
+        val rowKey = animation.keys.next("$keyPrefix:cat-grid:${rowItems.first().id}:$safeCols")
         animatedFeedCard(
             key = rowKey,
-            contentType = "category-grid-row-$columns",
+            contentType = "category-grid-row-$safeCols",
             layout = layout,
             animation = animation,
         ) {
-            FeedCategoryGridRow(
+            WeightedGridRow(
                 rowItems = rowItems,
-                columns = columns,
-                topPadding = rowTopPad,
-                extensionPackageId = extensionPackageId,
-                actions = actions,
-            )
+                columns = safeCols,
+                horizontalGap = WideMediaGridGap,
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = rowTopPad,
+                    bottom = rowBottomPad,
+                ),
+            ) { _, cat ->
+                val catStyle = resolveCategoryStyle(cat, sectionCategoryStyle, sectionLayout)
+                CategoryCard(
+                    category = cat,
+                    style = catStyle,
+                    extensionPackageId = extensionPackageId,
+                    onClick = { actions.openCategory(cat) },
+                    onLongClick = { actions.onCategoryMore(cat) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         rowStart = rowEnd
-    }
-}
-
-@Composable
-private fun FeedCategoryGridRow(
-    rowItems: List<FeedItem.Category>,
-    columns: Int,
-    topPadding: Dp,
-    extensionPackageId: String?,
-    actions: FeedActions,
-) {
-    WeightedGridRow(
-        rowItems = rowItems,
-        columns = columns,
-        horizontalGap = WideMediaGridGap,
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topPadding, bottom = 4.dp),
-    ) { _, cat ->
-        CategoryCard(
-            category = cat,
-            extensionPackageId = extensionPackageId,
-            onClick = { actions.openCategory(cat) },
-            onLongClick = { actions.onCategoryMore(cat) },
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }
 
@@ -286,12 +406,14 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
     numberedMediaRows: Boolean,
     suppressVideoCards: Boolean,
     suppressTopPadding: Boolean,
+    atFeedStart: Boolean = false,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
     wideTrackColumns: WideTrackRowColumns? = null,
     onRefreshFeed: (() -> Unit)? = null,
+    subtitleContext: LocalTransformSubtitleContext? = null,
 ) {
     when (feedItem) {
         is FeedItem.Media -> animatedFeedCard(
@@ -300,18 +422,26 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
             layout = layout,
             animation = animation,
         ) {
-            RenderSingleMediaFeedItem(
-                item = feedItem.item,
+            val resolvedStyle = resolveStandaloneMediaStyle(
+                card = feedItem,
+                isPureNonTrackRun = false,
+                suppressVideoCards = suppressVideoCards,
+                numberedMediaRows = numberedMediaRows,
+            )
+            RenderSingleMediaCard(
+                card = feedItem,
+                style = resolvedStyle,
                 index = index,
                 trackQueueForRows = trackQueueForRows,
                 trackIndex = trackIndexByItemIndex?.getOrNull(index)?.takeIf { it >= 0 },
                 numberedMediaRows = numberedMediaRows,
-                suppressVideoCards = suppressVideoCards,
                 wideTrackColumns = wideTrackColumns,
+                isWideDesktopWidth = layout.isWideDesktopWidth,
                 extensionId = extensionId,
                 extensionPackageId = extensionPackageId,
                 session = session,
                 actions = actions,
+                subtitleContext = subtitleContext,
             )
         }
         is FeedItem.Header -> animatedFeedCard(
@@ -332,6 +462,7 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
             layout = layout,
             animation = animation,
             suppressTopPadding = suppressTopPadding,
+            atFeedStart = atFeedStart,
             extensionPackageId = extensionPackageId,
             actions = actions,
         )
@@ -341,29 +472,10 @@ internal fun MaterialGroupScope.emitSingleFeedCard(
             layout = layout,
             animation = animation,
             suppressTopPadding = suppressTopPadding,
+            atFeedStart = atFeedStart,
             extensionId = extensionId,
             extensionPackageId = extensionPackageId,
             session = session,
-            actions = actions,
-        )
-        is FeedItem.TrackList -> emitTrackListFeedCards(
-            keyPrefix = keyPrefix,
-            shelf = feedItem,
-            layout = layout,
-            animation = animation,
-            suppressTopPadding = suppressTopPadding,
-            extensionId = extensionId,
-            extensionPackageId = extensionPackageId,
-            session = session,
-            actions = actions,
-        )
-        is FeedItem.Categories -> emitCategoriesFeedCards(
-            keyPrefix = keyPrefix,
-            shelf = feedItem,
-            layout = layout,
-            animation = animation,
-            suppressTopPadding = suppressTopPadding,
-            extensionPackageId = extensionPackageId,
             actions = actions,
         )
         is FeedItem.Custom -> emitCustomFeedCard(
@@ -445,6 +557,7 @@ private fun MaterialGroupScope.emitCategoryFeedCard(
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
     suppressTopPadding: Boolean,
+    atFeedStart: Boolean,
     extensionPackageId: String?,
     actions: FeedActions,
 ) {
@@ -469,8 +582,10 @@ private fun MaterialGroupScope.emitCategoryFeedCard(
         layout = layout,
         animation = animation,
     ) {
+        val catStyle = resolveCategoryStyle(category, CategoryStyle.Auto, SectionLayout.Vertical)
         CategoryCard(
             category = category,
+            style = catStyle,
             extensionPackageId = extensionPackageId,
             onClick = { actions.openCategory(category) },
             onLongClick = { actions.onCategoryMore(category) },
@@ -479,7 +594,11 @@ private fun MaterialGroupScope.emitCategoryFeedCard(
                 .padding(
                     start = 12.dp,
                     end = 12.dp,
-                    top = if (suppressTopPadding) 0.dp else 4.dp,
+                    top = when {
+                        suppressTopPadding -> 0.dp
+                        atFeedStart -> 12.dp
+                        else -> 4.dp
+                    },
                     bottom = 4.dp,
                 ),
         )
@@ -492,13 +611,25 @@ private fun MaterialGroupScope.emitSectionFeedCards(
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
     suppressTopPadding: Boolean,
+    atFeedStart: Boolean,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
 ) {
-    val hasHeader = section.title.isNotBlank() || !section.subtitle.isNullOrBlank() || section.more != null
+    val mediaCards = section.mediaCards()
+    val categoryCards = section.categories()
+    val pureTracks = section.pureTracksOrNull()
+    val resolvedMediaStyle = resolveSectionMediaStyle(section, mediaCards)
+    val showShuffle = pureTracks != null &&
+        pureTracks.isNotEmpty() &&
+        (resolvedMediaStyle == MediaCardStyle.Row || section.numbered)
+    val hasHeader = section.title.isNotBlank() ||
+        !section.subtitle.isNullOrBlank() ||
+        section.more != null ||
+        showShuffle
     if (!hasHeader && section.items.isEmpty()) return
+
     val headerTopPadding = if (suppressTopPadding) 0.dp else 12.dp
     val onMoreClick = section.more?.let { ref ->
         { actions.openFeed(ref, section.title, section.subtitle) }
@@ -506,88 +637,181 @@ private fun MaterialGroupScope.emitSectionFeedCards(
     val onMoreLongClick = section.more?.let { ref ->
         { actions.onFeedMore(ref, section.title, section.subtitle) }
     }
+    val onShuffleClick = if (showShuffle) {
+        { actions.playTracks(pureTracks, 0, section.title, shuffle = true, shelfMore = section.more) }
+    } else {
+        null
+    }
 
-    if (section.layout == FeedItem.Layout.Horizontal || section.items.isEmpty()) {
-        animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:sec:${section.id}"),
-            contentType = "section-horizontal",
-            layout = layout,
-            animation = animation,
-        ) {
+    when (val secLayout = section.layout) {
+        is SectionLayout.Horizontal -> {
+            animatedFeedCard(
+                key = animation.keys.next("$keyPrefix:sec:${section.id}"),
+                contentType = "section-horizontal-${resolvedMediaStyle.name}-${secLayout.rows}",
+                layout = layout,
+                animation = animation,
+            ) {
+                if (hasHeader) {
+                    ShelfHeaderRow(
+                        title = section.title,
+                        subtitle = section.subtitle,
+                        onShuffle = onShuffleClick,
+                        onMore = onMoreClick,
+                        onMoreLongClick = onMoreLongClick,
+                        topPadding = headerTopPadding,
+                    )
+                }
+                if (categoryCards.isNotEmpty()) {
+                    SectionCategoriesHorizontalCarousel(
+                        section = section,
+                        categories = categoryCards,
+                        rows = secLayout.rows,
+                        extensionPackageId = extensionPackageId,
+                        actions = actions,
+                        topPadding = if (hasHeader) 4.dp else 12.dp,
+                    )
+                }
+                if (mediaCards.isNotEmpty()) {
+                    SectionMediaHorizontalCarousel(
+                        section = section,
+                        mediaCards = mediaCards,
+                        resolvedStyle = resolvedMediaStyle,
+                        rows = secLayout.rows,
+                        queueTracks = pureTracks,
+                        extensionId = extensionId,
+                        extensionPackageId = extensionPackageId,
+                        session = session,
+                        actions = actions,
+                        topPadding = if (hasHeader) 4.dp else 12.dp,
+                    )
+                }
+            }
+        }
+        SectionLayout.Grid -> {
             if (hasHeader) {
-                ShelfHeaderRow(
-                    title = section.title,
-                    subtitle = section.subtitle,
-                    onMore = onMoreClick,
-                    onMoreLongClick = onMoreLongClick,
-                    topPadding = headerTopPadding,
+                animatedFeedCard(
+                    key = animation.keys.next("$keyPrefix:sec-hdr:${section.id}"),
+                    contentType = "section-header",
+                    layout = layout,
+                    animation = animation,
+                ) {
+                    ShelfHeaderRow(
+                        title = section.title,
+                        subtitle = section.subtitle,
+                        onShuffle = onShuffleClick,
+                        onMore = onMoreClick,
+                        onMoreLongClick = onMoreLongClick,
+                        topPadding = headerTopPadding,
+                    )
+                }
+            }
+            if (categoryCards.isNotEmpty()) {
+                val firstCatStyle = resolveCategoryStyle(categoryCards.first(), section.categoryStyle, secLayout)
+                val wideRun = isWideCategoryRun(categoryCards, firstCatStyle)
+                emitCategoryGridRun(
+                    keyPrefix = "$keyPrefix:sec:${section.id}",
+                    categories = categoryCards,
+                    sectionCategoryStyle = section.categoryStyle,
+                    sectionLayout = secLayout,
+                    columns = layout.categoryGridColumnsFor(firstCatStyle, wide = wideRun),
+                    layout = layout,
+                    animation = animation,
+                    suppressTopPadding = !hasHeader && suppressTopPadding,
+                    atFeedStart = !hasHeader && atFeedStart,
+                    extensionPackageId = extensionPackageId,
+                    actions = actions,
                 )
             }
-            if (section.items.isNotEmpty()) {
-                SectionHorizontalCarousel(
-                    section = section,
+            if (mediaCards.isNotEmpty()) {
+                emitMediaStyleGridRun(
+                    keyPrefix = "$keyPrefix:sec:${section.id}",
+                    cards = mediaCards,
+                    startFlatIndex = 0,
+                    style = resolvedMediaStyle,
+                    columns = layout.gridColumnsFor(resolvedMediaStyle),
+                    layout = layout,
+                    animation = animation,
+                    numbered = section.numbered,
+                    trackQueueForRows = pureTracks,
+                    trackIndexByItemIndex = null,
+                    queueTitle = section.title,
+                    shelfMore = section.more,
+                    suppressTopPadding = !hasHeader && suppressTopPadding,
                     extensionId = extensionId,
                     extensionPackageId = extensionPackageId,
                     session = session,
                     actions = actions,
-                    topPadding = if (hasHeader) 2.dp else 8.dp,
                 )
             }
         }
-        return
-    }
-
-    if (hasHeader) {
-        animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:sec-hdr:${section.id}"),
-            contentType = "section-header",
-            layout = layout,
-            animation = animation,
-        ) {
-            ShelfHeaderRow(
-                title = section.title,
-                subtitle = section.subtitle,
-                onMore = onMoreClick,
-                onMoreLongClick = onMoreLongClick,
-                topPadding = headerTopPadding,
-            )
+        SectionLayout.Vertical -> {
+            if (hasHeader) {
+                animatedFeedCard(
+                    key = animation.keys.next("$keyPrefix:sec-hdr:${section.id}"),
+                    contentType = "section-header",
+                    layout = layout,
+                    animation = animation,
+                ) {
+                    ShelfHeaderRow(
+                        title = section.title,
+                        subtitle = section.subtitle,
+                        onShuffle = onShuffleClick,
+                        onMore = onMoreClick,
+                        onMoreLongClick = onMoreLongClick,
+                        topPadding = headerTopPadding,
+                    )
+                }
+            }
+            if (categoryCards.isNotEmpty()) {
+                val firstCatStyle = resolveCategoryStyle(categoryCards.first(), section.categoryStyle, secLayout)
+                val wideRun = isWideCategoryRun(categoryCards, firstCatStyle)
+                val catCols = if (layout.isWideDesktopWidth) {
+                    layout.categoryGridColumnsFor(firstCatStyle, wide = wideRun)
+                } else {
+                    1
+                }
+                emitCategoryGridRun(
+                    keyPrefix = "$keyPrefix:sec:${section.id}",
+                    categories = categoryCards,
+                    sectionCategoryStyle = section.categoryStyle,
+                    sectionLayout = secLayout,
+                    columns = catCols,
+                    layout = layout,
+                    animation = animation,
+                    suppressTopPadding = !hasHeader && suppressTopPadding,
+                    atFeedStart = !hasHeader && atFeedStart,
+                    extensionPackageId = extensionPackageId,
+                    actions = actions,
+                )
+            }
+            if (mediaCards.isNotEmpty()) {
+                emitSectionVerticalMediaCards(
+                    keyPrefix = keyPrefix,
+                    section = section,
+                    mediaCards = mediaCards,
+                    resolvedMediaStyle = resolvedMediaStyle,
+                    pureTracks = pureTracks,
+                    hasHeader = hasHeader,
+                    layout = layout,
+                    animation = animation,
+                    suppressTopPadding = suppressTopPadding,
+                    extensionId = extensionId,
+                    extensionPackageId = extensionPackageId,
+                    session = session,
+                    actions = actions,
+                )
+            }
         }
-    }
-    val columns = layout.sectionGridColumns.coerceAtLeast(1)
-    var rowStart = 0
-    while (rowStart < section.items.size) {
-        val rowEnd = minOf(rowStart + columns, section.items.size)
-        val rowItems = section.items.subList(rowStart, rowEnd)
-        val isFirstRow = rowStart == 0
-        val isLastRow = rowEnd >= section.items.size
-        animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:sec-grid:${section.id}:${rowItems.first().id}:$columns"),
-            contentType = "section-grid-row-$columns",
-            layout = layout,
-            animation = animation,
-        ) {
-            ShelfCompactGridRow(
-                rowItems = rowItems,
-                columns = columns,
-                startNumber = null,
-                topPadding = if (isFirstRow && !hasHeader && suppressTopPadding) 0.dp else if (isFirstRow) 4.dp else 3.dp,
-                bottomPadding = if (isLastRow) 8.dp else 3.dp,
-                queueTracks = null,
-                queueTitle = section.title,
-                shelfMore = section.more,
-                extensionId = extensionId,
-                extensionPackageId = extensionPackageId,
-                session = session,
-                actions = actions,
-            )
-        }
-        rowStart = rowEnd
     }
 }
 
-private fun MaterialGroupScope.emitTrackListFeedCards(
+private fun MaterialGroupScope.emitSectionVerticalMediaCards(
     keyPrefix: String,
-    shelf: FeedItem.TrackList,
+    section: FeedItem.Section,
+    mediaCards: List<FeedItem.Media>,
+    resolvedMediaStyle: MediaCardStyle,
+    pureTracks: List<Track>?,
+    hasHeader: Boolean,
     layout: FeedListLayoutContext,
     animation: FeedCardAnimationContext,
     suppressTopPadding: Boolean,
@@ -596,295 +820,226 @@ private fun MaterialGroupScope.emitTrackListFeedCards(
     session: PlayerSession,
     actions: FeedActions,
 ) {
-    val hasHeader = shelf.title.isNotBlank() || !shelf.subtitle.isNullOrBlank() || shelf.tracks.isNotEmpty() || shelf.more != null
-    if (!hasHeader && shelf.tracks.isEmpty()) return
-    val headerTopPadding = if (suppressTopPadding) 0.dp else 12.dp
-
-    if (shelf.layout == FeedItem.Layout.Horizontal || shelf.tracks.isEmpty()) {
-        animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:tl:${shelf.id}"),
-            contentType = "tracklist-horizontal",
+    // Prevent Square / Tile / Portrait from ever stretching into giant desktop billboards in Vertical
+    val isPosterOnly = resolvedMediaStyle == MediaCardStyle.Square ||
+        resolvedMediaStyle == MediaCardStyle.Tile ||
+        resolvedMediaStyle == MediaCardStyle.Portrait
+    if (isPosterOnly) {
+        emitMediaStyleGridRun(
+            keyPrefix = "$keyPrefix:sec:${section.id}",
+            cards = mediaCards,
+            startFlatIndex = 0,
+            style = resolvedMediaStyle,
+            columns = layout.gridColumnsFor(resolvedMediaStyle),
             layout = layout,
             animation = animation,
-        ) {
-            if (hasHeader) {
-                TrackListShelfHeader(
-                    shelf = shelf,
-                    actions = actions,
-                    topPadding = headerTopPadding,
-                )
-            }
-            if (shelf.tracks.isNotEmpty()) {
-                ThreeTracksHorizontalCarousel(
-                    shelf = shelf,
-                    extensionId = extensionId,
-                    extensionPackageId = extensionPackageId,
-                    session = session,
-                    actions = actions,
-                    topPadding = if (hasHeader) 0.dp else 4.dp,
-                )
-            }
-        }
+            numbered = section.numbered,
+            trackQueueForRows = pureTracks,
+            trackIndexByItemIndex = null,
+            queueTitle = section.title,
+            shelfMore = section.more,
+            suppressTopPadding = !hasHeader && suppressTopPadding,
+            extensionId = extensionId,
+            extensionPackageId = extensionPackageId,
+            session = session,
+            actions = actions,
+        )
         return
     }
-
-    if (hasHeader) {
+    val wideColumns = if (resolvedMediaStyle == MediaCardStyle.Row && layout.useWideTrackTable) {
+        computeWideTrackRowColumns(mediaCards)
+    } else {
+        null
+    }
+    mediaCards.forEachIndexed { idx, card ->
+        val cardStyle = resolveSectionCardStyle(card, resolvedMediaStyle)
+        val topPad = when (idx) {
+            0 if !hasHeader && suppressTopPadding -> 0.dp
+            0 if hasHeader -> 4.dp
+            else -> 6.dp
+        }
+        val bottomPad = if (idx == mediaCards.lastIndex) 12.dp else 6.dp
         animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:tl-hdr:${shelf.id}"),
-            contentType = "tracklist-header",
+            key = animation.keys.next("$keyPrefix:sec:${section.id}:${card.id}"),
+            contentType = "section-v-${cardStyle.name}",
             layout = layout,
             animation = animation,
         ) {
-            TrackListShelfHeader(
-                shelf = shelf,
-                actions = actions,
-                topPadding = headerTopPadding,
-            )
-        }
-    }
-    val columns = layout.trackListGridColumns
-    if (columns >= 2) {
-        var rowStart = 0
-        while (rowStart < shelf.tracks.size) {
-            val rowEnd = minOf(rowStart + columns, shelf.tracks.size)
-            val rowItems = shelf.tracks.subList(rowStart, rowEnd)
-            val isFirstRow = rowStart == 0
-            val isLastRow = rowEnd >= shelf.tracks.size
-            val rowNumberStart = rowStart + 1
-            animatedFeedCard(
-                key = animation.keys.next("$keyPrefix:tl-grid:${shelf.id}:${rowItems.first().id}:$columns"),
-                contentType = "tracklist-grid-row-$columns",
-                layout = layout,
-                animation = animation,
-            ) {
-                ShelfCompactGridRow(
-                    rowItems = rowItems,
-                    columns = columns,
-                    startNumber = rowNumberStart,
-                    topPadding = if (isFirstRow && !hasHeader && suppressTopPadding) 0.dp else if (isFirstRow) 4.dp else 3.dp,
-                    bottomPadding = if (isLastRow) 8.dp else 3.dp,
-                    queueTracks = shelf.tracks,
-                    queueTitle = shelf.title,
-                    shelfMore = shelf.more,
-                    extensionId = extensionId,
-                    extensionPackageId = extensionPackageId,
-                    session = session,
-                    actions = actions,
-                )
-            }
-            rowStart = rowEnd
-        }
-        return
-    }
-    shelf.tracks.forEachIndexed { trackIdx, track ->
-        animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:tl:${shelf.id}:${track.id}"),
-            contentType = "tracklist-row",
-            layout = layout,
-            animation = animation,
-        ) {
-            MediaRowItem(
-                item = track,
+            RenderSectionVerticalCard(
+                section = section,
+                card = card,
+                cardStyle = cardStyle,
+                idx = idx,
+                pureTracks = pureTracks,
+                wideColumns = wideColumns,
+                isWideDesktopWidth = layout.isWideDesktopWidth,
+                extensionId = extensionId,
                 extensionPackageId = extensionPackageId,
-                isPlaying = isItemCurrentlyPlaying(session, extensionId, track),
-                number = trackIdx + 1,
-                onClick = { actions.clickItem(track, shelf.tracks, trackIdx, shelf.title, shelf.more) },
-                onMoreClick = { actions.onItemMore(track) },
+                session = session,
+                actions = actions,
+                richCardPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topPad, bottom = bottomPad),
             )
         }
     }
 }
 
 @Composable
-private fun ShelfCompactGridRow(
-    rowItems: List<MediaItem>,
-    columns: Int,
-    startNumber: Int?,
-    topPadding: Dp,
-    bottomPadding: Dp,
-    queueTracks: List<Track>?,
-    queueTitle: String,
-    shelfMore: FeedRef?,
+private fun RenderSectionVerticalCard(
+    section: FeedItem.Section,
+    card: FeedItem.Media,
+    cardStyle: MediaCardStyle,
+    idx: Int,
+    pureTracks: List<Track>?,
+    wideColumns: WideTrackRowColumns?,
+    isWideDesktopWidth: Boolean,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
+    richCardPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
 ) {
-    WeightedGridRow(
-        rowItems = rowItems,
-        columns = columns,
-        horizontalGap = SectionGridGap,
-        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topPadding, bottom = bottomPadding),
-        verticalAlignment = Alignment.CenterVertically,
-    ) { i, item ->
-        val number = startNumber?.plus(i)
-        val trackIdx = if (item is Track && queueTracks != null && startNumber != null) {
-            (startNumber - 1) + i
-        } else {
-            null
-        }
-        MediaGridTile(
-            item = item,
+    val number = card.rank ?: if (section.numbered) idx + 1 else null
+    val trackIdx = if (card.item is Track && pureTracks != null) idx else null
+    val playing = isItemCurrentlyPlaying(session, extensionId, card.item)
+    val onClick = {
+        actions.clickItem(
+            item = card.item,
+            queueTracks = pureTracks,
+            trackIndex = trackIdx,
+            queueTitle = section.title,
+            shelfMore = section.more,
+        )
+    }
+    val onMore = { actions.onItemMore(card.item) }
+    when (cardStyle) {
+        MediaCardStyle.Wide -> WideMediaCard(
+            card = card,
             extensionPackageId = extensionPackageId,
-            isPlaying = isItemCurrentlyPlaying(session, extensionId, item),
+            isPlaying = playing,
+            actions = actions,
             number = number,
-            onClick = { actions.clickItem(item, queueTracks, trackIdx, queueTitle, shelfMore) },
-            onLongClick = { actions.onItemMore(item) },
+            horizontalLayout = isWideDesktopWidth,
+            onClick = onClick,
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Rich -> RichMediaCard(
+            card = card,
+            extensionId = extensionId,
+            extensionPackageId = extensionPackageId,
+            session = session,
+            isPlaying = playing,
+            actions = actions,
+            number = number,
+            numberedTracks = section.numbered,
+            onClick = onClick,
+            onMoreClick = onMore,
+            modifier = Modifier.padding(richCardPadding),
+        )
+        else -> MediaRowItem(
+            item = card.item,
+            extensionPackageId = extensionPackageId,
+            isPlaying = playing,
+            number = number,
+            wideTrackColumns = wideColumns,
+            onClick = onClick,
+            onInlinePlayClick = if (card.item !is Track) {
+                { actions.onInlinePlay(card.item) }
+            } else {
+                null
+            },
+            onMoreClick = onMore,
         )
     }
 }
 
 @Composable
-private fun TrackListShelfHeader(
-    shelf: FeedItem.TrackList,
-    actions: FeedActions,
-    topPadding: Dp = 12.dp,
-) {
-    ShelfHeaderRow(
-        title = shelf.title,
-        subtitle = shelf.subtitle,
-        onShuffle = shelf.tracks.takeIf { it.isNotEmpty() }?.let { tracks ->
-            { actions.playTracks(tracks, 0, shelf.title, shuffle = true, shelf.more) }
-        },
-        onMore = shelf.more?.let { ref ->
-            { actions.openFeed(ref, shelf.title, shelf.subtitle) }
-        },
-        onMoreLongClick = shelf.more?.let { ref ->
-            { actions.onFeedMore(ref, shelf.title, shelf.subtitle) }
-        },
-        topPadding = topPadding,
-    )
-}
-
-private fun MaterialGroupScope.emitCategoriesFeedCards(
-    keyPrefix: String,
-    shelf: FeedItem.Categories,
-    layout: FeedListLayoutContext,
-    animation: FeedCardAnimationContext,
-    suppressTopPadding: Boolean,
-    extensionPackageId: String?,
-    actions: FeedActions,
-) {
-    val hasHeader = shelf.title.isNotBlank() || !shelf.subtitle.isNullOrBlank() || shelf.more != null
-    if (!hasHeader && shelf.categories.isEmpty()) return
-    val headerTopPadding = if (suppressTopPadding) 0.dp else 12.dp
-    val onMoreClick = shelf.more?.let { ref ->
-        { actions.openFeed(ref, shelf.title, shelf.subtitle) }
-    }
-    val onMoreLongClick = shelf.more?.let { ref ->
-        { actions.onFeedMore(ref, shelf.title, shelf.subtitle) }
-    }
-
-    if (shelf.layout == FeedItem.Layout.Horizontal || shelf.categories.isEmpty()) {
-        animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:cats:${shelf.id}"),
-            contentType = "categories-horizontal",
-            layout = layout,
-            animation = animation,
-        ) {
-            if (hasHeader) {
-                ShelfHeaderRow(
-                    title = shelf.title,
-                    subtitle = shelf.subtitle,
-                    onMore = onMoreClick,
-                    onMoreLongClick = onMoreLongClick,
-                    topPadding = headerTopPadding,
-                )
-            }
-            if (shelf.categories.isNotEmpty()) {
-                CategoriesHorizontalRow(
-                    shelf = shelf,
-                    extensionPackageId = extensionPackageId,
-                    actions = actions,
-                    topPadding = if (hasHeader) 4.dp else 8.dp,
-                )
-            }
-        }
-        return
-    }
-
-    if (hasHeader) {
-        animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:cats-hdr:${shelf.id}"),
-            contentType = "categories-header",
-            layout = layout,
-            animation = animation,
-        ) {
-            ShelfHeaderRow(
-                title = shelf.title,
-                subtitle = shelf.subtitle,
-                onMore = onMoreClick,
-                onMoreLongClick = onMoreLongClick,
-                topPadding = headerTopPadding,
-            )
-        }
-    }
-    val columns = layout.shelfCategoryGridColumns.coerceAtLeast(1)
-    var rowStart = 0
-    while (rowStart < shelf.categories.size) {
-        val rowEnd = minOf(rowStart + columns, shelf.categories.size)
-        val rowItems = shelf.categories.subList(rowStart, rowEnd)
-        val isFirstRow = rowStart == 0
-        animatedFeedCard(
-            key = animation.keys.next("$keyPrefix:cats-grid:${shelf.id}:${rowItems.first().id}:$columns"),
-            contentType = "categories-grid-row-$columns",
-            layout = layout,
-            animation = animation,
-        ) {
-            FeedCategoryGridRow(
-                rowItems = rowItems,
-                columns = columns,
-                topPadding = if (isFirstRow && !hasHeader && suppressTopPadding) 0.dp else 4.dp,
-                extensionPackageId = extensionPackageId,
-                actions = actions,
-            )
-        }
-        rowStart = rowEnd
-    }
-}
-
-@Composable
-private fun RenderSingleMediaFeedItem(
-    item: MediaItem,
+private fun RenderSingleMediaCard(
+    card: FeedItem.Media,
+    style: MediaCardStyle,
     index: Int,
     trackQueueForRows: List<Track>?,
     trackIndex: Int?,
     numberedMediaRows: Boolean,
-    suppressVideoCards: Boolean,
+    isWideDesktopWidth: Boolean,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
     wideTrackColumns: WideTrackRowColumns? = null,
+    subtitleContext: LocalTransformSubtitleContext? = null,
 ) {
+    val item = card.item
     val isPlaying = isItemCurrentlyPlaying(session, extensionId, item)
-    val isVideoTrack = isVideoFeedTrack(item, suppressVideoCards)
     val trackIdx = if (item is Track && trackQueueForRows != null) trackIndex else null
+    val onClick = { actions.clickItem(item, trackQueueForRows, trackIdx) }
+    val onMore = { actions.onItemMore(item) }
+    val rowNumber = card.rank ?: if (numberedMediaRows && item is Track) (trackIdx ?: index) + 1 else null
 
-    if (isVideoTrack && item is Track) {
-        VideoItemCard(
-            track = item,
+    when (style) {
+        MediaCardStyle.Wide -> WideMediaCard(
+            card = card,
             extensionPackageId = extensionPackageId,
             isPlaying = isPlaying,
-            onClick = { actions.clickItem(item, trackQueueForRows, trackIdx) },
-            onMoreClick = { actions.onItemMore(item) },
+            actions = actions,
+            number = rowNumber,
+            horizontalLayout = isWideDesktopWidth,
+            subtitleContext = subtitleContext,
+            onClick = onClick,
+            onMoreClick = onMore,
         )
-        return
+        MediaCardStyle.Rich -> RichMediaCard(
+            card = card,
+            extensionId = extensionId,
+            extensionPackageId = extensionPackageId,
+            session = session,
+            isPlaying = isPlaying,
+            actions = actions,
+            number = rowNumber,
+            onClick = onClick,
+            onMoreClick = onMore,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        MediaCardStyle.Tile -> MediaTileCard(
+            card = card,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            number = rowNumber,
+            onClick = { if (item is Track) onClick() else actions.onInlinePlay(item) },
+            onMoreClick = onMore,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        MediaCardStyle.Portrait -> MediaPortraitCard(
+            card = card,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            number = rowNumber,
+            onClick = onClick,
+            onMoreClick = onMore,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        MediaCardStyle.Square -> MediaFeedGridCard(
+            item = item,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            subtitleContext = subtitleContext,
+            onClick = onClick,
+            onMoreClick = onMore,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        MediaCardStyle.Row, MediaCardStyle.Auto -> MediaRowItem(
+            item = item,
+            extensionPackageId = extensionPackageId,
+            isPlaying = isPlaying,
+            number = rowNumber,
+            wideTrackColumns = wideTrackColumns,
+            subtitleContext = subtitleContext,
+            onClick = onClick,
+            onInlinePlayClick = if (item !is Track) {
+                { actions.onInlinePlay(item) }
+            } else {
+                null
+            },
+            onMoreClick = onMore,
+        )
     }
-
-    val rowNumber = if (numberedMediaRows && item is Track) (trackIdx ?: index) + 1 else null
-    MediaRowItem(
-        item = item,
-        extensionPackageId = extensionPackageId,
-        isPlaying = isPlaying,
-        number = rowNumber,
-        wideTrackColumns = wideTrackColumns,
-        onClick = { actions.clickItem(item, trackQueueForRows, trackIdx) },
-        onInlinePlayClick = if (item !is Track) {
-            { actions.onInlinePlay(item) }
-        } else {
-            null
-        },
-        onMoreClick = { actions.onItemMore(item) },
-    )
 }

@@ -397,9 +397,11 @@ internal class DesktopProcessDriverHost(
         val httpUri = arg.uriOverride ?: arg.source.uri
         if (cacheCfg == null ||
             arg.source.kind != "http" ||
+            !arg.source.cacheable ||
             isHlsOrManifestSource(arg.source) ||
             httpUri == null ||
-            !isHttpUrl(httpUri)
+            !isHttpUrl(httpUri) ||
+            isLoopbackHttpUrl(httpUri)
         ) {
             return sendDriverRpc(session, method, payload)
         }

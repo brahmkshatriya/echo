@@ -158,6 +158,7 @@ internal data class DriverSourceDto(
     val drm: DriverDrmDto? = null,
     val audio: DriverSourceDto? = null,
     val video: DriverSourceDto? = null,
+    val cacheable: Boolean = true,
 )
 
 @Serializable

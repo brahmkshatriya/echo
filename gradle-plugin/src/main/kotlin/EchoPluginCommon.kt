@@ -15,7 +15,7 @@ import java.io.File
 import java.security.MessageDigest
 
 internal fun echoSdkVersion(): String =
-    EchoWasmExtensionPlugin::class.java.`package`?.implementationVersion ?: "1.1.1"
+    EchoWasmExtensionPlugin::class.java.`package`?.implementationVersion ?: "1.2.0"
 
 internal fun Project.configureKtorWasiSubstitution(ktorVersion: String) {
     configurations.matching {

@@ -24,6 +24,7 @@ data class OfflineSettings(
     val preferEmbeddedCover: Boolean = true,
     val readSidecarLyrics: Boolean = true,
     val flatFolderView: Boolean = false,
+    val importM3uPlaylists: Boolean = true,
 )
 
 @Serializable
@@ -144,6 +145,16 @@ data class CachedOnlineCover(
 )
 
 @Serializable
+data class ExternalPlaylistSource(
+    val rootId: String,
+    val relativePath: String,
+    val uri: String,
+    val format: String,
+    val mtimeMs: Long,
+    val fileSize: Long,
+)
+
+@Serializable
 data class IndexedPlaylist(
     val id: String,
     val title: String,
@@ -151,7 +162,11 @@ data class IndexedPlaylist(
     val createdAtMs: Long,
     val updatedAtMs: Long,
     val trackIds: List<String>,
-)
+    val externalSource: ExternalPlaylistSource? = null,
+) {
+    val isExternal: Boolean
+        get() = externalSource != null
+}
 
 data class IndexedGenreSummary(
     val name: String,

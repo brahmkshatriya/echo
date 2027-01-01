@@ -22,6 +22,7 @@ private class ScanningSettingProps(
     val minDuration: SettingProperty<Int>,
     val excludedKeywords: SettingProperty<String>,
     val ignoreNomedia: SettingProperty<Boolean>,
+    val importM3uPlaylists: SettingProperty<Boolean>,
 )
 
 private class MetadataParsingSettingProps(
@@ -90,6 +91,7 @@ internal fun EchoScope.registerOfflineSettings(
                 minDurationSeconds = scanningProps.minDuration.value,
                 excludedKeywords = scanningProps.excludedKeywords.value,
                 ignoreNomedia = scanningProps.ignoreNomedia.value,
+                importM3uPlaylists = scanningProps.importM3uPlaylists.value,
                 artistDelimiters = metadataArtworkProps.parsing.artistDelimiters.value,
                 artistExclusions = metadataArtworkProps.parsing.artistExclusions.value,
                 cleanTitles = metadataArtworkProps.parsing.cleanTitles.value,
@@ -150,6 +152,18 @@ private fun SettingsScope.registerScanningSettings(
         }
     }
 
+    val importM3u by switch(
+        key = "import_m3u_playlists",
+        title = "Import .m3u playlists",
+        default = defaults.importM3uPlaylists,
+        summary = "Auto-pickup .m3u & .m3u8 files",
+    )
+    importM3u.onChange { enabled ->
+        controller.updateSettings(rescanAfter = true, forceReparse = false) {
+            it.copy(importM3uPlaylists = enabled)
+        }
+    }
+
     action(
         key = "rescan_library",
         title = "Rescan folders",
@@ -162,6 +176,7 @@ private fun SettingsScope.registerScanningSettings(
         minDuration = minDur,
         excludedKeywords = excludedKw,
         ignoreNomedia = ignoreNomedia,
+        importM3uPlaylists = importM3u,
     )
 }
 

@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -86,6 +87,7 @@ import androidx.graphics.shapes.RoundedPolygon
 import dev.brahmkshatriya.echo.app.extensions.LocalExtensionComponent
 import dev.brahmkshatriya.echo.app.platform.WindowFullscreenControl
 import dev.brahmkshatriya.echo.app.playback.PlayableMedia
+import dev.brahmkshatriya.echo.app.playback.PlayerEngine
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
 import dev.brahmkshatriya.echo.app.playback.PlayerTimelineState
 import dev.brahmkshatriya.echo.app.playback.QueueSource
@@ -101,6 +103,7 @@ import dev.brahmkshatriya.echo.app.ui.components.animatedButtonShape
 import dev.brahmkshatriya.echo.app.ui.components.animatedPolygonIconShape
 import dev.brahmkshatriya.echo.app.ui.components.navigateFrom
 import dev.brahmkshatriya.echo.app.ui.errors.playerTickerAnchor
+import dev.brahmkshatriya.echo.app.ui.feed.EchoImageSource
 import dev.brahmkshatriya.echo.app.ui.isSameAppDestination
 import dev.brahmkshatriya.echo.app.ui.player.LocalKineticShapesEnabled
 import dev.brahmkshatriya.echo.app.ui.player.LocalOpenSleepTimer
@@ -111,6 +114,7 @@ import dev.brahmkshatriya.echo.app.ui.player.PlayerPageNavDisplay
 import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationMode
 import dev.brahmkshatriya.echo.app.ui.player.PlayerPresentationState
 import dev.brahmkshatriya.echo.app.ui.player.QueueActionButtons
+import dev.brahmkshatriya.echo.app.ui.player.components.LoopingBackgroundVideoSurface
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayerBarPlaybackContent
 import dev.brahmkshatriya.echo.app.ui.player.components.SleepTimerBottomSheet
 import dev.brahmkshatriya.echo.app.ui.player.showQueueEditNotImplementedSnackbar
@@ -135,6 +139,7 @@ import dev.brahmkshatriya.echo.app.ui.theme.LocalPlayerItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.SongItemTheme
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemBackgroundColor
 import dev.brahmkshatriya.echo.app.ui.theme.playerItemContentColor
+import dev.brahmkshatriya.echo.models.BackgroundMedia
 import echo.client.generated.resources.Res
 import echo.client.generated.resources.ic_back
 import echo.client.generated.resources.ic_close_fullscreen
@@ -162,11 +167,12 @@ private class PlayerHeroGeometry(
 ) {
     var heightPx by mutableIntStateOf(0)
     var topBarHeightPx by mutableIntStateOf(0)
-    val expandedChromeHeightPx: Float
-        get() = if (landscape) 0f else timeline.expandedHeightPx.toFloat()
     val maxCoverHeightPx: Int
         get() = (heightPx - topBarHeightPx - if (landscape) 0 else timeline.metadataHeightPx)
             .coerceAtLeast(0)
+
+    fun visibleChromeHeightPx(collapseProgress: Float): Float =
+        if (landscape) 0f else timeline.visibleHeightPx(collapseProgress)
 
     fun coverHeightPx(collapseProgress: Float): Float {
         val chromeHeight = if (landscape) 0f else timeline.visibleHeightPx(collapseProgress)
@@ -200,6 +206,10 @@ internal fun PlayerHero(
     motionLyricsTiming: MotionLyricsTiming,
     showLyrics: Boolean,
     showKineticShapes: Boolean,
+    showAbstractShapes: Boolean = LocalKineticShapesEnabled.current.value,
+    showKineticLyrics: Boolean = true,
+    kineticMediaBackground: ActivePlayerBackground.Custom? = null,
+    playerEngine: PlayerEngine? = null,
     showQueue: Boolean,
     queueCount: Int,
     queueSummary: String,
@@ -249,7 +259,7 @@ internal fun PlayerHero(
     val geometry = remember(timelineGeometry, landscape) {
         PlayerHeroGeometry(timelineGeometry, landscape)
     }
-    val kineticState = if (landscape || desktop || !LocalKineticShapesEnabled.current.value) null
+    val kineticState = if (landscape || desktop || !showAbstractShapes) null
         else remember(media?.artworkUri) { KineticShapesState() }
     val lyricsViewportHeight =
         remember(geometry, chromeCollapseProgress) {
@@ -318,6 +328,10 @@ internal fun PlayerHero(
                         motionLyricsTiming = motionLyricsTiming,
                         lyricsOffsetMs = lyricsOffsetMs,
                         kineticState = kineticState,
+                        kineticMediaBackground = kineticMediaBackground,
+                        playerEngine = playerEngine,
+                        isPlaying = isPlaying,
+                        isCurrentItem = isCurrentItem,
                         presentation = presentation,
                         geometry = geometry,
                         chromeCollapseProgress = chromeCollapseProgress,
@@ -330,6 +344,7 @@ internal fun PlayerHero(
                         pageActive = pageActive,
                         immersiveContentActive = immersiveContentActive,
                         showKineticShapes = showKineticShapes,
+                        showKineticLyrics = showKineticLyrics,
                         landscape = landscape,
                         desktop = desktop,
                         landscapeKineticOpacity = landscapeKineticOpacity,
@@ -1195,12 +1210,52 @@ private fun PlayerHeroCoverPage(
 }
 
 @Composable
+internal fun KineticMediaBackgroundLayer(
+    background: ActivePlayerBackground.Custom,
+    playerEngine: PlayerEngine?,
+    isCurrentItem: Boolean,
+    isPlaying: Boolean,
+    expandedForVideo: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    when (val bgMedia = background.media) {
+        is BackgroundMedia.Video -> {
+            if (isCurrentItem && expandedForVideo) {
+                LoopingBackgroundVideoSurface(
+                    engine = playerEngine,
+                    url = bgMedia.url,
+                    headers = bgMedia.headers,
+                    playing = isPlaying,
+                    modifier = modifier,
+                )
+            }
+        }
+
+        is BackgroundMedia.Image -> {
+            EchoImageSource(
+                source = bgMedia.source,
+                contentDescription = null,
+                extensionPackageId = background.providerPackageId,
+                contentScale = ContentScale.Crop,
+                modifier = modifier,
+            )
+        }
+
+        is BackgroundMedia.Shader, null -> Unit
+    }
+}
+
+@Composable
 private fun PlayerHeroKineticPage(
     media: PlayableMedia?,
     timelineState: PlayerTimelineState,
     motionLyricsTiming: MotionLyricsTiming,
     lyricsOffsetMs: Long,
     kineticState: KineticShapesState?,
+    kineticMediaBackground: ActivePlayerBackground.Custom?,
+    playerEngine: PlayerEngine?,
+    isPlaying: Boolean,
+    isCurrentItem: Boolean,
     presentation: PlayerPresentationState,
     geometry: PlayerHeroGeometry,
     chromeCollapseProgress: State<Float>,
@@ -1213,6 +1268,7 @@ private fun PlayerHeroKineticPage(
     pageActive: Boolean,
     immersiveContentActive: Boolean,
     showKineticShapes: Boolean,
+    showKineticLyrics: Boolean,
     landscape: Boolean,
     desktop: Boolean,
     landscapeKineticOpacity: MutableState<(() -> Float)?>?,
@@ -1236,6 +1292,9 @@ private fun PlayerHeroKineticPage(
     val opacity: (() -> Float)? = if (shaderMode) {
         { pageOpacity() * heroOpacity() * (sheet?.expandedControlsAlpha?.value ?: 0f) }
     } else null
+    val expandedForVideo by remember(sheet) {
+        derivedStateOf { (sheet?.progressState?.value ?: 1f) > 0.05f }
+    }
 
     fun Modifier.edgeFade(
         blendMode: BlendMode = BlendMode.SrcOver,
@@ -1243,7 +1302,7 @@ private fun PlayerHeroKineticPage(
     ): Modifier = lyricsEdgeFade(
         topFadeHeight = FullLyricsTopFadeHeight,
         bottomFadeHeight = FullLyricsBottomFadeHeight,
-        bottomFadeExtensionPx = { geometry.expandedChromeHeightPx },
+        bottomFadeExtensionPx = { geometry.visibleChromeHeightPx(chromeCollapseProgress.value) },
         backgroundColor = fadeColor,
         layerBlendMode = blendMode,
         layerAlpha = layerAlpha,
@@ -1268,12 +1327,23 @@ private fun PlayerHeroKineticPage(
                 onClick = onChromeClick,
             )
     ) {
+        if (!landscape && kineticMediaBackground != null) {
+            KineticMediaBackgroundLayer(
+                background = kineticMediaBackground,
+                playerEngine = playerEngine,
+                isCurrentItem = isCurrentItem,
+                isPlaying = isPlaying,
+                expandedForVideo = expandedForVideo,
+                modifier = Modifier.fillMaxSize()
+                    .then(if (shaderMode) contentFade else Modifier),
+            )
+        }
         val positionMs = rememberMotionLyricsPosition(
             timelineState,
             active = pageActive && immersiveContentActive,
             offsetMs = lyricsOffsetMs,
         )
-        // Keep the field and fade anchored behind the full chrome.
+        // Dynamically follow player chrome collapse so more of the video/image/shapes is revealed.
         if (kineticState != null) {
             val shapesOpacity = rememberKineticShapesOpacity(motionLyricsTiming, positionMs)
             KineticShapesBackground(
@@ -1286,23 +1356,49 @@ private fun PlayerHeroKineticPage(
                 ) else Modifier.graphicsLayer { alpha = shapesOpacity.value },
             )
         }
-        MotionLyrics(
-            timing = motionLyricsTiming,
-            positionMs = positionMs,
-            modifier = Modifier.fillMaxSize()
-                .then(if (shaderMode) contentFade else Modifier)
-                .graphicsLayer {
-                    if (landscape) {
-                        val controlsAlpha =
-                            if (shaderMode) sheet?.currentExpandedControlsAlpha() ?: 1f else 1f
-                        alpha = pageOpacity() * controlsAlpha
-                    }
-                    translationY = -geometry.kineticLyricsBottomInsetPx(
-                        chromeCollapseProgress.value
-                    ) / 2f
-                }.padding(24.dp),
-        )
+        if (showKineticLyrics) {
+            PlayerHeroKineticLyrics(
+                timing = motionLyricsTiming,
+                positionMs = positionMs,
+                geometry = geometry,
+                chromeCollapseProgress = chromeCollapseProgress,
+                landscape = landscape,
+                shaderMode = shaderMode,
+                sheet = sheet,
+                pageOpacity = pageOpacity,
+                modifier = Modifier.fillMaxSize().then(if (shaderMode) contentFade else Modifier),
+            )
+        }
     }
+}
+
+@Composable
+private fun PlayerHeroKineticLyrics(
+    timing: MotionLyricsTiming,
+    positionMs: State<Long>,
+    geometry: PlayerHeroGeometry,
+    chromeCollapseProgress: State<Float>,
+    landscape: Boolean,
+    shaderMode: Boolean,
+    sheet: BetterSheet?,
+    pageOpacity: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    MotionLyrics(
+        timing = timing,
+        positionMs = positionMs,
+        modifier = modifier
+            .graphicsLayer {
+                if (landscape) {
+                    val controlsAlpha =
+                        if (shaderMode) sheet?.currentExpandedControlsAlpha() ?: 1f else 1f
+                    alpha = pageOpacity() * controlsAlpha
+                }
+                translationY = -geometry.kineticLyricsBottomInsetPx(
+                    chromeCollapseProgress.value
+                ) / 2f
+            }.padding(24.dp),
+    )
 }
 
 @Composable

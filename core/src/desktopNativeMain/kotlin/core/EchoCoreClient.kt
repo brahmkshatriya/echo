@@ -348,6 +348,32 @@ class EchoCoreClient private constructor(
 
     fun detachVideo() = sendOneWay(CoreRequest.DetachVideo)
 
+    suspend fun attachBackgroundVideo(
+        url: String,
+        headers: Map<String, String>,
+        width: Int,
+        height: Int,
+        scale: VideoScale,
+        playing: Boolean,
+    ): CoreResponse.VideoAttached? = runCatchingNonCancellation {
+        call(
+            CoreRequest.AttachBackgroundVideo(
+                url = url,
+                headers = headers,
+                maxWidth = width,
+                maxHeight = height,
+                scale = scale.name,
+                playing = playing,
+            ),
+            timeout = 8.seconds,
+        ) as? CoreResponse.VideoAttached
+    }.getOrNull()
+
+    fun setBackgroundVideoPlaying(playing: Boolean) =
+        sendOneWay(CoreRequest.SetBackgroundVideoPlaying(playing))
+
+    fun detachBackgroundVideo() = sendOneWay(CoreRequest.DetachBackgroundVideo)
+
     fun updateAppSettings(snapshot: AppSettingsSnapshot) =
         sendOneWay(CoreRequest.UpdateAppSettings(snapshot))
 

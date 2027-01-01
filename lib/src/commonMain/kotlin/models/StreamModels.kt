@@ -312,11 +312,15 @@ public sealed interface StreamMedia {
      *
      * @property url Background video URL.
      * @property headers Optional HTTP headers sent when loading the video.
+     * @property showAbstractShapes Default visibility for floating abstract shapes over this canvas (`false` by default).
+     * @property showKineticLyrics Default visibility for kinetic lyrics over this canvas (`true` by default).
      */
     @Serializable
     public data class BackgroundVideo(
         public val url: String,
         public val headers: Map<String, String> = emptyMap(),
+        public val showAbstractShapes: Boolean = false,
+        public val showKineticLyrics: Boolean = true,
     ) : StreamMedia
 }
 

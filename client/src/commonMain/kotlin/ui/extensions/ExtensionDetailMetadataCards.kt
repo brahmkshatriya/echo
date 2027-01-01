@@ -512,6 +512,7 @@ private fun capabilityDisplayInfo(capability: Capability): CapabilityDisplayInfo
     Capability.LyricsSearch -> CapabilityDisplayInfo("Lyrics search", "Supports free-text lyrics search")
     Capability.Tracker -> CapabilityDisplayInfo("Tracker", "Observes playback progress for tracking")
     Capability.TrackerMark -> CapabilityDisplayInfo("Scrobbling", "Submits track play marks / scrobbles")
+    Capability.Background -> CapabilityDisplayInfo("Backgrounds", "Supplies custom player backgrounds, canvases, or shaders")
     Capability.BackgroundEvents -> CapabilityDisplayInfo(
         "Background events",
         "Keeps extension active in background for live events",

@@ -79,6 +79,7 @@ import dev.brahmkshatriya.echo.app.ui.errors.PlaybackErrors
 import dev.brahmkshatriya.echo.app.ui.errors.PlayerSnackbarAnchors
 import dev.brahmkshatriya.echo.app.ui.player.artwork.MAX_PLAYER_ARTWORK_SIZE
 import dev.brahmkshatriya.echo.app.ui.player.artwork.PlayerArtworkHost
+import dev.brahmkshatriya.echo.app.ui.player.components.PlayerAudioSettingsSheetHost
 import dev.brahmkshatriya.echo.app.ui.player.components.PlayerPillTransition
 import dev.brahmkshatriya.echo.app.ui.player.components.SleepTimerBottomSheet
 import dev.brahmkshatriya.echo.app.ui.player.components.rememberPlayerPillTransition
@@ -247,13 +248,23 @@ fun PlayerBottomSheet(
     val theme = LocalSongItemTheme.current.value
     val abstractShapesEnabled = LocalKineticShapesEnabled.current.value
     val shaderMode = theme == SongItemTheme.Shader
+    val effectiveShaderVisuals = shaderMode || presentation.currentSongHasCustomShader
+    val effectiveAbstractShapes =
+        if (presentation.currentSongHasCustomBackground) presentation.currentSongShowAbstractShapes
+        else abstractShapesEnabled
     val prevAbstractShapes = remember { mutableStateOf(abstractShapesEnabled) }
     val prevShaderMode = remember { mutableStateOf(shaderMode) }
     LaunchedEffect(abstractShapesEnabled, shaderMode) {
         val settingChanged = abstractShapesEnabled != prevAbstractShapes.value || shaderMode != prevShaderMode.value
         prevAbstractShapes.value = abstractShapesEnabled
         prevShaderMode.value = shaderMode
-        if (settingChanged && !abstractShapesEnabled && !shaderMode && !presentation.currentSongHasSelectedLyrics) {
+        if (
+            settingChanged &&
+            !effectiveAbstractShapes &&
+            !effectiveShaderVisuals &&
+            !presentation.currentSongHasCustomBackground &&
+            !(presentation.currentSongHasSelectedLyrics && presentation.currentSongShowKineticLyrics)
+        ) {
             presentation.closeKinetic()
         }
     }
@@ -269,15 +280,15 @@ fun PlayerBottomSheet(
         playerVisible,
         playerExpandedForVisuals,
         currentMediaKind,
-        shaderMode,
-        abstractShapesEnabled,
+        effectiveShaderVisuals,
+        effectiveAbstractShapes,
         presentation,
     ) {
         derivedStateOf {
             windowVisible && playerVisible && currentMediaKind == MediaKind.Audio &&
-                ((shaderMode && fluidShaderSupported) ||
+                ((effectiveShaderVisuals && fluidShaderSupported) ||
                     (presentation.mode == PlayerPresentationMode.Kinetic &&
-                        abstractShapesEnabled &&
+                        effectiveAbstractShapes &&
                         playerExpandedForVisuals))
         }
     }
@@ -376,7 +387,10 @@ private fun PlayerBottomSheetScaffoldHost(
     )
     val pageScrolledToTop = remember { mutableStateMapOf<Int, Boolean>() }
     LaunchedEffect(controls.hasQueue) {
-        if (!controls.hasQueue) presentation.sleepTimerOpen = false
+        if (!controls.hasQueue) {
+            presentation.sleepTimerOpen = false
+            presentation.openAudioSettingsTab = null
+        }
     }
     LaunchedEffect(controls.queueGeneration) {
         snackbarAnchors.clear()
@@ -693,6 +707,22 @@ private fun PlayerPagerViewport(
                     SleepTimerBottomSheet(
                         session = controls,
                         onDismiss = { presentation.sleepTimerOpen = false },
+                    )
+                }
+            }
+            if (presentation.openAudioSettingsTab != null) {
+                val activeBgController = presentation.currentTrackBackgroundController
+                val sheetThemeMode = activeBgController?.effectiveThemeMode ?: theme
+                PlayerArtworkHost(
+                    artworkModel = controls.currentMedia?.artworkUri,
+                    artworkMaxSize = MAX_PLAYER_ARTWORK_SIZE.dp,
+                    themeMode = sheetThemeMode,
+                    coloredBackground = false,
+                ) {
+                    PlayerAudioSettingsSheetHost(
+                        session = controls,
+                        presentation = presentation,
+                        backgroundController = activeBgController,
                     )
                 }
             }

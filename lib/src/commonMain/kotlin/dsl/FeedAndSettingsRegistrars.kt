@@ -8,7 +8,9 @@ import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.QuickSearchItem
+import dev.brahmkshatriya.echo.models.SettingCondition
 import dev.brahmkshatriya.echo.models.SettingSchemaItem
+import dev.brahmkshatriya.echo.models.and
 import dev.brahmkshatriya.echo.models.Tab
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -111,8 +113,15 @@ internal class SettingsRegistrar(
     private val schemaTarget: MutableList<SettingSchemaItem>,
     private val uiRegistrar: DeclarativeUiRegistrar,
     private val dslErrors: MutableList<String>,
+    private val inheritedVisibility: SettingCondition? = null,
 ) : SettingsScope, EchoServices by services {
     private val onAnyChangeSnapshot: () -> List<suspend (String, String?) -> Unit> = { onAnyChange.toList() }
+
+    private fun effectiveVisibility(explicit: SettingCondition?): SettingCondition? = when {
+        inheritedVisibility == null -> explicit
+        explicit == null -> inheritedVisibility
+        else -> inheritedVisibility and explicit
+    }
 
     private fun validateUniqueKey(
         key: String,
@@ -227,9 +236,10 @@ internal class SettingsRegistrar(
         title: String,
         default: Boolean,
         summary: String?,
+        visibleWhen: SettingCondition?,
     ): ReadOnlyProperty<Any?, SettingProperty<Boolean>> = register(
         key = key,
-        schema = SettingSchemaItem.Switch(key, title, default, summary),
+        schema = SettingSchemaItem.Switch(key, title, default, summary, effectiveVisibility(visibleWhen)),
         default = default,
         encode = EchoSettingCodec::encodeBoolean,
         decode = EchoSettingCodec::decodeBoolean,
@@ -242,9 +252,10 @@ internal class SettingsRegistrar(
         hint: String?,
         secret: Boolean,
         summary: String?,
+        visibleWhen: SettingCondition?,
     ): ReadOnlyProperty<Any?, SettingProperty<String>> = register(
         key = key,
-        schema = SettingSchemaItem.Text(key, title, default, hint, secret, summary),
+        schema = SettingSchemaItem.Text(key, title, default, hint, secret, summary, effectiveVisibility(visibleWhen)),
         default = default,
         encode = EchoSettingCodec::encodeString,
         decode = EchoSettingCodec::decodeString,
@@ -257,6 +268,7 @@ internal class SettingsRegistrar(
         step: Int,
         default: Int,
         summary: String?,
+        visibleWhen: SettingCondition?,
     ): ReadOnlyProperty<Any?, SettingProperty<Int>> {
         if (range.first > range.last || range.isEmpty()) {
             dslErrors += "settings.slider('$key'): range must be non-empty with min <= max (got $range)"
@@ -266,7 +278,16 @@ internal class SettingsRegistrar(
         if (step <= 0) dslErrors += "settings.slider('$key'): step must be positive (got $step)"
         return register(
             key = key,
-            schema = SettingSchemaItem.Slider(key, title, range.first, range.last, step, default, summary),
+            schema = SettingSchemaItem.Slider(
+                key = key,
+                title = title,
+                min = range.first,
+                max = range.last,
+                step = step,
+                default = default,
+                summary = summary,
+                visibleWhen = effectiveVisibility(visibleWhen),
+            ),
             default = default,
             encode = EchoSettingCodec::encodeInt,
             decode = EchoSettingCodec::decodeInt,
@@ -280,6 +301,7 @@ internal class SettingsRegistrar(
         default: String,
         summary: String?,
         searchBar: Boolean?,
+        visibleWhen: SettingCondition?,
     ): ReadOnlyProperty<Any?, SettingProperty<String>> {
         if (options.isEmpty()) {
             dslErrors += "settings.choice('$key'): must declare at least one option"
@@ -288,7 +310,15 @@ internal class SettingsRegistrar(
         }
         return register(
             key = key,
-            schema = SettingSchemaItem.Choice(key, title, options, default, summary, searchBar),
+            schema = SettingSchemaItem.Choice(
+                key = key,
+                title = title,
+                options = options,
+                default = default,
+                summary = summary,
+                searchBar = searchBar,
+                visibleWhen = effectiveVisibility(visibleWhen),
+            ),
             default = default,
             encode = EchoSettingCodec::encodeString,
             decode = EchoSettingCodec::decodeString,
@@ -302,9 +332,18 @@ internal class SettingsRegistrar(
         default: Set<String>,
         summary: String?,
         searchBar: Boolean?,
+        visibleWhen: SettingCondition?,
     ): ReadOnlyProperty<Any?, SettingProperty<Set<String>>> = register(
         key = key,
-        schema = SettingSchemaItem.MultiChoice(key, title, options, default, summary, searchBar),
+        schema = SettingSchemaItem.MultiChoice(
+            key = key,
+            title = title,
+            options = options,
+            default = default,
+            summary = summary,
+            searchBar = searchBar,
+            visibleWhen = effectiveVisibility(visibleWhen),
+        ),
         default = default,
         encode = EchoSettingCodec::encodeStringSet,
         decode = EchoSettingCodec::decodeStringSet,
@@ -318,6 +357,7 @@ internal class SettingsRegistrar(
         excludeSelf: Boolean,
         default: Set<String>,
         summary: String?,
+        visibleWhen: SettingCondition?,
     ): ReadOnlyProperty<Any?, SettingProperty<Set<String>>> = register(
         key = key,
         schema = SettingSchemaItem.ExtensionPicker(
@@ -328,20 +368,27 @@ internal class SettingsRegistrar(
             excludeSelf = excludeSelf,
             default = default,
             summary = summary,
+            visibleWhen = effectiveVisibility(visibleWhen),
         ),
         default = default,
         encode = EchoSettingCodec::encodeStringSet,
         decode = EchoSettingCodec::decodeStringSet,
     )
 
-    override fun action(key: String, title: String, summary: String?, onClick: suspend () -> Unit) {
+    override fun action(
+        key: String,
+        title: String,
+        summary: String?,
+        visibleWhen: SettingCondition?,
+        onClick: suspend () -> Unit,
+    ) {
         val validKey = validateUniqueKey(
             key = key,
             targetKeys = valueKeys,
             blankMessage = "settings.action: key must not be blank",
             duplicateMessage = "settings: duplicate setting/action key '$key'",
         )
-        schemaTarget += SettingSchemaItem.Action(key, title, summary)
+        schemaTarget += SettingSchemaItem.Action(key, title, summary, effectiveVisibility(visibleWhen))
         if (validKey) {
             actions[key] = onClick
         }
@@ -351,6 +398,7 @@ internal class SettingsRegistrar(
         key: String,
         title: String,
         summary: String?,
+        visibleWhen: SettingCondition?,
         block: SettingsScope.() -> T,
     ): T {
         validateUniqueKey(
@@ -374,7 +422,13 @@ internal class SettingsRegistrar(
             dslErrors = dslErrors,
         )
         val result = childRegistrar.block()
-        schemaTarget += SettingSchemaItem.Category(key, title, summary, children.toList())
+        schemaTarget += SettingSchemaItem.Category(
+            key = key,
+            title = title,
+            summary = summary,
+            items = children.toList(),
+            visibleWhen = effectiveVisibility(visibleWhen),
+        )
         return result
     }
 
@@ -382,6 +436,7 @@ internal class SettingsRegistrar(
         key: String,
         title: String,
         summary: String?,
+        visibleWhen: SettingCondition?,
         block: CustomSettingScope.() -> T,
     ): T {
         val validKey = validateUniqueKey(
@@ -397,7 +452,7 @@ internal class SettingsRegistrar(
             dslErrors = dslErrors,
             errorMessage = "settings.custom('$key') { ... } requires `render { ... }`",
         )
-        schemaTarget += SettingSchemaItem.Custom(key, title, summary)
+        schemaTarget += SettingSchemaItem.Custom(key, title, summary, effectiveVisibility(visibleWhen))
         if (validKey && renderBlock != null) {
             uiRegistrar.registerSurface(
                 surfaceId = EchoUiSurfaceId.setting(key),
@@ -414,6 +469,7 @@ internal class SettingsRegistrar(
         title: String,
         summary: String?,
         searchBar: Boolean,
+        visibleWhen: SettingCondition?,
         block: SettingsScope.() -> T,
     ): T {
         validateUniqueKey(
@@ -440,8 +496,36 @@ internal class SettingsRegistrar(
             dslErrors = dslErrors,
         )
         val result = childRegistrar.block()
-        schemaTarget += SettingSchemaItem.Page(key, title, summary, childItems.toList(), searchBar = searchBar)
+        schemaTarget += SettingSchemaItem.Page(
+            key = key,
+            title = title,
+            summary = summary,
+            items = childItems.toList(),
+            searchBar = searchBar,
+            visibleWhen = effectiveVisibility(visibleWhen),
+        )
         return result
+    }
+
+    override fun <T> visibleWhen(
+        condition: SettingCondition,
+        block: SettingsScope.() -> T,
+    ): T {
+        val childRegistrar = SettingsRegistrar(
+            services = services,
+            snapshot = snapshot,
+            entries = entries,
+            actions = actions,
+            valueKeys = valueKeys,
+            containerKeys = containerKeys,
+            onAnyChange = onAnyChange,
+            writeSetting = writeSetting,
+            schemaTarget = schemaTarget,
+            uiRegistrar = uiRegistrar,
+            dslErrors = dslErrors,
+            inheritedVisibility = effectiveVisibility(condition),
+        )
+        return childRegistrar.block()
     }
 
     override fun onChange(listener: suspend (key: String, encodedValue: String?) -> Unit) {

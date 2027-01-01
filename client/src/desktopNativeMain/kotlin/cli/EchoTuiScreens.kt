@@ -102,27 +102,7 @@ internal fun extractBrowseEntries(feedItems: List<FeedItem>): List<TuiBrowseEntr
     val out = mutableListOf<TuiBrowseEntry>()
     for (item in feedItems) {
         when (item) {
-            is FeedItem.Section -> {
-                item.items.forEach { out += TuiBrowseEntry.Media(it, item.title) }
-                item.more?.let { ref ->
-                    out += TuiBrowseEntry.FeedLink(title = "More: ${item.title}", ref = ref)
-                }
-            }
-            is FeedItem.TrackList -> {
-                item.tracks.forEach { out += TuiBrowseEntry.Media(it, item.title) }
-                item.more?.let { ref ->
-                    out += TuiBrowseEntry.FeedLink(title = "More: ${item.title}", ref = ref)
-                }
-            }
-            is FeedItem.Categories -> {
-                for (cat in item.categories) {
-                    val ref = cat.feed ?: continue
-                    out += TuiBrowseEntry.FeedLink(cat.title, cat.subtitle, ref)
-                }
-                item.more?.let { ref ->
-                    out += TuiBrowseEntry.FeedLink(title = "More: ${item.title}", ref = ref)
-                }
-            }
+            is FeedItem.Section -> appendSectionBrowseEntries(out, item)
             is FeedItem.Category -> {
                 item.feed?.let { ref ->
                     out += TuiBrowseEntry.FeedLink(item.title, item.subtitle, ref)
@@ -144,6 +124,20 @@ internal fun extractBrowseEntries(feedItems: List<FeedItem>): List<TuiBrowseEntr
         }
     }
     return out
+}
+
+private fun appendSectionBrowseEntries(out: MutableList<TuiBrowseEntry>, section: FeedItem.Section) {
+    for (card in section.items) {
+        when (card) {
+            is FeedItem.Media -> out += TuiBrowseEntry.Media(card.item, section.title)
+            is FeedItem.Category -> card.feed?.let { ref ->
+                out += TuiBrowseEntry.FeedLink(card.title, card.subtitle, ref)
+            }
+        }
+    }
+    section.more?.let { ref ->
+        out += TuiBrowseEntry.FeedLink(title = "More: ${section.title}", ref = ref)
+    }
 }
 
 private fun summarizeEchoUiNode(node: EchoUiNode): Pair<String, String?>? {

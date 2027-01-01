@@ -17,6 +17,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -112,21 +113,21 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.brahmkshatriya.echo.app.playback.PlayerSession
-import dev.brahmkshatriya.echo.app.ui.components.PlayingBarsBadge
 import dev.brahmkshatriya.echo.app.ui.player.artwork.categoryCardPalette
 import dev.brahmkshatriya.echo.app.ui.player.artwork.grayCoverOutline
 import dev.brahmkshatriya.echo.app.ui.player.artwork.seededCategorySeed
 import dev.brahmkshatriya.echo.app.ui.player.artwork.toCoverStackSeed
 import dev.brahmkshatriya.echo.app.ui.theme.LocalSurfaceColor
 import dev.brahmkshatriya.echo.models.Artist
-import dev.brahmkshatriya.echo.models.CategoryColor
+import dev.brahmkshatriya.echo.models.CardColor
 import dev.brahmkshatriya.echo.models.CategoryImage
+import dev.brahmkshatriya.echo.models.CategoryStyle
+import dev.brahmkshatriya.echo.models.FeedItem
+import dev.brahmkshatriya.echo.models.MediaCardStyle
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.MediaList
-import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.Track
 import echo.client.generated.resources.Res
-import echo.client.generated.resources.ic_artist
 import echo.client.generated.resources.ic_chevron_backward
 import echo.client.generated.resources.ic_chevron_right
 import echo.client.generated.resources.ic_more_horiz
@@ -139,10 +140,15 @@ import org.jetbrains.compose.resources.painterResource
 import kotlin.math.roundToInt
 
 private val CarouselCoverSize = 120.dp
+private val TileCarouselSize = 100.dp
+private val PortraitCarouselWidth = 152.dp
+private val WideCarouselWidth = 272.dp
+private val RichCarouselWidth = 312.dp
 private val SmallCoverSize = 48.dp
-private val CategoryCardHeight = 56.dp
+private val CategoryTileHeight = 56.dp
+private val CategoryChipHeight = 36.dp
 private val CategoryHorizontalCardWidth = 172.dp
-private val CategoryStartArtworkSize = 48.dp
+private val CategoryStartArtworkSize = 44.dp
 private val CategoryAngledArtworkSize = 44.dp
 private val ThreeTracksMinColumnWidth = 264.dp
 private val ThreeTracksMaxColumnWidth = 340.dp
@@ -167,6 +173,11 @@ private data class ThreeTracksCarouselMetrics(
     val columnWidth: Dp,
     val endPadding: Dp,
     val visibleFullColumns: Int,
+)
+
+private data class TileCarouselMetrics(
+    val tileSize: Dp,
+    val visibleColumns: Int,
 )
 
 @Composable
@@ -501,11 +512,14 @@ internal fun MediaFeedGridCard(
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
+    subtitleContext: LocalTransformSubtitleContext? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val isArtist = item is Artist
     val topAlignmentPad = if (item is MediaList) 0.dp else 4.dp
-    val subtitle = remember(item) { formatMediaSubtitle(item) }
+    val subtitle = remember(item, subtitleContext) {
+        formatMediaSubtitle(item, subtitleContext = subtitleContext)
+    }
     val podcastProgress = remember(item) { podcastInlineProgress(item) }
 
     Column(
@@ -621,10 +635,12 @@ internal fun MediaRowItem(
     clipRounded: Boolean = false,
     singleLine: Boolean = false,
     wideTrackColumns: WideTrackRowColumns? = null,
+    subtitleContext: LocalTransformSubtitleContext? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val activeWideColumns = wideTrackColumns?.takeIf { it.hasAny }
     val omitDurationInSubtitle = activeWideColumns?.showDuration == true && item is Track
+    val omitAlbumInSubtitle = activeWideColumns?.showAlbum == true && item is Track
     val baseModifier = if (clipRounded) {
         modifier.fillMaxWidth().clip(FeedItemClipShape)
     } else {
@@ -694,8 +710,14 @@ internal fun MediaRowItem(
                 iconAtStart = true,
             )
             val omitProgressInSubtitle = omitDurationInSubtitle || podcastProgress != null
-            val subtitle = remember(item, omitProgressInSubtitle) {
-                formatMediaSubtitle(item, omitDuration = omitProgressInSubtitle)
+            val subtitle = remember(item, omitProgressInSubtitle, omitDurationInSubtitle, omitAlbumInSubtitle, subtitleContext) {
+                formatMediaSubtitle(
+                    item = item,
+                    omitDuration = omitProgressInSubtitle,
+                    omitSortDuration = omitDurationInSubtitle,
+                    omitAlbum = omitAlbumInSubtitle,
+                    subtitleContext = subtitleContext,
+                )
             }
             if (!subtitle.isNullOrBlank()) {
                 Text(
@@ -860,151 +882,6 @@ internal fun MediaGridTile(
     }
 }
 
-@Composable
-internal fun VideoItemCard(
-    track: Track,
-    extensionPackageId: String?,
-    isPlaying: Boolean,
-    onClick: () -> Unit,
-    onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    inGrid: Boolean = false,
-) {
-    val haptic = LocalHapticFeedback.current
-    val cardModifier = if (inGrid) {
-        modifier
-            .fillMaxWidth()
-            .clip(FeedItemClipShape)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onMoreClick()
-                },
-            )
-            .padding(4.dp)
-    } else {
-        modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onMoreClick()
-                },
-            )
-            .padding(vertical = 12.dp)
-    }
-    Column(modifier = cardModifier) {
-        val coverHorizontalPad = if (inGrid) 0.dp else 12.dp
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = coverHorizontalPad)
-                .aspectRatio(16f / 9f)
-                .clip(MediaCoverShape)
-                .grayCoverOutline(Color.Gray, MediaCoverOutlineWidth, MediaCoverCornerRadius),
-        ) {
-            EchoImageSource(
-                source = track.cover,
-                contentDescription = track.title,
-                modifier = Modifier.fillMaxSize(),
-                extensionPackageId = extensionPackageId,
-                contentScale = ContentScale.Crop,
-                fallbackIcon = mediaTypeIcon(track),
-            )
-            val playedFraction = remember(track.playedDurationMs, track.durationMs) {
-                trackPlayedProgressFraction(track)
-            }
-            if (playedFraction != null) {
-                TrackCoverProgressBar(
-                    progress = playedFraction,
-                    height = 4.dp,
-                    modifier = Modifier.align(Alignment.BottomStart),
-                )
-            }
-            if (isPlaying) {
-                PlayingBarsBadge(
-                    animating = true,
-                    badgeSize = 32.dp,
-                    barWidth = 3.5.dp,
-                    barSpacing = 2.5.dp,
-                    minHeight = 9.dp,
-                    maxHeight = 17.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                )
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = if (inGrid) 2.dp else 12.dp,
-                    end = if (inGrid) 0.dp else 4.dp,
-                    top = 10.dp,
-                ),
-            verticalAlignment = if (inGrid) Alignment.Top else Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (inGrid) 8.dp else 10.dp),
-        ) {
-            val leadArtist = track.artists.firstOrNull()
-            if (leadArtist != null) {
-                Box(
-                    modifier = Modifier
-                        .size(if (inGrid) 36.dp else 40.dp)
-                        .clip(CircleShape)
-                        .circleCoverOutline(Color.Gray, MediaCoverOutlineWidth),
-                ) {
-                    EchoImageSource(
-                        source = leadArtist.cover,
-                        contentDescription = leadArtist.name,
-                        modifier = Modifier.fillMaxSize(),
-                        extensionPackageId = extensionPackageId,
-                        fallbackIcon = Res.drawable.ic_artist,
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = track.title,
-                    style = if (inGrid) {
-                        typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
-                    } else {
-                        typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-                    },
-                    color = if (isPlaying) colorScheme.primary else colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val subtitle = remember(track) { formatMediaSubtitle(track) }
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            IconButton(
-                onClick = onMoreClick,
-                shapes = IconButtonDefaults.shapes(),
-                modifier = if (inGrid) Modifier.size(32.dp) else Modifier,
-            ) {
-                Icon(
-                    painter = painterResource(Res.drawable.ic_more_horiz),
-                    contentDescription = "More options",
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = if (inGrid) Modifier.size(18.dp) else Modifier,
-                )
-            }
-        }
-    }
-}
-
 private fun podcastInlineProgress(item: MediaItem): Pair<Float, String>? {
     val track = item as? Track ?: return null
     val isResumableLongForm = track.type == Track.Type.Podcast ||
@@ -1061,12 +938,206 @@ internal fun CategoryCard(
     extensionPackageId: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    style: CategoryStyle = CategoryStyle.Auto,
     onLongClick: (() -> Unit)? = null,
+) {
+    val resolvedStyle = if (style == CategoryStyle.Auto) {
+        resolveCategoryStyle(category = category)
+    } else {
+        style
+    }
+    when (resolvedStyle) {
+        CategoryStyle.Chip -> CategoryChipCard(
+            category = category,
+            extensionPackageId = extensionPackageId,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            modifier = modifier,
+        )
+        CategoryStyle.Poster -> CategoryPosterCard(
+            category = category,
+            extensionPackageId = extensionPackageId,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            modifier = modifier,
+        )
+        CategoryStyle.Card,
+        CategoryStyle.Tile,
+        CategoryStyle.Auto,
+        -> CategorySurfaceCard(
+            category = category,
+            isFullColorCard = resolvedStyle == CategoryStyle.Card,
+            extensionPackageId = extensionPackageId,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun CategoryChipCard(
+    category: FeedItem.Category,
+    extensionPackageId: String?,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val surfaceColor = LocalSurfaceColor.current
+    val isDark = surfaceColor.luminance() < 0.5f
+    val colorMode = category.backgroundColor
+    val [extractKey, extractedSeed] = if (category.image != null && colorMode is CardColor.Auto) {
+        rememberExtractedCoverSeed(category.image?.source, extensionPackageId, topFraction = null)
+    } else {
+        null to null
+    }
+    val resolvedSeed = remember(category.id, category.title, colorMode, extractedSeed) {
+        when (colorMode) {
+            CardColor.None -> null
+            CardColor.Auto -> extractedSeed ?: seededCategorySeed("${category.id}:${category.title}".hashCode())
+            is CardColor.Custom -> parseHexColorOrNull(colorMode.hex)?.toCoverStackSeed()
+        }
+    }
+    val palette = remember(resolvedSeed, isDark) { resolvedSeed?.categoryCardPalette(isDark) }
+    val chipShape = RoundedCornerShape(10.dp)
+    val clickModifier = if (category.feed != null || onLongClick != null) {
+        Modifier.combinedClickable(
+            onClick = { if (category.feed != null) onClick() },
+            onLongClick = onLongClick?.let { handler ->
+                {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    handler()
+                }
+            },
+        )
+    } else {
+        Modifier
+    }
+    Surface(
+        modifier = modifier
+            .height(CategoryChipHeight)
+            .clip(chipShape)
+            .then(clickModifier),
+        shape = chipShape,
+        color = palette?.containerColor ?: colorScheme.surfaceContainerHigh,
+        contentColor = palette?.contentColor ?: colorScheme.onSurface,
+        border = if (palette == null) BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)) else null,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val imgSource = category.image?.source
+            if (imgSource != null) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape),
+                ) {
+                    EchoImageSource(
+                        source = imgSource,
+                        contentDescription = category.title,
+                        modifier = Modifier.fillMaxSize(),
+                        extensionPackageId = extensionPackageId,
+                        contentScale = ContentScale.Crop,
+                        extractColorKey = extractKey,
+                        extractTopFraction = null,
+                    )
+                }
+            }
+            Text(
+                text = category.title,
+                style = typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryPosterCard(
+    category: FeedItem.Category,
+    extensionPackageId: String?,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val imageSource = category.image?.source
+    val [extractKey, scrim] = rememberCoverOverlayScrim(imageSource, extensionPackageId)
+    val clickModifier = if (category.feed != null || onLongClick != null) {
+        Modifier.combinedClickable(
+            onClick = { if (category.feed != null) onClick() },
+            onLongClick = onLongClick?.let { handler ->
+                {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    handler()
+                }
+            },
+        )
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier
+            .aspectRatio(16f / 10f)
+            .clip(MediaCoverShape)
+            .grayCoverOutline(Color.Gray, MediaCoverOutlineWidth, MediaCoverCornerRadius)
+            .then(clickModifier),
+    ) {
+        if (imageSource != null) {
+            EchoImageSource(
+                source = imageSource,
+                contentDescription = category.title,
+                modifier = Modifier.fillMaxSize(),
+                extensionPackageId = extensionPackageId,
+                contentScale = ContentScale.Crop,
+                extractColorKey = extractKey,
+                extractTopFraction = null,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrim.scrimColor),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.68f)
+                .background(coverBottomScrimBrush(scrim.scrimColor)),
+        )
+        CategoryCardTextColumn(
+            category = category,
+            contentColor = scrim.contentColor,
+            subtitleColor = scrim.secondaryContentColor,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun CategorySurfaceCard(
+    category: FeedItem.Category,
+    isFullColorCard: Boolean,
+    extensionPackageId: String?,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
     val imageSource = category.image?.source
     val colorMode = category.backgroundColor
-    val [extractKey, extractedSeed] = if (imageSource != null && colorMode is CategoryColor.Auto) {
+    val isAccentStripeTile = !isFullColorCard && imageSource == null && colorMode != CardColor.None
+    val [extractKey, extractedSeed] = if (imageSource != null && colorMode is CardColor.Auto) {
         rememberExtractedCoverSeed(
             source = imageSource,
             extensionPackageId = extensionPackageId,
@@ -1077,10 +1148,10 @@ internal fun CategoryCard(
     }
     val resolvedSeed = remember(category.id, category.title, colorMode, extractedSeed) {
         when (colorMode) {
-            CategoryColor.None -> null
-            CategoryColor.Auto -> extractedSeed
+            CardColor.None -> null
+            CardColor.Auto -> extractedSeed
                 ?: seededCategorySeed("${category.id}:${category.title}".hashCode())
-            is CategoryColor.Custom -> parseHexColorOrNull(colorMode.hex)?.toCoverStackSeed()
+            is CardColor.Custom -> parseHexColorOrNull(colorMode.hex)?.toCoverStackSeed()
         }
     }
     val surfaceColor = LocalSurfaceColor.current
@@ -1088,8 +1159,9 @@ internal fun CategoryCard(
     val targetPalette = remember(resolvedSeed, isDark) {
         resolvedSeed?.categoryCardPalette(isDark)
     }
-    val targetContainerColor = targetPalette?.containerColor ?: colorScheme.surfaceContainerHigh
-    val targetContentColor = targetPalette?.contentColor ?: colorScheme.onSurface
+    val useFullTint = !isAccentStripeTile && targetPalette != null
+    val targetContainerColor = if (useFullTint) targetPalette.containerColor else colorScheme.surfaceContainerHigh
+    val targetContentColor = if (useFullTint) targetPalette.contentColor else colorScheme.onSurface
     val animateColor = remember(extractKey) { extractKey != null && extractedSeed == null }
     val containerColor: Color
     val contentColor: Color
@@ -1109,7 +1181,7 @@ internal fun CategoryCard(
         containerColor = targetContainerColor
         contentColor = targetContentColor
     }
-    val subtitleColor = if (targetPalette != null) {
+    val subtitleColor = if (useFullTint) {
         contentColor.copy(alpha = 0.82f)
     } else {
         colorScheme.onSurfaceVariant
@@ -1130,7 +1202,7 @@ internal fun CategoryCard(
     }
 
     val cardHeight = with(LocalDensity.current) {
-        maxOf(CategoryCardHeight, CategoryCardHeight.value.sp.toDp())
+        maxOf(CategoryTileHeight, CategoryTileHeight.value.sp.toDp())
     }
     Surface(
         modifier = modifier
@@ -1145,7 +1217,8 @@ internal fun CategoryCard(
             category = category,
             contentColor = contentColor,
             subtitleColor = subtitleColor,
-            showOutline = targetPalette != null,
+            showOutline = useFullTint,
+            accentStripeColor = if (isAccentStripeTile) targetPalette?.containerColor else null,
             cardShape = cardShape,
             extensionPackageId = extensionPackageId,
             extractKey = extractKey,
@@ -1159,6 +1232,7 @@ private fun CategoryCardContent(
     contentColor: Color,
     subtitleColor: Color,
     showOutline: Boolean,
+    accentStripeColor: Color?,
     cardShape: RoundedCornerShape,
     extensionPackageId: String?,
     extractKey: Any?,
@@ -1191,15 +1265,35 @@ private fun CategoryCardContent(
                 extensionPackageId = extensionPackageId,
                 extractKey = extractKey,
             )
-            null -> CategoryCardTextColumn(
+            is CategoryImage.Cover -> CategoryStartImageContent(
                 category = category,
+                image = CategoryImage.Start(image.source),
                 contentColor = contentColor,
                 subtitleColor = subtitleColor,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                extensionPackageId = extensionPackageId,
+                extractKey = extractKey,
             )
+            null -> Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (accentStripeColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(accentStripeColor),
+                    )
+                }
+                CategoryCardTextColumn(
+                    category = category,
+                    contentColor = contentColor,
+                    subtitleColor = subtitleColor,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }
@@ -1264,7 +1358,7 @@ private fun BoxScope.CategoryAngledImageContent(
             .graphicsLayer {
                 rotationZ = 24f
                 translationX = 6.dp.toPx()
-                translationY = 8.dp.toPx()
+                translationY = 6.dp.toPx()
                 shape = cardShape
                 clip = true
             }
@@ -1413,7 +1507,7 @@ private fun HorizontalScrollChevronButton(
 }
 
 @Composable
-private fun HorizontalCarouselScrollContainer(
+internal fun HorizontalCarouselScrollContainer(
     listState: LazyListState,
     modifier: Modifier = Modifier,
     scrollStepPx: ((viewportWidthPx: Int) -> Float)? = null,
@@ -1474,62 +1568,252 @@ private fun HorizontalCarouselScrollContainer(
 }
 
 @Composable
-internal fun SectionHorizontalCarousel(
+internal fun SectionMediaHorizontalCarousel(
     section: FeedItem.Section,
+    mediaCards: List<FeedItem.Media>,
+    resolvedStyle: MediaCardStyle,
+    rows: Int,
+    queueTracks: List<Track>?,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
     topPadding: Dp = 2.dp,
 ) {
-    if (section.items.isEmpty()) return
-    val listState = rememberFeedNestedLazyListState()
-    val hasListStackItems = remember(section.items) { section.items.any { it is MediaList } }
-    val itemKeys = remember(section.id, section.items) {
-        val keys = FeedKeyDeduplicator()
-        section.items.map { item -> keys.next("${section.id}:${item.id}") }
+    if (mediaCards.isEmpty()) return
+    val clampedRows = effectiveHorizontalRows(rows, resolvedStyle)
+    if (resolvedStyle == MediaCardStyle.Row) {
+        MultiRowTrackHorizontalCarousel(
+            section = section,
+            mediaCards = mediaCards,
+            rows = clampedRows,
+            queueTracks = queueTracks,
+            extensionId = extensionId,
+            extensionPackageId = extensionPackageId,
+            session = session,
+            actions = actions,
+            topPadding = topPadding,
+        )
+        return
     }
-    HorizontalCarouselScrollContainer(listState = listState) {
+
+    val listState = rememberFeedNestedLazyListState()
+    val hasListStackItems = remember(mediaCards) { mediaCards.any { it.item is MediaList } }
+    val chunks = remember(mediaCards, clampedRows) { mediaCards.chunked(clampedRows) }
+    val itemGap = when (resolvedStyle) {
+        MediaCardStyle.Tile -> 6.dp
+        MediaCardStyle.Square, MediaCardStyle.Auto, MediaCardStyle.Wide -> 4.dp
+        else -> 10.dp
+    }
+    val horizontalPadding = when (resolvedStyle) {
+        MediaCardStyle.Square, MediaCardStyle.Auto, MediaCardStyle.Wide -> 8.dp
+        else -> 12.dp
+    }
+    val density = LocalDensity.current
+    val rowWidthPxState = remember { mutableIntStateOf(0) }
+    val tileMetrics by remember(density, horizontalPadding, itemGap) {
+        derivedStateOf {
+            computeTileCarouselMetrics(
+                rowWidthPx = rowWidthPxState.intValue,
+                horizontalPadding = horizontalPadding,
+                itemGap = itemGap,
+                density = density,
+            )
+        }
+    }
+    val cardWidth = when (resolvedStyle) {
+        MediaCardStyle.Tile -> tileMetrics.tileSize
+        MediaCardStyle.Portrait -> PortraitCarouselWidth
+        MediaCardStyle.Wide -> WideCarouselWidth
+        MediaCardStyle.Rich -> RichCarouselWidth
+        MediaCardStyle.Square, MediaCardStyle.Auto, MediaCardStyle.Row -> CarouselCoverSize
+    }
+    val flingBehavior = if (resolvedStyle == MediaCardStyle.Tile) {
+        rememberSnapFlingBehavior(lazyListState = listState, snapPosition = SnapPosition.Start)
+    } else {
+        ScrollableDefaults.flingBehavior()
+    }
+
+    if (chunks.size == 1 && (resolvedStyle == MediaCardStyle.Rich || resolvedStyle == MediaCardStyle.Wide)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(itemGap),
+        ) {
+            chunks[0].forEachIndexed { rowIdx, card ->
+                SectionCarouselCardCell(
+                    section = section,
+                    card = card,
+                    flatIdx = rowIdx,
+                    resolvedStyle = resolvedStyle,
+                    cardWidth = cardWidth,
+                    hasListStackItems = hasListStackItems,
+                    queueTracks = queueTracks,
+                    extensionId = extensionId,
+                    extensionPackageId = extensionPackageId,
+                    session = session,
+                    actions = actions,
+                )
+            }
+        }
+        return
+    }
+
+    val tileScrollStepPx: ((Int) -> Float)? = if (resolvedStyle == MediaCardStyle.Tile) {
+        { with(density) { ((cardWidth + itemGap) * tileMetrics.visibleColumns).toPx() } }
+    } else {
+        null
+    }
+
+    val rowModifier = if (resolvedStyle == MediaCardStyle.Tile) {
+        Modifier
+            .fillMaxWidth()
+            .onSizeChanged { size ->
+                if (size.width > 0 && rowWidthPxState.intValue != size.width) {
+                    rowWidthPxState.intValue = size.width
+                }
+            }
+    } else {
+        Modifier.fillMaxWidth()
+    }
+
+    HorizontalCarouselScrollContainer(
+        listState = listState,
+        scrollStepPx = tileScrollStepPx,
+    ) {
         LazyRow(
             state = listState,
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topPadding, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            flingBehavior = flingBehavior,
+            modifier = rowModifier,
+            contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(itemGap),
         ) {
             itemsIndexed(
-                items = section.items,
-                key = { idx, _ -> itemKeys[idx] },
-            ) { _, item ->
-                MediaCarouselCard(
-                    item = item,
-                    extensionPackageId = extensionPackageId,
-                    isPlaying = isItemCurrentlyPlaying(session, extensionId, item),
-                    alignWithListStack = hasListStackItems,
-                    modifier = Modifier.feedLazyItemAnimation(this),
-                    onClick = {
-                        actions.clickItem(
-                            item = item,
-                            queueTitle = section.title,
-                            shelfMore = section.more,
+                items = chunks,
+                key = { colIdx, col -> "${section.id}:mcol:$colIdx:${col.first().id}" },
+            ) { colIdx, group ->
+                Column(
+                    modifier = Modifier
+                        .feedLazyItemAnimation(this)
+                        .width(cardWidth),
+                    verticalArrangement = Arrangement.spacedBy(itemGap),
+                ) {
+                    group.forEachIndexed { rowIdx, card ->
+                        val flatIdx = colIdx * clampedRows + rowIdx
+                        SectionCarouselCardCell(
+                            section = section,
+                            card = card,
+                            flatIdx = flatIdx,
+                            resolvedStyle = resolvedStyle,
+                            cardWidth = cardWidth,
+                            hasListStackItems = hasListStackItems,
+                            queueTracks = queueTracks,
+                            extensionId = extensionId,
+                            extensionPackageId = extensionPackageId,
+                            session = session,
+                            actions = actions,
                         )
-                    },
-                    onLongClick = { actions.onItemMore(item) },
-                )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun ThreeTracksHorizontalCarousel(
-    shelf: FeedItem.TrackList,
+private fun SectionCarouselCardCell(
+    section: FeedItem.Section,
+    card: FeedItem.Media,
+    flatIdx: Int,
+    resolvedStyle: MediaCardStyle,
+    cardWidth: Dp,
+    hasListStackItems: Boolean,
+    queueTracks: List<Track>?,
+    extensionId: String,
+    extensionPackageId: String?,
+    session: PlayerSession,
+    actions: FeedActions,
+) {
+    val number = card.rank ?: if (section.numbered) flatIdx + 1 else null
+    val cardStyle = resolveSectionCardStyle(card, resolvedStyle)
+    val trackIdx = if (card.item is Track && queueTracks != null) flatIdx else null
+    val playing = isItemCurrentlyPlaying(session, extensionId, card.item)
+    val onClick = {
+        actions.clickItem(
+            item = card.item,
+            queueTracks = queueTracks,
+            trackIndex = trackIdx,
+            queueTitle = section.title,
+            shelfMore = section.more,
+        )
+    }
+    val onMore = { actions.onItemMore(card.item) }
+    when (cardStyle) {
+        MediaCardStyle.Tile -> MediaTileCard(
+            card = card,
+            extensionPackageId = extensionPackageId,
+            isPlaying = playing,
+            number = number,
+            onClick = { if (card.item is Track) onClick() else actions.onInlinePlay(card.item) },
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Portrait -> MediaPortraitCard(
+            card = card,
+            extensionPackageId = extensionPackageId,
+            isPlaying = playing,
+            number = number,
+            onClick = onClick,
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Wide -> WideMediaCard(
+            card = card,
+            extensionPackageId = extensionPackageId,
+            isPlaying = playing,
+            actions = actions,
+            number = number,
+            compact = true,
+            onClick = onClick,
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Rich -> RichMediaCard(
+            card = card,
+            extensionId = extensionId,
+            extensionPackageId = extensionPackageId,
+            session = session,
+            isPlaying = playing,
+            actions = actions,
+            number = number,
+            numberedTracks = section.numbered,
+            inCarousel = true,
+            onClick = onClick,
+            onMoreClick = onMore,
+        )
+        MediaCardStyle.Square, MediaCardStyle.Auto, MediaCardStyle.Row -> MediaCarouselCard(
+            item = card.item,
+            extensionPackageId = extensionPackageId,
+            isPlaying = playing,
+            width = cardWidth,
+            alignWithListStack = hasListStackItems,
+            onClick = onClick,
+            onLongClick = onMore,
+        )
+    }
+}
+
+@Composable
+private fun MultiRowTrackHorizontalCarousel(
+    section: FeedItem.Section,
+    mediaCards: List<FeedItem.Media>,
+    rows: Int,
+    queueTracks: List<Track>?,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
     actions: FeedActions,
     topPadding: Dp = 0.dp,
 ) {
-    val chunks = remember(shelf.tracks) { shelf.tracks.chunked(3) }
+    val chunks = remember(mediaCards, rows) { mediaCards.chunked(rows) }
     val density = LocalDensity.current
     val rowWidthPxState = remember { mutableIntStateOf(0) }
     val listState = rememberFeedNestedLazyListState()
@@ -1576,13 +1860,15 @@ internal fun ThreeTracksHorizontalCarousel(
         ) {
             itemsIndexed(
                 items = chunks,
-                key = { colIdx, _ -> "${shelf.id}:col:$colIdx" },
+                key = { colIdx, _ -> "${section.id}:rcol:$colIdx" },
             ) { colIdx, group ->
-                ThreeTracksColumn(
-                    colIdx = colIdx,
+                MultiRowTrackColumn(
+                    section = section,
                     group = group,
+                    colIdx = colIdx,
+                    rows = rows,
                     columnWidth = metrics.columnWidth,
-                    shelf = shelf,
+                    queueTracks = queueTracks,
                     extensionId = extensionId,
                     extensionPackageId = extensionPackageId,
                     session = session,
@@ -1595,11 +1881,13 @@ internal fun ThreeTracksHorizontalCarousel(
 }
 
 @Composable
-private fun ThreeTracksColumn(
+private fun MultiRowTrackColumn(
+    section: FeedItem.Section,
+    group: List<FeedItem.Media>,
     colIdx: Int,
-    group: List<Track>,
+    rows: Int,
     columnWidth: Dp,
-    shelf: FeedItem.TrackList,
+    queueTracks: List<Track>?,
     extensionId: String,
     extensionPackageId: String?,
     session: PlayerSession,
@@ -1607,20 +1895,48 @@ private fun ThreeTracksColumn(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.width(columnWidth)) {
-        group.forEachIndexed { rowIdx, track ->
-            val trackIndex = colIdx * 3 + rowIdx
+        group.forEachIndexed { rowIdx, card ->
+            val flatIdx = colIdx * rows + rowIdx
+            val number = card.rank ?: if (section.numbered) flatIdx + 1 else null
+            val trackIdx = if (card.item is Track && queueTracks != null) flatIdx else null
             MediaRowItem(
-                item = track,
+                item = card.item,
                 extensionPackageId = extensionPackageId,
-                isPlaying = isItemCurrentlyPlaying(session, extensionId, track),
-                number = trackIndex + 1,
+                isPlaying = isItemCurrentlyPlaying(session, extensionId, card.item),
+                number = number,
                 horizontalPadding = 8.dp,
                 clipRounded = true,
                 singleLine = true,
-                onClick = { actions.clickItem(track, shelf.tracks, trackIndex, shelf.title, shelf.more) },
-                onMoreClick = { actions.onItemMore(track) },
+                onClick = {
+                    actions.clickItem(
+                        item = card.item,
+                        queueTracks = queueTracks,
+                        trackIndex = trackIdx,
+                        queueTitle = section.title,
+                        shelfMore = section.more,
+                    )
+                },
+                onMoreClick = { actions.onItemMore(card.item) },
             )
         }
+    }
+}
+
+private fun computeTileCarouselMetrics(
+    rowWidthPx: Int,
+    horizontalPadding: Dp,
+    itemGap: Dp,
+    density: Density,
+): TileCarouselMetrics {
+    if (rowWidthPx <= 0) return TileCarouselMetrics(tileSize = TileCarouselSize, visibleColumns = 3)
+    return with(density) {
+        val padPx = horizontalPadding.roundToPx()
+        val gapPx = itemGap.roundToPx()
+        val availablePx = (rowWidthPx - padPx * 2).coerceAtLeast(200.dp.roundToPx())
+        val availableDp = availablePx.toDp()
+        val columns = ((availableDp + itemGap) / (116.dp + itemGap)).roundToInt().coerceAtLeast(3)
+        val tilePx = ((availablePx - gapPx * (columns - 1)) / columns).coerceAtLeast(80.dp.roundToPx())
+        TileCarouselMetrics(tileSize = tilePx.toDp(), visibleColumns = columns)
     }
 }
 
@@ -1659,36 +1975,85 @@ private fun computeThreeTracksMetrics(
 }
 
 @Composable
-internal fun CategoriesHorizontalRow(
-    shelf: FeedItem.Categories,
+internal fun SectionCategoriesHorizontalCarousel(
+    section: FeedItem.Section,
+    categories: List<FeedItem.Category>,
+    rows: Int,
     extensionPackageId: String?,
     actions: FeedActions,
     topPadding: Dp = 4.dp,
 ) {
-    if (shelf.categories.isEmpty()) return
+    if (categories.isEmpty()) return
+    val clampedRows = rows.coerceIn(1, 4)
     val listState = rememberFeedNestedLazyListState()
-    val itemKeys = remember(shelf.id, shelf.categories) {
-        val keys = FeedKeyDeduplicator()
-        shelf.categories.map { cat -> keys.next("${shelf.id}:${cat.id}") }
+    val firstResolved = resolveCategoryStyle(categories.first(), section.categoryStyle, section.layout)
+
+    if (clampedRows == 1 && firstResolved == CategoryStyle.Chip) {
+        val itemKeys = remember(section.id, categories) {
+            val keys = FeedKeyDeduplicator()
+            categories.map { cat -> keys.next("${section.id}:${cat.id}") }
+        }
+        HorizontalCarouselScrollContainer(listState = listState) {
+            LazyRow(
+                state = listState,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topPadding, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(
+                    items = categories,
+                    key = { idx, _ -> itemKeys[idx] },
+                ) { _, cat ->
+                    val style = resolveCategoryStyle(cat, section.categoryStyle, section.layout)
+                    CategoryCard(
+                        category = cat,
+                        style = style,
+                        extensionPackageId = extensionPackageId,
+                        onClick = { actions.openCategory(cat) },
+                        onLongClick = { actions.onCategoryMore(cat) },
+                        modifier = Modifier.feedLazyItemAnimation(this),
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val chunks = remember(categories, clampedRows) { categories.chunked(clampedRows) }
+    val colWidth = when (firstResolved) {
+        CategoryStyle.Poster -> 188.dp
+        CategoryStyle.Card -> 176.dp
+        else -> CategoryHorizontalCardWidth
     }
     HorizontalCarouselScrollContainer(listState = listState) {
         LazyRow(
             state = listState,
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topPadding, bottom = 8.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topPadding, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(
-                items = shelf.categories,
-                key = { idx, _ -> itemKeys[idx] },
-            ) { _, cat ->
-                CategoryCard(
-                    category = cat,
-                    extensionPackageId = extensionPackageId,
-                    onClick = { actions.openCategory(cat) },
-                    onLongClick = { actions.onCategoryMore(cat) },
-                    modifier = Modifier.feedLazyItemAnimation(this).width(CategoryHorizontalCardWidth),
-                )
+                items = chunks,
+                key = { colIdx, col -> "${section.id}:ccol:$colIdx:${col.first().id}" },
+            ) { _, group ->
+                Column(
+                    modifier = Modifier
+                        .feedLazyItemAnimation(this)
+                        .width(colWidth),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    group.forEach { cat ->
+                        val style = resolveCategoryStyle(cat, section.categoryStyle, section.layout)
+                        CategoryCard(
+                            category = cat,
+                            style = style,
+                            extensionPackageId = extensionPackageId,
+                            onClick = { actions.openCategory(cat) },
+                            onLongClick = { actions.onCategoryMore(cat) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
         }
     }

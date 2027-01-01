@@ -416,17 +416,10 @@ private fun TimelineChromeContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlayerAudioSettings(
-                entryId = entryId,
                 media = song,
                 quality = quality,
                 liveAudioInfo = session.audioInfoFor(entryId),
-                isAutoQualityActive = session.isAutoQualityActiveFor(entryId),
-                autoQualityStatus = session.autoQualityStatusLabel,
                 outputs = session.audioOutputs,
-                onQualitySelected = { session.selectQuality(entryId, it) },
-                onAutoQualitySelected = { session.selectAutoQuality(entryId) },
-                onOutputSelected = session::selectAudioOutput,
-                onSheetVisibilityChanged = onAudioSettingsVisibilityChanged,
             )
             TrackExtrasPillButtons(
                 chaptersState = chaptersState,

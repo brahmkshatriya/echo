@@ -101,6 +101,7 @@ private class WasmSourceDto(
     val drm: WasmDrmDto? = null,
     val audio: WasmSourceDto? = null,
     val video: WasmSourceDto? = null,
+    val cacheable: Boolean = true,
 )
 
 @Serializable
@@ -355,6 +356,7 @@ private fun EchoPlayerSource.toDriverSource(): WasmSourceDto = when (this) {
         uri = proxyUrl ?: error("Raw byte stream proxy URL unavailable"),
         mimeType = mimeType,
         format = "progressive",
+        cacheable = false,
     )
 }
 

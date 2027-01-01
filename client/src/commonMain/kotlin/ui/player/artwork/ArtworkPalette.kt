@@ -402,7 +402,10 @@ private data class Role(
 // guide candidate selection; the tertiary foreground minimum is mandatory.
 private const val DARK_PRIMARY_CONTAINER_MAX_CHROMA = 0.095
 private const val DARK_PRIMARY_MIN_CONTRAST = 4.0
+private const val DARK_AUX_ACCENT_MIN_CONTRAST = 3.5
 private const val DARK_PRIMARY_MAX_TONE = 0.93
+private const val DARK_ACCENT_MAX_CHROMA = 0.18
+private const val DARK_ACCENT_TARGET_MAX_CHROMA = 0.14
 private const val DARK_AUX_CONTAINER_MAX_TONE = 0.40
 private const val LIGHT_AUX_CONTAINER_MIN_TONE = 0.72
 private const val LIGHT_PRIMARY_CONTAINER_MAX_CHROMA = 0.105
@@ -498,6 +501,50 @@ private fun normalizeAuxPlayerContainer(
     return normalizedContainer to normalizedOnContainer
 }
 
+private fun normalizePlayerAccent(
+    accent: Color,
+    onAccent: Color,
+    container: Color,
+    fallbackHue: Lab,
+    dark: Boolean,
+    darkMinContrast: Double,
+    lightMinContrast: Double,
+): Pair<Color, Color> {
+    val accentLab = accent.toLab()
+    val accentHue = if (accentLab.chroma >= 0.02) accentLab else fallbackHue
+    val accentNeedsAdjustment = if (dark) {
+        accent.luminance() <= container.luminance() ||
+            accent.contrastWith(container) < darkMinContrast ||
+            (accentLab.chroma >= 0.012 && accentLab.l > DARK_PRIMARY_MAX_TONE) ||
+            accentLab.chroma > DARK_ACCENT_MAX_CHROMA
+    } else {
+        accent.contrastWith(container) < lightMinContrast
+    }
+    val adjustedAccent = if (!accentNeedsAdjustment) {
+        accent
+    } else if (dark) {
+        val boundedHue = if (accentHue.chroma > DARK_ACCENT_TARGET_MAX_CHROMA) {
+            accentHue.withHueOffset(0.0, DARK_ACCENT_TARGET_MAX_CHROMA)
+        } else {
+            accentHue
+        }
+        darkPrimaryDistinctFromContainer(boundedHue, container)
+    } else {
+        primaryDistinctFromContainer(accentHue, container)
+    }
+    val adjustedOnAccent = if (!accentNeedsAdjustment && onAccent.contrastWith(adjustedAccent) >= 4.5) {
+        onAccent
+    } else {
+        tintedForeground(
+            adjustedAccent,
+            accentHue,
+            preferDark = if (dark) null else false,
+            preferredTone = if (dark) null else LIGHT_FOREGROUND_START_TONE,
+        )
+    }
+    return adjustedAccent to adjustedOnAccent
+}
+
 internal fun ColorScheme.withPlayerPrimaryContainer(dark: Boolean): ColorScheme {
     val rawContainer = primaryContainer.toLab()
     val hue = if (rawContainer.chroma >= 0.012) rawContainer else primary.toLab()
@@ -507,32 +554,33 @@ internal fun ColorScheme.withPlayerPrimaryContainer(dark: Boolean): ColorScheme 
         onPrimaryContainer.contrastWith(container) >= 5.0
     ) onPrimaryContainer else primaryContainerForeground(container, hue, dark)
 
-    val primaryLab = primary.toLab()
-    val primaryHue = if (primaryLab.chroma >= 0.02) primaryLab else hue
-    val primaryNeedsAdjustment = if (dark) {
-        primary.luminance() <= container.luminance() ||
-            primary.contrastWith(container) < DARK_PRIMARY_MIN_CONTRAST ||
-            (primaryLab.chroma >= 0.012 && primaryLab.l > DARK_PRIMARY_MAX_TONE)
-    } else {
-        primary.contrastWith(container) < LIGHT_PRIMARY_MIN_CONTRAST
-    }
-    val adjustedPrimary = if (!primaryNeedsAdjustment) {
-        primary
-    } else if (dark) {
-        darkPrimaryDistinctFromContainer(primaryHue, container)
-    } else {
-        primaryDistinctFromContainer(primaryHue, container)
-    }
-    val adjustedOnPrimary = if (!primaryNeedsAdjustment && onPrimary.contrastWith(adjustedPrimary) >= 4.5) {
-        onPrimary
-    } else {
-        tintedForeground(
-            adjustedPrimary,
-            primaryHue,
-            preferDark = if (dark) null else false,
-            preferredTone = if (dark) null else LIGHT_FOREGROUND_START_TONE,
-        )
-    }
+    val [adjustedPrimary, adjustedOnPrimary] = normalizePlayerAccent(
+        accent = primary,
+        onAccent = onPrimary,
+        container = container,
+        fallbackHue = hue,
+        dark = dark,
+        darkMinContrast = DARK_PRIMARY_MIN_CONTRAST,
+        lightMinContrast = LIGHT_PRIMARY_MIN_CONTRAST,
+    )
+    val [adjustedSecondary, adjustedOnSecondary] = normalizePlayerAccent(
+        accent = secondary,
+        onAccent = onSecondary,
+        container = container,
+        fallbackHue = hue,
+        dark = dark,
+        darkMinContrast = DARK_AUX_ACCENT_MIN_CONTRAST,
+        lightMinContrast = LIGHT_SECONDARY_MIN_CONTRAST,
+    )
+    val [adjustedTertiary, adjustedOnTertiary] = normalizePlayerAccent(
+        accent = tertiary,
+        onAccent = onTertiary,
+        container = container,
+        fallbackHue = hue,
+        dark = dark,
+        darkMinContrast = DARK_AUX_ACCENT_MIN_CONTRAST,
+        lightMinContrast = LIGHT_TERTIARY_MIN_CONTRAST,
+    )
 
     val [normalizedSecondaryContainer, normalizedOnSecondaryContainer] =
         normalizeAuxPlayerContainer(secondaryContainer, onSecondaryContainer, hue, dark)
@@ -544,8 +592,12 @@ internal fun ColorScheme.withPlayerPrimaryContainer(dark: Boolean): ColorScheme 
         onPrimary = adjustedOnPrimary,
         primaryContainer = container,
         onPrimaryContainer = foreground,
+        secondary = adjustedSecondary,
+        onSecondary = adjustedOnSecondary,
         secondaryContainer = normalizedSecondaryContainer,
         onSecondaryContainer = normalizedOnSecondaryContainer,
+        tertiary = adjustedTertiary,
+        onTertiary = adjustedOnTertiary,
         tertiaryContainer = normalizedTertiaryContainer,
         onTertiaryContainer = normalizedOnTertiaryContainer,
     )
@@ -663,6 +715,93 @@ internal fun CoverStackSeed.categoryCardPalette(dark: Boolean): CategoryCardPale
     }
     val content = tintedForeground(container, vivid, preferDark = false, minimumContrast = 4.6)
     return CategoryCardPalette(container, content)
+}
+
+@Immutable
+internal data class CoverOverlayScrim(
+    val scrimColor: Color,
+    val contentColor: Color,
+    val secondaryContentColor: Color,
+)
+
+internal fun CoverStackSeed.coverOverlayScrim(): CoverOverlayScrim {
+    val baseLab = if (grayscale) {
+        Lab(0.18, 0.0, 0.0)
+    } else {
+        color.toLab().withChroma(0.06, 0.14)
+    }
+    var tone = 0.26
+    var scrim = baseLab.tone(tone).toColor()
+    while (Color.White.contrastWith(scrim) < 7.0 && tone > 0.12) {
+        tone -= 0.02
+        scrim = baseLab.tone(tone).toColor()
+    }
+    val content = tintedForeground(scrim, baseLab, preferDark = false, minimumContrast = 7.0)
+    return CoverOverlayScrim(
+        scrimColor = scrim,
+        contentColor = content,
+        secondaryContentColor = content.copy(alpha = 0.82f),
+    )
+}
+
+@Immutable
+internal data class RichCardPalette(
+    val containerColor: Color,
+    val innerSurfaceColor: Color,
+    val borderColor: Color,
+    val contentColor: Color,
+    val secondaryContentColor: Color,
+    val pillContainerColor: Color,
+    val pillContentColor: Color,
+)
+
+internal fun CoverStackSeed.richCardPalette(
+    dark: Boolean,
+    subtle: Boolean = false,
+): RichCardPalette {
+    val lab = if (grayscale) {
+        Lab(if (dark) 0.24 else 0.90, 0.0, 0.0)
+    } else {
+        val minC = if (subtle) 0.025 else 0.055
+        val maxC = if (subtle) 0.065 else 0.13
+        color.toLab().withChroma(minC, maxC)
+    }
+    val containerTone = when {
+        dark && subtle -> 0.20
+        dark -> 0.22
+        subtle -> 0.94
+        else -> 0.92
+    }
+    val innerTone = when {
+        dark && subtle -> 0.14
+        dark -> 0.16
+        subtle -> 0.98
+        else -> 0.96
+    }
+    val container = lab.tone(containerTone).toColor()
+    val inner = lab.tone(innerTone).toColor()
+    val content = tintedForeground(
+        container,
+        lab,
+        preferDark = !dark,
+        minimumContrast = 6.0,
+    )
+    val pillTone = if (dark) 0.37 else 0.80
+    val pillBg = (
+        if (grayscale) Lab(pillTone, 0.0, 0.0)
+        else color.toLab().withChroma(0.07, 0.16).tone(pillTone)
+    ).toColor()
+    val pillFg = tintedForeground(pillBg, lab, preferDark = !dark, minimumContrast = 5.5)
+    val border = content.copy(alpha = if (dark) 0.14f else 0.12f)
+    return RichCardPalette(
+        containerColor = container,
+        innerSurfaceColor = inner,
+        borderColor = border,
+        contentColor = content,
+        secondaryContentColor = content.copy(alpha = 0.78f),
+        pillContainerColor = pillBg,
+        pillContentColor = pillFg,
+    )
 }
 
 /**

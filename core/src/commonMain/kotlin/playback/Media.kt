@@ -408,11 +408,7 @@ internal fun PlayableMedia.withUpdatedTrackMetadata(
     } else {
         headers
     }
-    val mergedTrack = if (track.playedDurationMs == null && sourceTrack?.playedDurationMs != null) {
-        track.copy(playedDurationMs = sourceTrack.playedDurationMs)
-    } else {
-        track
-    }
+    val mergedTrack = mergeTrackMetadataWithPrevious(previous = sourceTrack, updated = track)
     return copy(
         title = mergedTrack.title.ifBlank { title },
         artist = mergedTrack.artists.joinToString(", ") { it.name }.ifBlank { artist },
@@ -421,5 +417,34 @@ internal fun PlayableMedia.withUpdatedTrackMetadata(
         durationMs = mergedTrack.durationMs ?: durationMs,
         headers = resolvedHeaders,
         sourceTrack = mergedTrack,
+    )
+}
+
+/**
+ * Preserves previously discovered track-level auxiliary streamables (such as track canvases and
+ * subtitles) and [Track.playedDurationMs] when a metadata refresh for the same track transiently
+ * omits them (for example during an extension reload or short network timeout).
+ */
+private fun mergeTrackMetadataWithPrevious(previous: Track?, updated: Track): Track {
+    if (previous == null || previous.id != updated.id) return updated
+    val nextPlayedDuration = updated.playedDurationMs ?: previous.playedDurationMs
+    val preservedAuxiliary = buildList {
+        if (updated.streamables.none { it.kind == Streamable.Kind.BackgroundVideo }) {
+            addAll(previous.streamables.filter { it.kind == Streamable.Kind.BackgroundVideo })
+        }
+        if (updated.streamables.none { it.kind == Streamable.Kind.Subtitle }) {
+            addAll(previous.streamables.filter { it.kind == Streamable.Kind.Subtitle })
+        }
+    }
+    if (nextPlayedDuration == updated.playedDurationMs && preservedAuxiliary.isEmpty()) {
+        return updated
+    }
+    return updated.copy(
+        playedDurationMs = nextPlayedDuration,
+        streamables = if (preservedAuxiliary.isEmpty()) {
+            updated.streamables
+        } else {
+            updated.streamables + preservedAuxiliary
+        },
     )
 }

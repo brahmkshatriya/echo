@@ -75,6 +75,7 @@ import dev.brahmkshatriya.echo.app.platform.clearDesktopWindowAttention
 import dev.brahmkshatriya.echo.app.platform.configureDesktopUiMemoryLimits
 import dev.brahmkshatriya.echo.app.platform.createPlaybackComponent
 import dev.brahmkshatriya.echo.app.platform.installFatalCrashHandler
+import dev.brahmkshatriya.echo.app.platform.isDesktopWindowMinimizedInOs
 import dev.brahmkshatriya.echo.app.platform.requestDesktopWindowAttention
 import dev.brahmkshatriya.echo.app.platform.resolveClampedDesktopWindowPosition
 import dev.brahmkshatriya.echo.app.platform.trimDesktopBackgroundMemory
@@ -508,13 +509,21 @@ private fun ApplicationScope.EchoDesktopApplication(
     }
     LaunchedEffect(windowState.isMinimized, hasInteractiveWebView, hasBackgroundWebView, isUnmountBlocked) {
         // Minimizing stays in the taskbar (never hides to tray), and only unmounts App() when
-        // DesktopUnmountGuard reports no open modals, login forms, text focus, or in-flight work.
+        // genuinely minimized (not merely occluded on Wayland by a virtual desktop switch or
+        // covering window) and DesktopUnmountGuard reports no open modals, login forms, text focus,
+        // or in-flight work.
         if (!windowState.isMinimized || hasInteractiveWebView || hasBackgroundWebView || isUnmountBlocked) {
             minimizedContentUnmounted = false
             return@LaunchedEffect
         }
         delay(MINIMIZED_UNMOUNT_DELAY_MS.milliseconds)
-        if (windowState.isMinimized && !hasInteractiveWebView && !hasBackgroundWebView && !unmountGuard.isUnsafeToUnmount) {
+        if (
+            windowState.isMinimized &&
+            isDesktopWindowMinimizedInOs() &&
+            !hasInteractiveWebView &&
+            !hasBackgroundWebView &&
+            !unmountGuard.isUnsafeToUnmount
+        ) {
             minimizedContentUnmounted = true
         }
     }

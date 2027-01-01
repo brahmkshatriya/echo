@@ -19,6 +19,7 @@ import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketFrameType
 import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketHandler
 import dev.brahmkshatriya.nanowasm.NanoWasmWebSocketSession
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.pluginOrNull
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
@@ -267,10 +268,10 @@ public class EchoHostNetwork(
         },
     )
 
-    private suspend fun ensureWebSocketHttpClient(): HttpClient {
+    internal suspend fun ensureWebSocketHttpClient(): HttpClient {
         check(!closed) { "EchoHostNetwork is closed" }
         val borrowed = borrowedHttpClient
-        if (borrowed?.pluginOrNull(WebSockets) != null) {
+        if (borrowed?.pluginOrNull(WebSockets) != null && borrowed.pluginOrNull(HttpTimeout) == null) {
             return borrowed
         }
         ownedWsHttpClient?.let { return it }

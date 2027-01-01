@@ -230,6 +230,7 @@ internal class FeedPageViewModel(
 
     private fun dynamicCacheBinding(): FeedCacheBinding = FeedCacheBinding(
         repository = extensionComponent.database.feedCache,
+        preferences = extensionComponent.database.feedPreferences,
         key = FeedCacheKey.of(
             extensionId = extensionId,
             accountId = extensionComponent.get(extensionId)?.activeAccountId,

@@ -219,6 +219,7 @@ class ExtensionComponent(
     internal val lifecycleLock = Mutex()
     internal val scope = CoroutineScope(SupervisorJob() + dispatcher)
     val database: EchoDatabase = EchoDatabase(storage)
+    val backgrounds: ExtensionBackgroundCoordinator = ExtensionBackgroundCoordinator(this)
 
     private val registryStore = ExtensionRegistryStore(
         storage = storage,
@@ -562,14 +563,24 @@ class ExtensionComponent(
         get() = extensions.filter { it.hasContentCapabilities && it.isLoaded }
 
     val selectedContentExtension: ManagedExtension?
-        get() = selectedContentExtensionId?.let(::get)?.takeIf { it.isOpenableContent }
-            ?: contentExtensions.firstOrNull()
+        get() {
+            val preferredId = selectedContentExtensionId
+            if (preferredId != null) {
+                val preferred = get(preferredId)?.takeIf { it.isOpenableContent }
+                if (preferred != null) return preferred
+                if (isDiscovering) return null
+            }
+            return contentExtensions.firstOrNull()
+        }
 
     val lyricsExtensions: List<ManagedExtension>
         get() = extensions.filter { it.isLoaded && it.capabilities.hasLyricsCapabilities() }
 
     val trackerExtensions: List<ManagedExtension>
         get() = extensions.filter { it.isLoaded && it.capabilities.hasTrackerCapabilities() }
+
+    val backgroundExtensions: List<ManagedExtension>
+        get() = extensions.filter { it.isLoaded && Capability.Background in it.capabilities }
 
     val playerExtensions: List<ManagedExtension>
         get() = extensions.filter { it.isLoaded && Capability.PlayerEngine in it.capabilities }
@@ -841,6 +852,7 @@ class ExtensionComponent(
                 needsMaterializedLocalCovers = ext.handle?.needsMaterializedLocalCovers ?: true,
                 trackerScope = ext.handle?.trackerScope,
                 trackerProgressIntervalMs = ext.handle?.trackerProgressIntervalMs,
+                backgroundScope = ext.handle?.backgroundScope,
                 playerEngineDescriptor = ext.handle?.playerEngineDescriptor,
                 echoVersion = handleInfo?.echoVersion ?: "0.0.1",
                 platformKind = handleInfo?.platform ?: PlatformKind.Linux,
@@ -994,6 +1006,7 @@ class ExtensionComponent(
             prev.customActions == remote.customActions &&
             prev.cliCommands == remote.cliCommands &&
             prev.playerEngineDescriptor == remote.playerEngineDescriptor &&
+            prev.backgroundScope == remote.backgroundScope &&
             prev.info.version == remote.version
         if (canReuse) return prev
         return RemoteCoreExtensionHandle(
@@ -1005,6 +1018,7 @@ class ExtensionComponent(
             needsMaterializedLocalCovers = remote.needsMaterializedLocalCovers,
             trackerScope = remote.trackerScope,
             trackerProgressIntervalMs = remote.trackerProgressIntervalMs,
+            backgroundScope = remote.backgroundScope,
             playerEngineDescriptor = remote.playerEngineDescriptor,
             cliCommands = remote.cliCommands,
             invokeWire = host::invokeExtensionWire,
@@ -1056,6 +1070,13 @@ class ExtensionComponent(
     }
 
     fun ensureInitializedAsync() {
+        if (remoteHost == null && !initialized && !isClosed) {
+            scope.launch(uiDispatcher) {
+                if (!initialized && !isClosed) {
+                    isDiscovering = true
+                }
+            }
+        }
         scope.launch {
             runCatchingNonCancellation { initialize() }
                 .onFailure { error ->
@@ -1629,8 +1650,19 @@ class ExtensionComponent(
         startNetworkStateMonitoringLocked()
         packageScanner.startDirectoryWatcherLocked()
         loadPersistedRegistryLocked()
+        val preferredId = withContext(uiDispatcher) { selectedContentExtensionId }
+        val bootstrappedSelectedEarly = publishBuiltInsEarly &&
+            preferredId != null &&
+            bootstrapSelectedInstalledExtensionLocked(preferredId)
+        if (bootstrappedSelectedEarly) {
+            syncActiveSelectionLocked()
+            publishStateLocked()
+        }
         packageLoader.registerBuiltInLocked()
-        if (publishBuiltInsEarly) {
+        val preferredReadyEarly = preferredId == null ||
+            extensionMap[preferredId]?.isOpenableContent == true
+        if (publishBuiltInsEarly && !bootstrappedSelectedEarly && preferredReadyEarly) {
+            syncActiveSelectionLocked()
             publishStateLocked()
         }
         packageScanner.syncInstalledFilePackagesLocked()
@@ -1644,6 +1676,17 @@ class ExtensionComponent(
         if (extensionMap.values.any { it.enabled && it.format == EchoPackageFormat.Wasm }) {
             warmWasmHostAsync()
         }
+    }
+
+    private suspend fun bootstrapSelectedInstalledExtensionLocked(preferredId: String): Boolean {
+        val record = installedFileRecords.values.firstOrNull { rec ->
+            rec.manifest.extensions.any { it.id == preferredId }
+        } ?: return false
+        if (packageLoader.tryBootstrapCachedFileEntryLocked(record, preferredId)) {
+            return true
+        }
+        packageScanner.syncSingleInstalledFileLocked(record.fileName, record)
+        return extensionMap[preferredId]?.isOpenableContent == true
     }
 
     internal suspend fun clearLyricsCacheIfApplicable(ext: ManagedExtension) {
