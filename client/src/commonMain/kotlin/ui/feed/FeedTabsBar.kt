@@ -70,7 +70,7 @@ internal fun FeedTabsRow(
     modifier: Modifier = Modifier,
     topPadding: Dp = 0.dp,
 ) {
-    if (tabs.isEmpty()) return
+    if (tabs.size <= 1) return
     val resolvedSelectedId = selectedTabId ?: tabs.firstOrNull()?.id
     val listState = rememberFeedNestedLazyListState()
     val tabsKey = remember(tabs) { tabs.map { it.id to it.title } }
@@ -136,7 +136,6 @@ internal fun FeedTabsRow(
                 pressAnimatable = pressAnimatables[index],
                 leftNeighborPress = pressAnimatables.getOrNull(index - 1),
                 rightNeighborPress = pressAnimatables.getOrNull(index + 1),
-                isSingleTab = tabs.size == 1,
                 onSelect = { onSelectTab(tab) },
             )
         }
@@ -151,7 +150,6 @@ private fun FeedTabButton(
     pressAnimatable: Animatable<Float, AnimationVector1D>,
     leftNeighborPress: Animatable<Float, AnimationVector1D>?,
     rightNeighborPress: Animatable<Float, AnimationVector1D>?,
-    isSingleTab: Boolean,
     onSelect: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -175,16 +173,8 @@ private fun FeedTabButton(
     )
 
     val selfPress = pressAnimatable.value
-    val startDelta = when {
-        isSingleTab -> selfPress.coerceAtLeast(0f)
-        leftNeighborPress != null -> selfPress - leftNeighborPress.value
-        else -> 0f
-    }
-    val endDelta = when {
-        isSingleTab -> selfPress.coerceAtLeast(0f)
-        rightNeighborPress != null -> selfPress - rightNeighborPress.value
-        else -> 0f
-    }
+    val startDelta = if (leftNeighborPress != null) selfPress - leftNeighborPress.value else 0f
+    val endDelta = if (rightNeighborPress != null) selfPress - rightNeighborPress.value else 0f
     val startPadding = (FeedTabBaseHorizontalPadding + FeedTabPressedHorizontalPaddingBoost * startDelta)
         .coerceAtLeast(FeedTabMinHorizontalPadding)
     val endPadding = (FeedTabBaseHorizontalPadding + FeedTabPressedHorizontalPaddingBoost * endDelta)

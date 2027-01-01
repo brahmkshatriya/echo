@@ -200,7 +200,7 @@ internal fun MainExtensionFeedScreen(
 
     val currentFeedHasTabs = selectedExtension != null &&
         viewModel.boundExtensionId == selectedExtension.id &&
-        feedState.tabs.isNotEmpty()
+        feedState.hasVisibleTabs
     val paneTarget = when {
         selectedExtension == null -> MainExtensionPaneTarget.NoExtension
         requiredCapability !in selectedExtension.capabilities ->

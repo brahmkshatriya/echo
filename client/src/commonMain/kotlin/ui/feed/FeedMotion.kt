@@ -238,7 +238,7 @@ internal fun AnimatedFeedTabsBar(
     onSelectTab: (Tab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val visible = tabs.isNotEmpty()
+    val visible = tabs.size > 1
     val visibleState = remember(tabsState) {
         MutableTransitionState(!tabsState.startedEmpty)
     }
@@ -270,7 +270,7 @@ internal fun AnimatedFeedTabsBar(
         exit = feedTabsExitTransition(),
         modifier = modifier,
     ) {
-        if (displayTabs.isEmpty()) return@AnimatedVisibility
+        if (displayTabs.size <= 1) return@AnimatedVisibility
         val displayTabsKey = remember(displayTabs) { displayTabs.map { it.id to it.title } }
         AnimatedContent(
             targetState = displayTabs,

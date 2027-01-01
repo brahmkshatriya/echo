@@ -136,9 +136,12 @@ internal data class FeedUiState(
     val isEmpty: Boolean
         get() = !isInitialLoading && !isRefreshing && !isQueryLoading && error == null && displayItems.isEmpty()
 
+    val hasVisibleTabs: Boolean
+        get() = tabs.size > 1
+
     /** Whether `feedSectionItems` with [showEmptyState] will render any visible cards or tabs. */
     fun hasVisibleSectionContent(showEmptyState: Boolean = false): Boolean =
-        showEmptyState || tabs.isNotEmpty() || !isEmpty || hasActiveControls
+        showEmptyState || hasVisibleTabs || !isEmpty || hasActiveControls
 
     val selectedTab: Tab?
         get() = tabs.firstOrNull { it.id == selectedTabId } ?: tabs.firstOrNull()

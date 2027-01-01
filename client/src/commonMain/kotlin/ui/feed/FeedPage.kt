@@ -375,7 +375,7 @@ internal fun FeedPage(
                     FeedPageTopBar(
                         title = resolvedTitle,
                         subtitle = resolvedSubtitle,
-                        hasTabs = feedState.tabs.isNotEmpty(),
+                        hasTabs = feedState.hasVisibleTabs,
                         hideOnScroll = compactWindow,
                         shapeSeed = feedShapeSeed,
                         shapeColors = headerShapeColors,
@@ -386,7 +386,7 @@ internal fun FeedPage(
                     )
                 },
             ) { innerPadding ->
-                val hasTabs = feedState.tabs.isNotEmpty()
+                val hasTabs = feedState.hasVisibleTabs
                 val bodyModifier = Modifier
                     .fillMaxSize()
                     .feedScaffoldBodyPadding(

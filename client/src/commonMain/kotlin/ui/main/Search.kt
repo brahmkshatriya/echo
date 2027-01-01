@@ -422,7 +422,7 @@ fun Search() {
     }
     val currentFeedHasTabs = activeSearchExtension != null &&
         viewModel.boundExtensionId == activeSearchExtension.id &&
-        feedState.tabs.isNotEmpty()
+        feedState.hasVisibleTabs
     val paneTarget = when {
         selectedExtension == null -> MainExtensionPaneTarget.NoExtension
         !supportsSearch -> MainExtensionPaneTarget.Unsupported(selectedExtension.id, selectedExtension.name)

@@ -162,8 +162,8 @@ internal fun LazyListScope.feedSectionItems(
     onRefreshFeed: (() -> Unit)? = onRetry,
 ) {
     val tabsState = layout.tabsTransitionState(tabsSlotKey)
-    tabsState.recordEmission(state.tabs.isNotEmpty())
-    if (state.tabs.isNotEmpty() || tabsState.keepMountedForExit) {
+    tabsState.recordEmission(state.hasVisibleTabs)
+    if (state.hasVisibleTabs || tabsState.keepMountedForExit) {
         feedTabsStickyHeader(
             key = tabsSlotKey,
             tabsState = tabsState,
