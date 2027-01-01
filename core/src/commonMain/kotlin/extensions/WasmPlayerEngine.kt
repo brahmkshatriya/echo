@@ -116,6 +116,8 @@ class WasmPlayerDeck(
     @Volatile
     private var createdDeck: EchoPlayerDeckCreated? = null
     @Volatile
+    private var initFailure: Throwable? = null
+    @Volatile
     private var rawStreamProxy: HostRawStreamProxy? = null
     private val deckCreated = CompletableDeferred<EchoPlayerDeckCreated>()
     private val commands = Channel<DeckCommand>(Channel.UNLIMITED)
@@ -198,7 +200,7 @@ class WasmPlayerDeck(
                 _events.tryEmit(PlayerDeckEvent.Error(code = "deck-loop-failed", message = msg))
             }
         } finally {
-            drainAndAbortCommands(abortCause)
+            drainAndAbortCommands(initFailure ?: abortCause)
         }
     }
 
@@ -266,9 +268,14 @@ class WasmPlayerDeck(
                 deckCreated.cancel(failure)
                 throw failure
             }
+            initFailure = failure
             deckCreated.completeExceptionally(failure)
             val msg = failure.message ?: "Failed to create player deck"
-            _state.value = _state.value.copy(status = PlayerMediaStatus.Error, errorMessage = msg, errorCause = failure)
+            _state.value = _state.value.copy(
+                status = PlayerMediaStatus.Released,
+                errorMessage = msg,
+                errorCause = failure,
+            )
             _events.tryEmit(PlayerDeckEvent.Error(code = "deck-init-failed", message = msg))
             return null
         }
@@ -846,7 +853,7 @@ class WasmPlayerDeck(
             onAbort = { cause -> resultDeferred.complete(Result.failure(cause)) },
         )
         if (!commands.trySend(command).isSuccess) {
-            return Result.failure(IllegalStateException("Deck command channel closed"))
+            return Result.failure(initFailure ?: IllegalStateException("Deck command channel closed"))
         }
         return try {
             resultDeferred.await()
@@ -877,7 +884,7 @@ class WasmPlayerDeck(
         return if (commands.trySend(command).isSuccess) {
             Result.success(Unit)
         } else {
-            Result.failure(IllegalStateException("Deck command channel closed"))
+            Result.failure(initFailure ?: IllegalStateException("Deck command channel closed"))
         }
     }
 
@@ -886,7 +893,7 @@ class WasmPlayerDeck(
         return if (commands.trySend(DeckCommand(run = block)).isSuccess) {
             Result.success(Unit)
         } else {
-            Result.failure(IllegalStateException("Deck command channel closed"))
+            Result.failure(initFailure ?: IllegalStateException("Deck command channel closed"))
         }
     }
 }

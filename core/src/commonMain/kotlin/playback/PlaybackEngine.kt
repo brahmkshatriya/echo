@@ -541,6 +541,7 @@ class PlaybackEngine(
 
     private fun applyVolumes() {
         decks.forEach { deck ->
+            if (deck.player.state.value.status == PlayerMediaStatus.Released) return@forEach
             val rgMultiplier = replayGainMultiplierFor(deck)
             val maxVol = deck.player.capabilities.maxVolume
             val value = (volume.floatValue * ducking * dismissalGain * deck.gain * rgMultiplier * 100.0)
@@ -675,6 +676,7 @@ class PlaybackEngine(
                     oldSwitch?.join()
                     oldPreload?.join()
                     oldTransition?.join()
+                    pruneReleasedDecks()
                     if (decks.isEmpty()) initializeDecks()
                     failureTitle = "Could not play media"
                     val deck =
@@ -744,7 +746,19 @@ class PlaybackEngine(
         }
     }
 
+    private fun pruneReleasedDecks() {
+        val released = decks.filter { it.player.state.value.status == PlayerMediaStatus.Released }
+        if (released.isEmpty()) return
+        val releasedSet = released.toSet()
+        decks = decks.filterNot { it in releasedSet }
+        if (selected in releasedSet) selected = null
+        if (incoming in releasedSet) incoming = null
+        hasOpenDecksState = decks.isNotEmpty()
+        closeDecks(released)
+    }
+
     private suspend fun ensureStandbyDeck(current: Deck): Deck? {
+        pruneReleasedDecks()
         decks.firstOrNull { it !== current }?.let { return it }
         val engine = activeEngineState ?: return null
         if (closed || decks.isEmpty() || decks.size >= 2) {
@@ -894,7 +908,7 @@ class PlaybackEngine(
                 if (err is CancellationException) throw err
                 if (err == null) return false
                 lastError = err
-            } else if (openedState.status != PlayerMediaStatus.Error) {
+            } else if (openedState.status != PlayerMediaStatus.Error && openedState.status != PlayerMediaStatus.Released) {
                 if (source.id != initialSource.id) {
                     session.selectFallbackQuality(media.id, source.id)
                 }
@@ -995,9 +1009,10 @@ class PlaybackEngine(
         }
         val ready = withTimeoutOrNull(45_000L.milliseconds) {
             deck.player.state.first {
-                it.uri == source.uri &&
-                    (it.status == PlayerMediaStatus.Error ||
-                        (it.status == PlayerMediaStatus.Ready && !it.isBuffering))
+                it.status == PlayerMediaStatus.Released ||
+                    (it.uri == source.uri &&
+                        (it.status == PlayerMediaStatus.Error ||
+                            (it.status == PlayerMediaStatus.Ready && !it.isBuffering)))
             }
         } ?: return Result.failure(IllegalStateException("Timed out opening ${entry.media.title}"))
         return Result.success(ready)
@@ -1170,7 +1185,7 @@ class PlaybackEngine(
                 isRemote && session.isPlaying && state.isPlaying && !state.isBuffering,
                 isSeekingNow,
             )
-            if (state.status == PlayerMediaStatus.Error) {
+            if (state.status == PlayerMediaStatus.Error || state.status == PlayerMediaStatus.Released) {
                 if (!failed)
                     fail(
                         "Playback failed",

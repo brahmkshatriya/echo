@@ -374,10 +374,14 @@ internal class AndroidDexDriverHost(
         val cleanMain = normalizeArchiveEntryPath(artifact.path)
             ?: error("Invalid Android driver path '${artifact.path}'")
         val safePkg = validateSafeExtensionIdentifier(packageId, "packageId")
-        val shaPrefix = artifact.sha256.lowercase().take(16).ifEmpty { "driver" }
+        val filesSnapshot = synchronized(stateLock) { archiveFiles }
+        val stageHash = buildDriverStageMarker(artifact, filesSnapshot, cleanMain)
+        val shaPrefix = artifact.sha256.lowercase().take(16)
+            .ifEmpty { stageHash.lowercase().take(16) }
+            .ifEmpty { "driver" }
         val rootDir = File(context.codeCacheDir, "echo-drivers/$safePkg/$shaPrefix").apply { mkdirs() }
         val optDir = File(rootDir, "oat").apply { mkdirs() }
-        val mainFile = stageFilesAndReleaseArchiveBytes(rootDir, cleanMain)
+        val mainFile = stageFilesAndReleaseArchiveBytes(rootDir, cleanMain, filesSnapshot, stageHash)
 
         val nativeLibPaths = buildSet {
             if (
@@ -407,11 +411,14 @@ internal class AndroidDexDriverHost(
             }
         }.joinToString(File.pathSeparator)
 
-        val loader = DexClassLoader(
-            mainFile.absolutePath,
-            optDir.absolutePath,
-            nativeLibPaths,
-            EchoAndroidDriver::class.java.classLoader,
+        // Reuse the same DexClassLoader for identical staged driver artifacts across hibernation
+        // cycles: Android ART rejects loading the same .so path into a second ClassLoader instance.
+        val canonicalMain = runCatching { mainFile.canonicalPath }.getOrDefault(mainFile.absolutePath)
+        val loader = AndroidDriverClassLoaderCache.getOrCreate(
+            cacheKey = "$canonicalMain|$nativeLibPaths|$stageHash",
+            mainFilePath = mainFile.absolutePath,
+            optDirPath = optDir.absolutePath,
+            nativeLibPaths = nativeLibPaths,
         )
         val loadedClass = loader.loadClass(entryClass)
         val rawInstance = loadedClass.getDeclaredConstructor().newInstance()
@@ -422,11 +429,14 @@ internal class AndroidDexDriverHost(
         return driver
     }
 
-    private fun stageFilesAndReleaseArchiveBytes(rootDir: File, cleanMain: String): File {
+    private fun stageFilesAndReleaseArchiveBytes(
+        rootDir: File,
+        cleanMain: String,
+        filesSnapshot: Map<String, ByteArray>,
+        expectedHash: String,
+    ): File {
         val mainFile = File(rootDir, cleanMain)
         val readyMarker = File(rootDir, ".ready")
-        val filesSnapshot = synchronized(stateLock) { archiveFiles }
-        val expectedHash = buildDriverStageMarker(artifact, filesSnapshot, cleanMain)
         val requiredPaths = buildSet {
             add(cleanMain)
             for (extraPath in artifact.extraFiles.keys) {
@@ -459,6 +469,26 @@ internal class AndroidDexDriverHost(
             archiveFiles = emptyMap()
         }
         return mainFile
+    }
+}
+
+private object AndroidDriverClassLoaderCache {
+    private val lock = Any()
+    private val loaders = LinkedHashMap<String, DexClassLoader>()
+
+    fun getOrCreate(
+        cacheKey: String,
+        mainFilePath: String,
+        optDirPath: String,
+        nativeLibPaths: String,
+    ): DexClassLoader = synchronized(lock) {
+        loaders[cacheKey]?.let { return it }
+        DexClassLoader(
+            mainFilePath,
+            optDirPath,
+            nativeLibPaths,
+            EchoAndroidDriver::class.java.classLoader,
+        ).also { loaders[cacheKey] = it }
     }
 }
 
