@@ -67,6 +67,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
@@ -113,6 +114,11 @@ internal class LazyWasmEchoExtensionHandle(
     )
 
     private val activeDelegateRef = AtomicReference<WasmEchoExtensionHandle?>(initialDelegate)
+
+    // Increments each time a fresh Wasm worker instance is created after wake/recycle, so open
+    // interactive flows can tell when their in-memory extension state has been reset.
+    private val instanceGenerationState = MutableStateFlow(if (initialDelegate != null) 1L else 0L)
+    internal val instanceGeneration: StateFlow<Long> get() = instanceGenerationState
 
     @Volatile
     private var lastActivityMark: TimeMark = TimeSource.Monotonic.markNow()
@@ -268,6 +274,7 @@ internal class LazyWasmEchoExtensionHandle(
             if (replaySelectedIfNeeded && selectedWhileActive.load()) {
                 runCatchingNonCancellation { loaded.selected() }
             }
+            instanceGenerationState.update { it + 1 }
             activeDelegateRef.store(loaded)
             lastActivityMark = TimeSource.Monotonic.markNow()
             loaded

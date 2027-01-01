@@ -87,6 +87,7 @@ import dev.brahmkshatriya.echo.models.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import dev.brahmkshatriya.echo.app.ui.components.BetterNavDisplay
 import dev.brahmkshatriya.echo.app.ui.components.BetterSheet
@@ -400,6 +401,60 @@ private fun AppRoot(
             )
         }
     }
+    // Keep extension workers alive while custom sign-in flows are open: OTP / email-code flows require
+    // leaving Echo to read a code, and background idle sweeps otherwise hibernate Wasm after 5 seconds.
+    LaunchedEffect(extensionComponent, pages) {
+        val pins = mutableMapOf<Long, AutoCloseable>()
+        try {
+            snapshotFlow {
+                pages.filterIsInstance<ExtensionCustomAuth>()
+                    .map { it.flowId to it.extensionId }
+                    .toSet()
+            }.collect { openFlows ->
+                val openFlowIds = openFlows.map { it.first }.toSet()
+                val iterator = pins.entries.iterator()
+                while (iterator.hasNext()) {
+                    val entry = iterator.next()
+                    if (entry.key !in openFlowIds) {
+                        val _ = runCatching { entry.value.close() }
+                        iterator.remove()
+                    }
+                }
+                for (flow in openFlows) {
+                    val flowId = flow.first
+                    val extensionId = flow.second
+                    if (flowId !in pins) {
+                        val handle = extensionComponent.get(extensionId)?.handle ?: continue
+                        val pin = runCatching { handle.pinActive() }.getOrNull() ?: continue
+                        pins[flowId] = pin
+                    }
+                }
+            }
+        } finally {
+            pins.values.forEach { pin ->
+                val _ = runCatching { pin.close() }
+            }
+            pins.clear()
+        }
+    }
+
+    // Cold start only: non-root custom auth steps restored from saved navigation have no backing
+    // extension in-memory flow state. Return them to the root of their auth flow.
+    LaunchedEffect(Unit) {
+        val restoredAuth = pages.filterIsInstance<ExtensionCustomAuth>()
+        val staleFlowIds = restoredAuth.filter { it.step != null }.map { it.flowId }.toSet()
+        if (staleFlowIds.isNotEmpty()) {
+            val rootByFlow = restoredAuth
+                .filter { it.flowId in staleFlowIds && it.step == null }
+                .associateBy { it.flowId }
+            pages.removeAll { it is ExtensionCustomAuth && it.flowId in staleFlowIds }
+            staleFlowIds.forEach { flowId ->
+                val root = rootByFlow[flowId] ?: restoredAuth.first { it.flowId == flowId }
+                pages.add(root.copy(step = null, payload = null, navId = nextAppNavId()))
+            }
+        }
+    }
+
     val extensionAuthController = remember(extensionComponent, rootScope, showAuthMessage, pages, openCustomAuth) {
         ExtensionAuthController(
             extensionComponent = extensionComponent,
@@ -553,6 +608,25 @@ private fun ExtensionCustomAuthRoute(
     pages: NavBackStack<NavKey>,
     authController: ExtensionAuthController,
 ) {
+    val extensionComponent = LocalExtensionComponent.current
+    val generationFlow = remember(auth.extensionId) {
+        extensionComponent.instanceGenerationFlow(auth.extensionId)
+    }
+    LaunchedEffect(generationFlow, auth.flowId) {
+        val flow = generationFlow ?: return@LaunchedEffect
+        val startGen = flow.value
+        flow.collect { gen ->
+            if (gen != startGen) {
+                val matching = pages.filterIsInstance<ExtensionCustomAuth>().filter { it.flowId == auth.flowId }
+                val root = matching.firstOrNull { it.step == null } ?: matching.firstOrNull()
+                if (root != null) {
+                    pages.removeAll { it is ExtensionCustomAuth && it.flowId == auth.flowId }
+                    pages.add(root.copy(step = null, payload = null, navId = nextAppNavId()))
+                    extensionComponent.postMessage("echo", "Sign-in session restarted. Please try again.")
+                }
+            }
+        }
+    }
     ExtensionCustomAuthPage(
         extensionId = auth.extensionId,
         methodId = auth.methodId,

@@ -67,6 +67,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -1292,6 +1293,12 @@ class ExtensionComponent(
 
     suspend fun sweepIdleResourcesNow() {
         sweepIdleWasmWorkers()
+    }
+
+    /** Emits a monotonically increasing worker generation when the extension's Wasm instance is recreated. */
+    fun instanceGenerationFlow(extensionId: String): StateFlow<Long>? {
+        val lazy = extensionMap[extensionId]?.handle as? LazyWasmEchoExtensionHandle ?: return null
+        return lazy.instanceGeneration
     }
 
     private suspend fun sweepIdleWasmWorkers() {
