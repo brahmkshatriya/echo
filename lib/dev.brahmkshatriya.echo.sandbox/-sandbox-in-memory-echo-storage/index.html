@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>SandboxInMemoryEchoStorage — Echo Library Docs</title>
+    <link href="../../../images/logo-icon.svg" rel="icon" type="image/svg">
+        <script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async="async"></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer="defer"></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async="async"></script>
+<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer="defer"></script>
+<link href="../../../images/logo-icon.svg">
+<link href="../../../styles/styles.css" rel="Stylesheet">
+</head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+            <a class="library-name--link" href="../../../index.html" tabindex="1">
+                Echo Library Docs
+            </a>
+        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle"
+                type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">
+1.2.0        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector common-like" data-active="" aria-pressed="true"
+                        data-filter=":lib/commonMain">common</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox"
+                        data-role="dropdown-toggle"
+                        aria-controls="platform-tags-listbox"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-label="Toggle source sets"
+                ></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option common-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":lib/commonMain"
+                                       data-filter=":lib/commonMain"/>
+                                <span class="checkbox--icon"></span>
+                                common
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button"
+                    type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config='{"defaultSize": 280, "minSize": 200, "maxSize": 400}'>
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list"
+                    data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                Echo Library Docs
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="classlike" id="content" pageIds="lib::dev.brahmkshatriya.echo.sandbox/SandboxInMemoryEchoStorage///PointingToDeclaration//-670353282">
+  <div class="breadcrumbs"><a href="../../../index.html">lib</a><span class="delimiter">/</span><a href="../index.html">dev.brahmkshatriya.echo.sandbox</a><span class="delimiter">/</span><span class="current">SandboxInMemoryEchoStorage</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>Sandbox</span><wbr></wbr><span>In</span><wbr></wbr><span>Memory</span><wbr></wbr><span>Echo</span><wbr></wbr><span><span>Storage</span></span></h1>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">class </span><a href="index.html">SandboxInMemoryEchoStorage</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">checkAllowed<span class="token operator">: </span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a><span class="token operator"> = </span>{}</span></span><span class="token punctuation">)</span> : <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/index.html">EchoStorage</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/brahmkshatriya/echo/tree/main/lib/src/commonMain/kotlin/sandbox/EchoSandboxStorage.kt#L35">source</a>)</span></span></div><p class="paragraph">Shared thread-safe in-memory <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/index.html">EchoStorage</a> implementation backing both host default storage and <code class="lang-kotlin">EchoTestStorage</code>.</p></div></div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button><button class="section-tab" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION,EXTENSION_PROPERTY,EXTENSION_FUNCTION">Members &amp; Extensions</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="CONSTRUCTOR">
+        <h2 class="tableheader">Constructors</h2>
+        <div class="table"><a data-name="808311264%2FConstructors%2F-670353282" anchor-label="SandboxInMemoryEchoStorage" id="808311264%2FConstructors%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="CONSTRUCTOR" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-sandbox-in-memory-echo-storage.html"><span>Sandbox</span><wbr></wbr><span>In</span><wbr></wbr><span>Memory</span><wbr></wbr><span>Echo</span><wbr></wbr><span><span>Storage</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="808311264%2FConstructors%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">constructor</span><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">checkAllowed<span class="token operator">: </span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a><span class="token operator"> = </span>{}</span></span><span class="token punctuation">)</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="PROPERTY">
+        <h2 class="tableheader">Properties</h2>
+        <div class="table"><a data-name="1600708950%2FProperties%2F-670353282" anchor-label="cache" id="1600708950%2FProperties%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/cache.html"><span><span>cache</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1600708950%2FProperties%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">val </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/cache.html">cache</a><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage-bucket/index.html">EchoStorageBucket</a></div><div class="brief "><p class="paragraph">Scoped handle for <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-cache/index.html">StorageArea.Cache</a> files and databases.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1912596725%2FProperties%2F-670353282" anchor-label="persistent" id="-1912596725%2FProperties%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/persistent.html"><span><span>persistent</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1912596725%2FProperties%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">val </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/persistent.html">persistent</a><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage-bucket/index.html">EchoStorageBucket</a></div><div class="brief "><p class="paragraph">Scoped handle for <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">StorageArea.Persistent</a> files and databases.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="692385838%2FProperties%2F-670353282" anchor-label="temp" id="692385838%2FProperties%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/temp.html"><span><span>temp</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="692385838%2FProperties%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">val </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/temp.html">temp</a><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage-bucket/index.html">EchoStorageBucket</a></div><div class="brief "><p class="paragraph">Scoped handle for <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-temporary/index.html">StorageArea.Temporary</a> files and databases.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="FUNCTION">
+        <h2 class="tableheader">Functions</h2>
+        <div class="table"><a data-name="1822853886%2FFunctions%2F-670353282" anchor-label="clear" id="1822853886%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="clear.html"><span><span>clear</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1822853886%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="clear.html"><span class="token function">clear</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Clears all stored files and databases across every <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1231695053%2FFunctions%2F-670353282" anchor-label="delete" id="-1231695053%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/delete.html"><span><span>delete</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1231695053%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/delete.html"><span class="token function">delete</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Deletes <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/delete.html">path</a> from <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">StorageArea.Persistent</a>, returning <code class="lang-kotlin">true</code> if anything was deleted.</p></div><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="delete.html"><span class="token function">delete</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token punctuation">, </span></span><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Deletes the file or directory (recursively) at <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/delete.html">path</a> in <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/delete.html">area</a> if present.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1719186349%2FFunctions%2F-670353282" anchor-label="list" id="-1719186349%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/list.html"><span><span>list</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1719186349%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/list.html"><span class="token function">list</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">dir<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator"> = </span><span class="token string">&quot;&quot;</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Lists sorted immediate child entry names inside <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/list.html">dir</a> within <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">StorageArea.Persistent</a>.</p></div><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="list.html"><span class="token function">list</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token punctuation">, </span></span><span class="parameter ">dir<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator"> = </span><span class="token string">&quot;&quot;</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Lists sorted immediate child entry names (both files and subdirectories, non-recursive, without the <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/list.html">dir</a> prefix) inside <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/list.html">dir</a> within <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/list.html">area</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2008153950%2FFunctions%2F-670353282" anchor-label="openDatabase" id="2008153950%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="open-database.html"><span>open</span><wbr></wbr><span><span>Database</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2008153950%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="open-database.html"><span class="token function">openDatabase</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">name<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">schema<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-db-schema/index.html">DbSchema</a><span class="token punctuation">, </span></span><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token operator"> = </span>StorageArea.Persistent</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-database/index.html">EchoDatabase</a></div><div class="brief "><p class="paragraph">Opens or creates an Echo-managed SQLite database scoped to this storage namespace and <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/open-database.html">area</a>, ensuring all tables and indexes declared in <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/open-database.html">schema</a> exist.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-863299017%2FFunctions%2F-670353282" anchor-label="readBytes" id="-863299017%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-bytes.html"><span>read</span><wbr></wbr><span><span>Bytes</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-863299017%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-bytes.html"><span class="token function">readBytes</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Reads raw bytes from <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">StorageArea.Persistent</a> at <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-bytes.html">path</a>, or <code class="lang-kotlin">null</code> if missing.</p></div><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="read-bytes.html"><span class="token function">readBytes</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token punctuation">, </span></span><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Reads raw bytes stored at <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-bytes.html">path</a> in <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-bytes.html">area</a>, returning <code class="lang-kotlin">null</code> if missing or if <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-bytes.html">path</a> is a directory.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1126940537%2FFunctions%2F-670353282" anchor-label="readJson" id="1126940537%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/read-json.html"><span>read</span><wbr></wbr><span><span>Json</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1126940537%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="../../dev.brahmkshatriya.echo.dsl/read-json.html">T</a><span class="token operator">&gt; </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/index.html">EchoStorage</a><span class="token punctuation">.</span><a href="../../dev.brahmkshatriya.echo.dsl/read-json.html"><span class="token function">readJson</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token operator"> = </span>EchoStorage.StorageArea.Persistent</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/read-json.html">T</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Reads and decodes a JSON-serialized value of type <a href="../../dev.brahmkshatriya.echo.dsl/read-json.html">T</a> from <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/index.html">EchoStorage</a> (defaults to <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">EchoStorage.StorageArea.Persistent</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1725902322%2FFunctions%2F-670353282" anchor-label="readText" id="1725902322%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-text.html"><span>read</span><wbr></wbr><span><span>Text</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1725902322%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-text.html"><span class="token function">readText</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Reads UTF-8 text from <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">StorageArea.Persistent</a> at <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-text.html">path</a>, or <code class="lang-kotlin">null</code> if missing.</p></div><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-text.html"><span class="token function">readText</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token punctuation">, </span></span><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Convenience wrapper decoding UTF-8 text from <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/read-bytes.html">readBytes</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2023417547%2FFunctions%2F-670353282" anchor-label="snapshot" id="2023417547%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="snapshot.html"><span><span>snapshot</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2023417547%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="snapshot.html"><span class="token function">snapshot</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-map/index.html">Map</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-pair/index.html">Pair</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token punctuation">, </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">, </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Returns an immutable snapshot of all stored files keyed by <code class="lang-kotlin">(area, path)</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1884463911%2FFunctions%2F-670353282" anchor-label="writeBytes" id="1884463911%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-bytes.html"><span>write</span><wbr></wbr><span><span>Bytes</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1884463911%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-bytes.html"><span class="token function">writeBytes</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">bytes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Writes raw <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-bytes.html">bytes</a> to <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">StorageArea.Persistent</a> at <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-bytes.html">path</a>.</p></div><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="write-bytes.html"><span class="token function">writeBytes</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token punctuation">, </span></span><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">bytes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Writes (creating parent directories if needed, or overwriting) <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-bytes.html">bytes</a> at <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-bytes.html">path</a> inside <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-bytes.html">area</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-891975255%2FFunctions%2F-670353282" anchor-label="writeJson" id="-891975255%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/write-json.html"><span>write</span><wbr></wbr><span><span>Json</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-891975255%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="../../dev.brahmkshatriya.echo.dsl/write-json.html">T</a><span class="token operator">&gt; </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/index.html">EchoStorage</a><span class="token punctuation">.</span><a href="../../dev.brahmkshatriya.echo.dsl/write-json.html"><span class="token function">writeJson</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">value<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/write-json.html">T</a><span class="token punctuation">, </span></span><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token operator"> = </span>EchoStorage.StorageArea.Persistent</span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Encodes <a href="../../dev.brahmkshatriya.echo.dsl/write-json.html">value</a> as JSON and writes it to <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/index.html">EchoStorage</a> (defaults to <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">EchoStorage.StorageArea.Persistent</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-592742472%2FFunctions%2F-670353282" anchor-label="writeText" id="-592742472%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-text.html"><span>write</span><wbr></wbr><span><span>Text</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-592742472%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-text.html"><span class="token function">writeText</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">text<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Writes UTF-8 <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-text.html">text</a> to <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/-persistent/index.html">StorageArea.Persistent</a> at <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-text.html">path</a>.</p></div><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-text.html"><span class="token function">writeText</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">area<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token punctuation">, </span></span><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">text<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Convenience wrapper encoding <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-text.html">text</a> as UTF-8 via <a href="../../dev.brahmkshatriya.echo.dsl/-echo-storage/write-bytes.html">writeBytes</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>made by <a style="color: inherit; text-decoration: underline;" href="https://github.com/brahmkshatriya">@brahmkshatriya</a></div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

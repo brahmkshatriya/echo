@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>RemoteExtensionWireClient — Echo Library Docs</title>
+    <link href="../../../images/logo-icon.svg" rel="icon" type="image/svg">
+        <script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async="async"></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer="defer"></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async="async"></script>
+<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer="defer"></script>
+<link href="../../../images/logo-icon.svg">
+<link href="../../../styles/styles.css" rel="Stylesheet">
+</head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+            <a class="library-name--link" href="../../../index.html" tabindex="1">
+                Echo Library Docs
+            </a>
+        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle"
+                type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">
+1.2.0        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector common-like" data-active="" aria-pressed="true"
+                        data-filter=":lib/commonMain">common</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox"
+                        data-role="dropdown-toggle"
+                        aria-controls="platform-tags-listbox"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-label="Toggle source sets"
+                ></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option common-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":lib/commonMain"
+                                       data-filter=":lib/commonMain"/>
+                                <span class="checkbox--icon"></span>
+                                common
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button"
+                    type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config='{"defaultSize": 280, "minSize": 200, "maxSize": 400}'>
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list"
+                    data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                Echo Library Docs
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="classlike" id="content" pageIds="lib::dev.brahmkshatriya.echo.protocol/RemoteExtensionWireClient///PointingToDeclaration//-670353282">
+  <div class="breadcrumbs"><a href="../../../index.html">lib</a><span class="delimiter">/</span><a href="../index.html">dev.brahmkshatriya.echo.protocol</a><span class="delimiter">/</span><span class="current">RemoteExtensionWireClient</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>Remote</span><wbr></wbr><span>Extension</span><wbr></wbr><span>Wire</span><wbr></wbr><span><span>Client</span></span></h1>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">RemoteExtensionWireClient</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter "><span class="token keyword">val </span>info<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-remote-extension-info/index.html">RemoteExtensionInfo</a><span class="token punctuation">, </span></span><span class="parameter ">rawFactory<span class="token operator">: </span><a href="../-wire-raw-stream-factory/index.html">WireRawStreamFactory</a><span class="token punctuation">, </span></span><span class="parameter ">callEnvelope<span class="token operator">: </span><span class="token keyword">suspend </span><span class="token punctuation">(</span>request<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a></span></span><span class="token punctuation">)</span> : <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/index.html">RemoteExtension</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/brahmkshatriya/echo/tree/main/lib/src/commonMain/kotlin/protocol/RemoteExtensionWireClient.kt#L55">source</a>)</span></span></div><p class="paragraph">Shared client proxy over raw CBOR envelopes implementing <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/index.html">RemoteExtension</a>. Reused by both host-side Wasm proxies and guest-side cross-extension handles.</p></div></div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="CONSTRUCTOR">
+        <h2 class="tableheader">Constructors</h2>
+        <div class="table"><a data-name="971097278%2FConstructors%2F-670353282" anchor-label="RemoteExtensionWireClient" id="971097278%2FConstructors%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="CONSTRUCTOR" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-remote-extension-wire-client.html"><span>Remote</span><wbr></wbr><span>Extension</span><wbr></wbr><span>Wire</span><wbr></wbr><span><span>Client</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="971097278%2FConstructors%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">constructor</span><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">info<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-remote-extension-info/index.html">RemoteExtensionInfo</a><span class="token punctuation">, </span></span><span class="parameter ">rawFactory<span class="token operator">: </span><a href="../-wire-raw-stream-factory/index.html">WireRawStreamFactory</a><span class="token punctuation">, </span></span><span class="parameter ">callEnvelope<span class="token operator">: </span><span class="token keyword">suspend </span><span class="token punctuation">(</span>request<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-byte-array/index.html">ByteArray</a></span></span><span class="token punctuation">)</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="PROPERTY">
+        <h2 class="tableheader">Properties</h2>
+        <div class="table"><a data-name="70551130%2FProperties%2F-670353282" anchor-label="capabilities" id="70551130%2FProperties%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="capabilities.html"><span><span>capabilities</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="70551130%2FProperties%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">val </span><a href="capabilities.html">capabilities</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-set/index.html">Set</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-capability/index.html">Capability</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Set of <a href="../../dev.brahmkshatriya.echo.models/-capability/index.html">Capability</a> flags supported by the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1990755486%2FProperties%2F-670353282" anchor-label="info" id="-1990755486%2FProperties%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="info.html"><span><span>info</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1990755486%2FProperties%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">val </span><a href="info.html">info</a><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-remote-extension-info/index.html">RemoteExtensionInfo</a></div><div class="brief "><p class="paragraph">Summary metadata of the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="FUNCTION">
+        <h2 class="tableheader">Functions</h2>
+        <div class="table"><a data-name="-2048228271%2FFunctions%2F-670353282" anchor-label="backgroundsForTrack" id="-2048228271%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="backgrounds-for-track.html"><span>backgrounds</span><wbr></wbr><span>For</span><wbr></wbr><span><span>Track</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2048228271%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="backgrounds-for-track.html"><span class="token function">backgroundsForTrack</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">track<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a><span class="token punctuation">, </span></span><span class="parameter ">extensionId<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-player-background/index.html">PlayerBackground</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Queries candidate player backgrounds for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/backgrounds-for-track.html">track</a> (originating from <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/backgrounds-for-track.html">extensionId</a>) on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1760694734%2FFunctions%2F-670353282" anchor-label="followCount" id="-1760694734%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="follow-count.html"><span>follow</span><wbr></wbr><span><span>Count</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1760694734%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="follow-count.html"><span class="token function">followCount</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">item<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-actionable/index.html">Actionable</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Returns the follower count for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/follow-count.html">item</a> on the target extension, or <code class="lang-kotlin">null</code> if unavailable.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2024949756%2FFunctions%2F-670353282" anchor-label="homePage" id="2024949756%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="home-page.html"><span>home</span><wbr></wbr><span><span>Page</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2024949756%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="home-page.html"><span class="token function">homePage</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">tab<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-feed-item/index.html">FeedItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads a page of the target extension's home feed.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1179389837%2FFunctions%2F-670353282" anchor-label="homeTabs" id="-1179389837%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="home-tabs.html"><span>home</span><wbr></wbr><span><span>Tabs</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1179389837%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="home-tabs.html"><span class="token function">homeTabs</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads tabs for the target extension's home feed.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1328215909%2FFunctions%2F-670353282" anchor-label="isFollowing" id="-1328215909%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-following.html"><span>is</span><wbr></wbr><span><span>Following</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1328215909%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="is-following.html"><span class="token function">isFollowing</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">item<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-actionable/index.html">Actionable</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Checks whether <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/is-following.html">item</a> is followed on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-442146814%2FFunctions%2F-670353282" anchor-label="isHidden" id="-442146814%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-hidden.html"><span>is</span><wbr></wbr><span><span>Hidden</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-442146814%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="is-hidden.html"><span class="token function">isHidden</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">item<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-actionable/index.html">Actionable</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Checks whether <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/is-hidden.html">item</a> is hidden on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-284061897%2FFunctions%2F-670353282" anchor-label="isLiked" id="-284061897%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-liked.html"><span>is</span><wbr></wbr><span><span>Liked</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-284061897%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="is-liked.html"><span class="token function">isLiked</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">item<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-actionable/index.html">Actionable</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Checks whether <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/is-liked.html">item</a> is liked on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1128162415%2FFunctions%2F-670353282" anchor-label="isSaved" id="-1128162415%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-saved.html"><span>is</span><wbr></wbr><span><span>Saved</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1128162415%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="is-saved.html"><span class="token function">isSaved</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">item<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-actionable/index.html">Actionable</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Checks whether <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/is-saved.html">item</a> is saved in the library on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1809965286%2FFunctions%2F-670353282" anchor-label="libraryPage" id="-1809965286%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="library-page.html"><span>library</span><wbr></wbr><span><span>Page</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1809965286%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="library-page.html"><span class="token function">libraryPage</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">tab<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-feed-item/index.html">FeedItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads a page of the target extension's library feed.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1551231761%2FFunctions%2F-670353282" anchor-label="libraryTabs" id="1551231761%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="library-tabs.html"><span>library</span><wbr></wbr><span><span>Tabs</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1551231761%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="library-tabs.html"><span class="token function">libraryTabs</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads tabs for the target extension's library feed.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-671525050%2FFunctions%2F-670353282" anchor-label="loadAlbum" id="-671525050%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-album.html"><span>load</span><wbr></wbr><span><span>Album</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-671525050%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-album.html"><span class="token function">loadAlbum</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">album<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-album/index.html">Album</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-album/index.html">Album</a></div><div class="brief "><p class="paragraph">Loads full <a href="../../dev.brahmkshatriya.echo.models/-album/index.html">Album</a> metadata from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-2036566671%2FFunctions%2F-670353282" anchor-label="loadAlbumFeed" id="-2036566671%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-album-feed.html"><span>load</span><wbr></wbr><span>Album</span><wbr></wbr><span><span>Feed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2036566671%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-album-feed.html"><span class="token function">loadAlbumFeed</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">album<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-album/index.html">Album</a><span class="token punctuation">, </span></span><span class="parameter ">tab<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-feed-item/index.html">FeedItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads a page of the related feed for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-album-feed.html">album</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="808861290%2FFunctions%2F-670353282" anchor-label="loadAlbumFeedTabs" id="808861290%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-album-feed-tabs.html"><span>load</span><wbr></wbr><span>Album</span><wbr></wbr><span>Feed</span><wbr></wbr><span><span>Tabs</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="808861290%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-album-feed-tabs.html"><span class="token function">loadAlbumFeedTabs</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">album<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-album/index.html">Album</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads related-feed tabs for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-album-feed-tabs.html">album</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2009338432%2FFunctions%2F-670353282" anchor-label="loadAlbumTracks" id="2009338432%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-album-tracks.html"><span>load</span><wbr></wbr><span>Album</span><wbr></wbr><span><span>Tracks</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2009338432%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-album-tracks.html"><span class="token function">loadAlbumTracks</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">album<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-album/index.html">Album</a><span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads paginated tracks for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-album-tracks.html">album</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-2137486524%2FFunctions%2F-670353282" anchor-label="loadArtist" id="-2137486524%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-artist.html"><span>load</span><wbr></wbr><span><span>Artist</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2137486524%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-artist.html"><span class="token function">loadArtist</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">artist<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-artist/index.html">Artist</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-artist/index.html">Artist</a></div><div class="brief "><p class="paragraph">Loads full <a href="../../dev.brahmkshatriya.echo.models/-artist/index.html">Artist</a> metadata from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1940575223%2FFunctions%2F-670353282" anchor-label="loadArtistFeed" id="1940575223%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-artist-feed.html"><span>load</span><wbr></wbr><span>Artist</span><wbr></wbr><span><span>Feed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1940575223%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-artist-feed.html"><span class="token function">loadArtistFeed</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">artist<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-artist/index.html">Artist</a><span class="token punctuation">, </span></span><span class="parameter ">tab<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-feed-item/index.html">FeedItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads a page of the feed for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-artist-feed.html">artist</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-699577696%2FFunctions%2F-670353282" anchor-label="loadArtistFeedTabs" id="-699577696%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-artist-feed-tabs.html"><span>load</span><wbr></wbr><span>Artist</span><wbr></wbr><span>Feed</span><wbr></wbr><span><span>Tabs</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-699577696%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-artist-feed-tabs.html"><span class="token function">loadArtistFeedTabs</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">artist<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-artist/index.html">Artist</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads feed tabs for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-artist-feed-tabs.html">artist</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="71041923%2FFunctions%2F-670353282" anchor-label="loadBackground" id="71041923%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-background.html"><span>load</span><wbr></wbr><span><span>Background</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="71041923%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-background.html"><span class="token function">loadBackground</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">background<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-player-background/index.html">PlayerBackground</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-player-background/index.html">PlayerBackground</a></div><div class="brief "><p class="paragraph">Resolves <a href="../../dev.brahmkshatriya.echo.models/-player-background/media.html">PlayerBackground.media</a> for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-background.html">background</a> on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1069022322%2FFunctions%2F-670353282" anchor-label="loadFeed" id="-1069022322%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-feed.html"><span>load</span><wbr></wbr><span><span>Feed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1069022322%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-feed.html"><span class="token function">loadFeed</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">ref<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-ref/index.html">FeedRef</a><span class="token punctuation">, </span></span><span class="parameter ">tab<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-feed-item/index.html">FeedItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads a dynamic feed page referenced by <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-feed.html">ref</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="105529965%2FFunctions%2F-670353282" anchor-label="loadFeedTabs" id="105529965%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-feed-tabs.html"><span>load</span><wbr></wbr><span>Feed</span><wbr></wbr><span><span>Tabs</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="105529965%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-feed-tabs.html"><span class="token function">loadFeedTabs</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">ref<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-ref/index.html">FeedRef</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads tabs for a dynamic feed referenced by <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-feed-tabs.html">ref</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1931222385%2FFunctions%2F-670353282" anchor-label="loadImage" id="-1931222385%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-image.html"><span>load</span><wbr></wbr><span><span>Image</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1931222385%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-image.html"><span class="token function">loadImage</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">id<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-image-source/index.html">ImageSource</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Resolves an <a href="../../dev.brahmkshatriya.echo.models/-image-source/-custom/index.html">ImageSource.Custom</a> identifier into a concrete <a href="../../dev.brahmkshatriya.echo.models/-image-source/index.html">ImageSource</a>, or <code class="lang-kotlin">null</code> if unavailable.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="941324260%2FFunctions%2F-670353282" anchor-label="loadLyrics" id="941324260%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-lyrics.html"><span>load</span><wbr></wbr><span><span>Lyrics</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="941324260%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-lyrics.html"><span class="token function">loadLyrics</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">lyrics<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-lyrics/index.html">Lyrics</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-lyrics/index.html">Lyrics</a></div><div class="brief "><p class="paragraph">Loads full lyrics content for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-lyrics.html">lyrics</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-952864860%2FFunctions%2F-670353282" anchor-label="loadPlaylist" id="-952864860%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-playlist.html"><span>load</span><wbr></wbr><span><span>Playlist</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-952864860%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-playlist.html"><span class="token function">loadPlaylist</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">playlist<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-playlist/index.html">Playlist</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-playlist/index.html">Playlist</a></div><div class="brief "><p class="paragraph">Loads full <a href="../../dev.brahmkshatriya.echo.models/-playlist/index.html">Playlist</a> metadata from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="215771287%2FFunctions%2F-670353282" anchor-label="loadPlaylistFeed" id="215771287%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-playlist-feed.html"><span>load</span><wbr></wbr><span>Playlist</span><wbr></wbr><span><span>Feed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="215771287%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-playlist-feed.html"><span class="token function">loadPlaylistFeed</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">playlist<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-playlist/index.html">Playlist</a><span class="token punctuation">, </span></span><span class="parameter ">tab<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-feed-item/index.html">FeedItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads a page of the related feed for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-playlist-feed.html">playlist</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-485896960%2FFunctions%2F-670353282" anchor-label="loadPlaylistFeedTabs" id="-485896960%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-playlist-feed-tabs.html"><span>load</span><wbr></wbr><span>Playlist</span><wbr></wbr><span>Feed</span><wbr></wbr><span><span>Tabs</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-485896960%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-playlist-feed-tabs.html"><span class="token function">loadPlaylistFeedTabs</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">playlist<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-playlist/index.html">Playlist</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads related-feed tabs for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-playlist-feed-tabs.html">playlist</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="670143634%2FFunctions%2F-670353282" anchor-label="loadPlaylistTracks" id="670143634%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-playlist-tracks.html"><span>load</span><wbr></wbr><span>Playlist</span><wbr></wbr><span><span>Tracks</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="670143634%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-playlist-tracks.html"><span class="token function">loadPlaylistTracks</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">playlist<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-playlist/index.html">Playlist</a><span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads paginated tracks for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-playlist-tracks.html">playlist</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1384085160%2FFunctions%2F-670353282" anchor-label="loadRadioTracks" id="-1384085160%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-radio-tracks.html"><span>load</span><wbr></wbr><span>Radio</span><wbr></wbr><span><span>Tracks</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1384085160%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-radio-tracks.html"><span class="token function">loadRadioTracks</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">radio<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-radio/index.html">Radio</a><span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads paginated tracks for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-radio-tracks.html">radio</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1221580914%2FFunctions%2F-670353282" anchor-label="loadTrack" id="-1221580914%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-track.html"><span>load</span><wbr></wbr><span><span>Track</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1221580914%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-track.html"><span class="token function">loadTrack</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">track<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a></div><div class="brief "><p class="paragraph">Loads full track metadata (and <a href="../../dev.brahmkshatriya.echo.models/-streamable/index.html">Streamable</a> entries when supported) from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1289697128%2FFunctions%2F-670353282" anchor-label="loadTrackChapters" id="1289697128%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-track-chapters.html"><span>load</span><wbr></wbr><span>Track</span><wbr></wbr><span><span>Chapters</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1289697128%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-track-chapters.html"><span class="token function">loadTrackChapters</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">track<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-chapter/index.html">Chapter</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads chapter markers for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-track-chapters.html">track</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-787070423%2FFunctions%2F-670353282" anchor-label="loadTrackFeed" id="-787070423%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-track-feed.html"><span>load</span><wbr></wbr><span>Track</span><wbr></wbr><span><span>Feed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-787070423%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-track-feed.html"><span class="token function">loadTrackFeed</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">track<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a><span class="token punctuation">, </span></span><span class="parameter ">tab<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-feed-item/index.html">FeedItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads a page of the related feed for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-track-feed.html">track</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-706073934%2FFunctions%2F-670353282" anchor-label="loadTrackFeedTabs" id="-706073934%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="load-track-feed-tabs.html"><span>load</span><wbr></wbr><span>Track</span><wbr></wbr><span>Feed</span><wbr></wbr><span><span>Tabs</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-706073934%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="load-track-feed-tabs.html"><span class="token function">loadTrackFeedTabs</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">track<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads related-feed tabs for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/load-track-feed-tabs.html">track</a> from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1175585125%2FFunctions%2F-670353282" anchor-label="lyricsForTrack" id="-1175585125%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="lyrics-for-track.html"><span>lyrics</span><wbr></wbr><span>For</span><wbr></wbr><span><span>Track</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1175585125%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="lyrics-for-track.html"><span class="token function">lyricsForTrack</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">track<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a><span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-lyrics/index.html">Lyrics</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Finds lyrics candidates matching <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/lyrics-for-track.html">track</a> on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1971310511%2FFunctions%2F-670353282" anchor-label="quickSearch" id="1971310511%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="quick-search.html"><span>quick</span><wbr></wbr><span><span>Search</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1971310511%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="quick-search.html"><span class="token function">quickSearch</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">query<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-quick-search-item/index.html">QuickSearchItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Requests autocomplete suggestions from the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1034080971%2FFunctions%2F-670353282" anchor-label="radioFrom" id="1034080971%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="radio-from.html"><span>radio</span><wbr></wbr><span><span>From</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1034080971%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="radio-from.html"><span class="token function">radioFrom</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">item<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-actionable/index.html">Actionable</a><span class="token punctuation">, </span></span><span class="parameter ">context<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-actionable/index.html">Actionable</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-radio/index.html">Radio</a></div><div class="brief "><p class="paragraph">Creates or resolves a <a href="../../dev.brahmkshatriya.echo.models/-radio/index.html">Radio</a> station seeded from <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/radio-from.html">item</a> (and optional <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/radio-from.html">context</a>) on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-300943104%2FFunctions%2F-670353282" anchor-label="resolveLink" id="-300943104%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="resolve-link.html"><span>resolve</span><wbr></wbr><span><span>Link</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-300943104%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="resolve-link.html"><span class="token function">resolveLink</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">url<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-deep-link-target/index.html">DeepLinkTarget</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Resolves an external <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/resolve-link.html">url</a> into a <a href="../../dev.brahmkshatriya.echo.models/-deep-link-target/index.html">DeepLinkTarget</a> via the target extension, or <code class="lang-kotlin">null</code> if unhandled.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1019507620%2FFunctions%2F-670353282" anchor-label="resolveStream" id="-1019507620%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="resolve-stream.html"><span>resolve</span><wbr></wbr><span><span>Stream</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1019507620%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="resolve-stream.html"><span class="token function">resolveStream</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">track<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-track/index.html">Track</a><span class="token punctuation">, </span></span><span class="parameter ">streamable<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-streamable/index.html">Streamable</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-stream-media/index.html">StreamMedia</a></div><div class="brief "><p class="paragraph">Resolves a <a href="../../dev.brahmkshatriya.echo.models/-streamable/index.html">Streamable</a> from <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/resolve-stream.html">track</a> into a playable <a href="../../dev.brahmkshatriya.echo.models/-stream-media/index.html">StreamMedia</a> via the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1854175715%2FFunctions%2F-670353282" anchor-label="search" id="-1854175715%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="search.html"><span><span>search</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1854175715%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="search.html"><span class="token function">search</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">query<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">tab<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-feed-item/index.html">FeedItem</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Runs search on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-945938386%2FFunctions%2F-670353282" anchor-label="searchLyrics" id="-945938386%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="search-lyrics.html"><span>search</span><wbr></wbr><span><span>Lyrics</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-945938386%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="search-lyrics.html"><span class="token function">searchLyrics</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">query<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">cursor<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-feed-page/index.html">FeedPage</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-lyrics/index.html">Lyrics</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Searches lyrics entries matching <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/search-lyrics.html">query</a> on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1530223034%2FFunctions%2F-670353282" anchor-label="searchTabs" id="1530223034%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="search-tabs.html"><span>search</span><wbr></wbr><span><span>Tabs</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1530223034%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="search-tabs.html"><span class="token function">searchTabs</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">query<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../dev.brahmkshatriya.echo.models/-tab/index.html">Tab</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Loads search filter tabs for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/search-tabs.html">query</a> on the target extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1703736990%2FFunctions%2F-670353282" anchor-label="shareUrl" id="1703736990%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="share-url.html"><span>share</span><wbr></wbr><span><span>Url</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1703736990%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">suspend override </span><span class="token keyword">fun </span><a href="share-url.html"><span class="token function">shareUrl</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">item<span class="token operator">: </span><a href="../../dev.brahmkshatriya.echo.models/-actionable/index.html">Actionable</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></div><div class="brief "><p class="paragraph">Resolves the canonical share URL for <a href="../../dev.brahmkshatriya.echo.dsl/-remote-extension/share-url.html">item</a> via the target extension's <code class="lang-kotlin">actions { share { ... } }</code> handler.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>made by <a style="color: inherit; text-decoration: underline;" href="https://github.com/brahmkshatriya">@brahmkshatriya</a></div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

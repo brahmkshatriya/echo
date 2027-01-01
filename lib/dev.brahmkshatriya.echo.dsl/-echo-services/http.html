@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>http — Echo Library Docs</title>
+    <link href="../../../images/logo-icon.svg" rel="icon" type="image/svg">
+        <script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async="async"></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer="defer"></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async="async"></script>
+<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer="defer"></script>
+<link href="../../../images/logo-icon.svg">
+<link href="../../../styles/styles.css" rel="Stylesheet">
+</head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+            <a class="library-name--link" href="../../../index.html" tabindex="1">
+                Echo Library Docs
+            </a>
+        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle"
+                type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">
+1.2.0        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector common-like" data-active="" aria-pressed="true"
+                        data-filter=":lib/commonMain">common</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox"
+                        data-role="dropdown-toggle"
+                        aria-controls="platform-tags-listbox"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-label="Toggle source sets"
+                ></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option common-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":lib/commonMain"
+                                       data-filter=":lib/commonMain"/>
+                                <span class="checkbox--icon"></span>
+                                common
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button"
+                    type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config='{"defaultSize": 280, "minSize": 200, "maxSize": 400}'>
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list"
+                    data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                Echo Library Docs
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="member" id="content" pageIds="lib::dev.brahmkshatriya.echo.dsl/EchoServices/http/#/PointingToDeclaration//-670353282">
+  <div class="breadcrumbs"><a href="../../../index.html">lib</a><span class="delimiter">/</span><a href="../index.html">dev.brahmkshatriya.echo.dsl</a><span class="delimiter">/</span><a href="index.html">EchoServices</a><span class="delimiter">/</span><span class="current">http</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span><span>http</span></span></h1>
+  </div>
+  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">val </span><a href="http.html">http</a><span class="token operator">: </span><span data-unresolved-link="io.ktor.client/HttpClient///PointingToDeclaration/">HttpClient</span><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/brahmkshatriya/echo/tree/main/lib/src/commonMain/kotlin/dsl/CapabilityDsl.kt#L120">source</a>)</span></span></div><p class="paragraph">Host-managed Ktor <span data-unresolved-link="io.ktor.client/HttpClient///PointingToDeclaration/">HttpClient</span> restricted by Gradle <code class="lang-kotlin">permissions { http(...) }</code>.</p><p class="paragraph">Uses <code class="lang-kotlin">expectSuccess = false</code> (non-2xx responses do not throw; check <code class="lang-kotlin">response.status.value</code>) with host-side redirect enforcement (<code class="lang-kotlin">Authorization</code>/<code class="lang-kotlin">Cookie</code> stripped across origins).</p><ul><li><p class="paragraph"><strong>Disabling redirects </strong>&<strong> cookies:</strong> Derive a client with <code class="lang-kotlin">http.config { followRedirects = false }</code> (or <code class="lang-kotlin">HttpClient { followRedirects = false }</code>) to receive raw 3xx responses and inspect <code class="lang-kotlin">Location</code> or intermediate <code class="lang-kotlin">Set-Cookie</code> headers. When <code class="lang-kotlin">followRedirects = true</code> (default), the host follows up to 10 redirects without a cookie jar (<code class="lang-kotlin">response.request.url</code> remains the initial URL and intermediate 3xx <code class="lang-kotlin">Set-Cookie</code> headers are not forwarded to guest <code class="lang-kotlin">HttpCookies</code>).</p></li><li><p class="paragraph"><strong>Per-request timeouts:</strong> Install Ktor <code class="lang-kotlin">HttpTimeout</code> (<code class="lang-kotlin">connectTimeoutMillis</code> and <code class="lang-kotlin">socketTimeoutMillis</code> clamped <code class="lang-kotlin">100 ms..120 s</code>; <code class="lang-kotlin">requestTimeoutMillis</code> clamped <code class="lang-kotlin">100 ms..120 s</code> or <code class="lang-kotlin">HttpTimeoutConfig.INFINITE_TIMEOUT_MS</code> for streaming). The Wasm CPU deadline pauses while waiting on host HTTP I/O (including streaming chunks), WebSockets, and TCP/UDP sockets.</p></li><li><p class="paragraph"><strong>Large transfers </strong>&<strong> streaming:</strong> Responses up to 1 MiB transfer inline; larger responses, SSE (<code class="lang-kotlin">text/event-stream</code>), NDJSON, and multi-chunk streams stream transparently (up to 16 concurrent open streams, 60 s idle timeout per stream). Request bodies over 1 MiB stream in 512 KiB chunks up to 128 MiB (up to 16 concurrent uploads, staged host-side before send). Headers starting with <code class="lang-kotlin">X-Ktor-Wasi-</code> are reserved and stripped; HTTP permission failures in <code class="lang-kotlin">.ewasm</code> surface as <code class="lang-kotlin">IllegalStateException(&quot;Host HTTP request failed&quot;)</code>.</p></li><li><p class="paragraph"><strong>WebSockets </strong>&<strong> raw sockets:</strong> Derive unproxied WebSocket clients via <code class="lang-kotlin">http.config { install(WebSockets) }</code> and close them in <a href="../-echo-scope/on-stop.html">EchoScope.onStop</a> (<code class="lang-kotlin">permissions { webSocket(...) }</code>; <code class="lang-kotlin">WebSockets</code> is already provided by the Echo host runtime, no extra dependency needed). Raw sockets via Ktor <code class="lang-kotlin">aSocket</code> require <code class="lang-kotlin">permissions { tcp(...); udp(...) }</code> (max 64 open sockets per VM; unsupported on Web/WasmJS).</p></li><li><p class="paragraph"><strong>Platform engines:</strong> Uses OkHttp (Android/JVM), Curl (Linux), WinHTTP (Windows), Darwin (macOS/iOS), and browser <code class="lang-kotlin">fetch</code> (Web, subject to CORS and browser-forbidden headers such as <code class="lang-kotlin">User-Agent</code>, <code class="lang-kotlin">Cookie</code>, <code class="lang-kotlin">Referer</code>, and hidden <code class="lang-kotlin">Set-Cookie</code>).</p></li></ul><h3 class="">Using a custom proxy</h3><p class="paragraph">To route HTTP or WebSocket requests through an extension-configured proxy (for example from a user setting), create a dedicated Ktor <code class="lang-kotlin">HttpClient</code> with <code class="lang-kotlin">engine { proxy = ... }</code> instead of <code class="lang-kotlin">http.config { ... }</code> (which shares the default unproxied engine), and close it in <a href="../-echo-scope/on-stop.html">EchoScope.onStop</a>:</p><div class="sample-container"><pre><code class="block lang-kotlin" theme="idea">val proxyClient = HttpClient {<br>    expectSuccess = false<br>    install(WebSockets) // optional, for proxied WebSockets<br>    engine {<br>        proxy = ProxyBuilder.http(Url(&quot;http://user:pass@127.0.0.1:8080&quot;))<br>        // or: proxy = ProxyBuilder.socks(&quot;127.0.0.1&quot;, 1080)<br>    }<br>}<br>onStop { proxyClient.close() }</code></pre><span class="copy-tooltip"><div class="copy-popup-wrapper popup-to-left"><span class="copy-popup-icon"></span><span>Content copied to clipboard</span></div><span class="copy-icon"></span></span></div><ul><li><p class="paragraph"><strong>Permissions:</strong> No extra manifest permission is needed for the proxy endpoint itself; target hosts (including HTTP redirect hops and WebSockets) are still checked against <code class="lang-kotlin">permissions { http(...) }</code> / <code class="lang-kotlin">permissions { webSocket(...) }</code>.</p></li><li><p class="paragraph"><strong>Platform support:</strong> Linux (Curl) and Apple (Darwin) support <code class="lang-kotlin">http://</code>, <code class="lang-kotlin">https://</code>, and <code class="lang-kotlin">socks5://</code> (with or without auth); Android/JVM (OkHttp) supports <code class="lang-kotlin">http://</code> (with or without auth) and unauthenticated <code class="lang-kotlin">socks5://</code>; Windows (WinHTTP) supports unauthenticated <code class="lang-kotlin">http://</code>/<code class="lang-kotlin">https://</code> only (no <code class="lang-kotlin">socks5://</code> or proxy auth); browser WasmJS throws <code class="lang-kotlin">EchoError.NotSupported</code>.</p></li><li><p class="paragraph"><strong>Media playback:</strong> To also route audio/video playback through a proxy, pass <code class="lang-kotlin">proxyUrl</code> on <a href="../../dev.brahmkshatriya.echo.models/-stream-media/-http/index.html">StreamMedia.Http</a> or <a href="../../dev.brahmkshatriya.echo.models/to-stream-media.html">String.toStreamMedia</a>.</p></li></ul></div></div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>made by <a style="color: inherit; text-decoration: underline;" href="https://github.com/brahmkshatriya">@brahmkshatriya</a></div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

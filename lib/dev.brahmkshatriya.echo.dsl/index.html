@@ -1,0 +1,1541 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>dev.brahmkshatriya.echo.dsl — Echo Library Docs</title>
+    <link href="../../images/logo-icon.svg" rel="icon" type="image/svg">
+        <script>var pathToRoot = "../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../scripts/sourceset_dependencies.js" async="async"></script>
+<link href="../../styles/style.css" rel="Stylesheet">
+<link href="../../styles/main.css" rel="Stylesheet">
+<link href="../../styles/prism.css" rel="Stylesheet">
+<link href="../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../scripts/navigation-loader.js" async="async"></script>
+<script type="text/javascript" src="../../scripts/platform-content-handler.js" async="async"></script>
+<script type="text/javascript" src="../../scripts/main.js" defer="defer"></script>
+<script type="text/javascript" src="../../scripts/prism.js" async="async"></script>
+<script type="text/javascript" src="../../ui-kit/ui-kit.min.js" defer="defer"></script>
+<link href="../../images/logo-icon.svg">
+<link href="../../styles/styles.css" rel="Stylesheet">
+</head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+            <a class="library-name--link" href="../../index.html" tabindex="1">
+                Echo Library Docs
+            </a>
+        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle"
+                type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">
+1.2.0        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector common-like" data-active="" aria-pressed="true"
+                        data-filter=":lib/commonMain">common</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox"
+                        data-role="dropdown-toggle"
+                        aria-controls="platform-tags-listbox"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-label="Toggle source sets"
+                ></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option common-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":lib/commonMain"
+                                       data-filter=":lib/commonMain"/>
+                                <span class="checkbox--icon"></span>
+                                common
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button"
+                    type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config='{"defaultSize": 280, "minSize": 200, "maxSize": 400}'>
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list"
+                    data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                Echo Library Docs
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="package" id="content" pageIds="lib::dev.brahmkshatriya.echo.dsl////PointingToDeclaration//-670353282">
+  <div class="breadcrumbs"><a href="../../index.html">lib</a><span class="delimiter">/</span><span class="current">dev.brahmkshatriya.echo.dsl</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span><span>Package-level</span></span> <span><span>declarations</span></span></h1>
+    <div class="platform-hinted UnderCoverText" data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><p class="paragraph">Declarative extension authoring DSL (<a href="extension.html">extension</a>, <a href="-echo-scope/index.html">EchoScope</a>, <a href="-echo-services/index.html">EchoServices</a>), capability scopes (including <a href="-background-feature-scope/index.html">BackgroundFeatureScope</a>), settings, storage/SQLite, accounts, WebView, cross-extension IPC, local files, <a href="-echo-image-processor/index.html">EchoImageProcessor</a>, declarative UI, CLI commands, player engines, and native drivers.</p></div></div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="TYPE">Types</button><button class="section-tab" data-togglable="FUNCTION,EXTENSION_FUNCTION">Functions</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="TYPE">
+        <h2 class="tableheader">Types</h2>
+        <div class="table"><a data-name="408907192%2FClasslikes%2F-670353282" anchor-label="ActionsFeatureScope" id="408907192%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-actions-feature-scope/index.html"><span>Actions</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="408907192%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-actions-feature-scope/index.html">ActionsFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for user library, social, share, and custom menu actions (<a href="-echo-scope/actions.html">EchoScope.actions</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-988241914%2FClasslikes%2F-670353282" anchor-label="AlbumFeatureScope" id="-988241914%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-album-feature-scope/index.html"><span>Album</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-988241914%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-album-feature-scope/index.html">AlbumFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for loading albums, album track lists, and optional related shelves (<a href="-echo-scope/albums.html">EchoScope.albums</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-464909846%2FClasslikes%2F-670353282" anchor-label="ArtistFeatureScope" id="-464909846%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-artist-feature-scope/index.html"><span>Artist</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-464909846%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-artist-feature-scope/index.html">ArtistFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for loading artist profiles and artist discography/feed shelves (<a href="-echo-scope/artists.html">EchoScope.artists</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1114338391%2FClasslikes%2F-670353282" anchor-label="AuthFeatureScope" id="-1114338391%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-auth-feature-scope/index.html"><span>Auth</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1114338391%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-auth-feature-scope/index.html">AuthFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for user authentication and active-account lifecycle (<a href="-echo-scope/auth.html">EchoScope.auth</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1515333277%2FClasslikes%2F-670353282" anchor-label="BackgroundFeatureScope" id="-1515333277%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-background-feature-scope/index.html"><span>Background</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1515333277%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-background-feature-scope/index.html">BackgroundFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for custom song-player backgrounds (<a href="-echo-scope/background.html">EchoScope.background</a>, <a href="../dev.brahmkshatriya.echo.models/-capability/-background/index.html">Capability.Background</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-23484554%2FClasslikes%2F-670353282" anchor-label="CliArgs" id="-23484554%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-cli-args/index.html"><span>Cli</span><wbr></wbr><span><span>Args</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-23484554%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-cli-args/index.html">CliArgs</a></div><div class="brief "><p class="paragraph">Convenience accessor over parsed CLI arguments passed to a <code class="lang-kotlin">cli { command(...) }</code> handler.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1757477003%2FClasslikes%2F-670353282" anchor-label="CliCommandBuilderScope" id="1757477003%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-cli-command-builder-scope/index.html"><span>Cli</span><wbr></wbr><span>Command</span><wbr></wbr><span>Builder</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1757477003%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-cli-command-builder-scope/index.html">CliCommandBuilderScope</a></div><div class="brief "><p class="paragraph">Builder scope for defining a single extension CLI command inside <code class="lang-kotlin">cli { command(...) { ... } }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1935122583%2FClasslikes%2F-670353282" anchor-label="CliExecutionScope" id="1935122583%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-cli-execution-scope/index.html"><span>Cli</span><wbr></wbr><span>Execution</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1935122583%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-cli-execution-scope/index.html">CliExecutionScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Execution receiver inside a <code class="lang-kotlin">cli { command(...) { handle { ... } } }</code> block.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1611935627%2FClasslikes%2F-670353282" anchor-label="CliFeatureScope" id="-1611935627%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-cli-feature-scope/index.html"><span>Cli</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1611935627%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-cli-feature-scope/index.html">CliFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Registration scope exposed via <a href="-echo-scope/cli.html">EchoScope.cli</a> for interactive CLI subcommands (<code class="lang-kotlin">echoapp --cli ext &lt;id&gt; &lt;command&gt;</code>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-724051853%2FClasslikes%2F-670353282" anchor-label="CustomLoginScope" id="-724051853%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-custom-login-scope/index.html"><span>Custom</span><wbr></wbr><span>Login</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-724051853%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-custom-login-scope/index.html">CustomLoginScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">DSL scope configuring a declarative Material3 sign-in UI inside <code class="lang-kotlin">auth { customLogin(...) { ... } }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-235764897%2FClasslikes%2F-670353282" anchor-label="CustomLoginStepScope" id="-235764897%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-custom-login-step-scope/index.html"><span>Custom</span><wbr></wbr><span>Login</span><wbr></wbr><span>Step</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-235764897%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-custom-login-step-scope/index.html">CustomLoginStepScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">DSL scope configuring a named step inside <code class="lang-kotlin">auth { customLogin(...) { step(id) { ... } } }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-303085094%2FClasslikes%2F-670353282" anchor-label="CustomSettingScope" id="-303085094%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-custom-setting-scope/index.html"><span>Custom</span><wbr></wbr><span>Setting</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-303085094%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-custom-setting-scope/index.html">CustomSettingScope</a> : <a href="-setting-state-scope/index.html">SettingStateScope</a></div><div class="brief "><p class="paragraph">DSL scope configuring an inline declarative Material3 settings block inside <code class="lang-kotlin">settings.custom(key, ...) { ... }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1401358371%2FClasslikes%2F-670353282" anchor-label="CustomUiBlockScope" id="1401358371%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-custom-ui-block-scope/index.html"><span>Custom</span><wbr></wbr><span>Ui</span><wbr></wbr><span>Block</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1401358371%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-custom-ui-block-scope/index.html">CustomUiBlockScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">DSL scope configuring a named reusable/interactive feed UI block inside <code class="lang-kotlin">ui { block(id) { ... } }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1523667760%2FClasslikes%2F-670353282" anchor-label="CustomUiScreenScope" id="1523667760%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-custom-ui-screen-scope/index.html"><span>Custom</span><wbr></wbr><span>Ui</span><wbr></wbr><span>Screen</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1523667760%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-custom-ui-screen-scope/index.html">CustomUiScreenScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">DSL scope configuring a named full-page custom declarative screen inside <code class="lang-kotlin">ui { screen(id) { ... } }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1894457387%2FClasslikes%2F-670353282" anchor-label="DynamicFeedsScope" id="-1894457387%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-dynamic-feeds-scope/index.html"><span>Dynamic</span><wbr></wbr><span>Feeds</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1894457387%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-dynamic-feeds-scope/index.html">DynamicFeedsScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for dynamic child feeds opened via <a href="../dev.brahmkshatriya.echo.models/-feed-ref/index.html">FeedRef</a> (<a href="-echo-scope/feeds.html">EchoScope.feeds</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1020109796%2FClasslikes%2F-670353282" anchor-label="EchoAccounts" id="1020109796%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-accounts/index.html"><span>Echo</span><wbr></wbr><span><span>Accounts</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1020109796%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-accounts/index.html">EchoAccounts</a></div><div class="brief "><p class="paragraph">Account and OS-encrypted per-account secret manager exposed via <a href="-echo-services/accounts.html">EchoServices.accounts</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-2079835896%2FClasslikes%2F-670353282" anchor-label="EchoBundle" id="-2079835896%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-bundle/index.html"><span>Echo</span><wbr></wbr><span><span>Bundle</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2079835896%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-bundle/index.html">EchoBundle</a></div><div class="brief "><p class="paragraph">Registry of all <a href="-extension-definition/index.html">ExtensionDefinition</a>s compiled into a Wasm extension module.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-609716684%2FClasslikes%2F-670353282" anchor-label="EchoCliSession" id="-609716684%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-cli-session/index.html"><span>Echo</span><wbr></wbr><span>Cli</span><wbr></wbr><span><span>Session</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-609716684%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-cli-session/index.html">EchoCliSession</a></div><div class="brief "><p class="paragraph">Host-provided interactive terminal session available to extension <code class="lang-kotlin">cli { command(...) }</code> handlers.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1631145967%2FClasslikes%2F-670353282" anchor-label="EchoDatabase" id="1631145967%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-database/index.html"><span>Echo</span><wbr></wbr><span><span>Database</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1631145967%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-database/index.html">EchoDatabase</a></div><div class="brief "><p class="paragraph">Structured SQLite database handle opened via <a href="-echo-storage/open-database.html">EchoStorage.openDatabase</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-154180168%2FClasslikes%2F-670353282" anchor-label="EchoDslException" id="-154180168%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-dsl-exception/index.html"><span>Echo</span><wbr></wbr><span>Dsl</span><wbr></wbr><span><span>Exception</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-154180168%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-echo-dsl-exception/index.html">EchoDslException</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter "><span class="token keyword">val </span>extensionId<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>errors<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span></span></span><span class="token punctuation">)</span> : <a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-illegal-argument-exception/index.html">IllegalArgumentException</a></div><div class="brief "><p class="paragraph">Exception thrown when an Echo extension DSL block is missing required declarations or contains invalid configuration (such as missing <code class="lang-kotlin">feed</code>, <code class="lang-kotlin">page</code>, <code class="lang-kotlin">load</code>, <code class="lang-kotlin">tracks</code>, or <code class="lang-kotlin">onComplete</code>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="974858134%2FClasslikes%2F-670353282" anchor-label="EchoEventEmitter" id="974858134%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-event-emitter/index.html"><span>Echo</span><wbr></wbr><span>Event</span><wbr></wbr><span><span>Emitter</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="974858134%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><span class="token keyword">interface </span><a href="-echo-event-emitter/index.html">EchoEventEmitter</a></div><div class="brief "><p class="paragraph">Host push-event channel exposed via <a href="-echo-services/events.html">EchoServices.events</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1436155793%2FClasslikes%2F-670353282" anchor-label="EchoExtensionRuntime" id="1436155793%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-extension-runtime/index.html"><span>Echo</span><wbr></wbr><span>Extension</span><wbr></wbr><span><span>Runtime</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1436155793%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-extension-runtime/index.html">EchoExtensionRuntime</a></div><div class="brief "><p class="paragraph">Shared runtime dispatch contract implemented by both in-process <a href="-echo-runtime-instance/index.html">EchoRuntimeInstance</a> and sandboxed Wasm <code class="lang-kotlin">LoadedWasmEchoExtension</code> instances.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="375689526%2FClasslikes%2F-670353282" anchor-label="EchoExtensions" id="375689526%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-extensions/index.html"><span>Echo</span><wbr></wbr><span><span>Extensions</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="375689526%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-extensions/index.html">EchoExtensions</a></div><div class="brief "><p class="paragraph">Cross-extension discovery and invocation service exposed via <a href="-echo-services/extensions.html">EchoServices.extensions</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-399565983%2FClasslikes%2F-670353282" anchor-label="EchoFiles" id="-399565983%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-files/index.html"><span>Echo</span><wbr></wbr><span><span>Files</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-399565983%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-files/index.html">EchoFiles</a></div><div class="brief "><p class="paragraph">Permission-gated host local file and folder service exposed via <a href="-echo-services/files.html">EchoServices.files</a> (requires <code class="lang-kotlin">permissions { files() }</code>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-771518172%2FClasslikes%2F-670353282" anchor-label="EchoHostServices" id="-771518172%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-host-services/index.html"><span>Echo</span><wbr></wbr><span>Host</span><wbr></wbr><span><span>Services</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-771518172%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-echo-host-services/index.html">EchoHostServices</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter "><span class="token keyword">val </span>info<span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-extension-info/index.html">ExtensionInfo</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>http<span class="token operator">: </span><span data-unresolved-link="io.ktor.client/HttpClient///PointingToDeclaration/">HttpClient</span><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>storage<span class="token operator">: </span><a href="-echo-storage/index.html">EchoStorage</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>accounts<span class="token operator">: </span><a href="-echo-accounts/index.html">EchoAccounts</a><span class="token operator"> = </span>InMemoryEchoAccounts()<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>messages<span class="token operator">: </span><a href="-echo-messages/index.html">EchoMessages</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>webView<span class="token operator">: </span><a href="-echo-web-view/index.html">EchoWebView</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>extensions<span class="token operator">: </span><a href="-echo-extensions/index.html">EchoExtensions</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>initialNetworkState<span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-network-state/index.html">NetworkState</a><span class="token operator"> = </span>NetworkState.Unmetered<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>log<span class="token operator">: </span><a href="-echo-logger/index.html">EchoLogger</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>events<span class="token operator">: </span><a href="-echo-event-emitter/index.html">EchoEventEmitter</a><span class="token operator"> = </span>NoOpEchoEventEmitter<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>packageStorage<span class="token operator">: </span><a href="-echo-storage/index.html">EchoStorage</a><span class="token operator"> = </span>storage<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>initialSettings<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-map/index.html">Map</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token operator"> = </span>emptyMap()<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>writeSetting<span class="token operator">: </span><span class="token keyword">suspend </span><span class="token punctuation">(</span>key<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span>encodedValue<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a><span class="token operator"> = </span>{ _, _ -&gt; }<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>driver<span class="token operator">: </span><a href="-echo-native-driver/index.html">EchoNativeDriver</a><span class="token operator"> = </span>UnsupportedEchoNativeDriver<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>cliSession<span class="token operator">: </span><a href="-echo-cli-session/index.html">EchoCliSession</a><span class="token operator"> = </span>NonInteractiveEchoCliSession<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>files<span class="token operator">: </span><a href="-echo-files/index.html">EchoFiles</a><span class="token operator"> = </span>UnsupportedEchoFiles<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>imageProcessor<span class="token operator">: </span><a href="-echo-image-processor/index.html">EchoImageProcessor</a><span class="token operator"> = </span>UnsupportedEchoImageProcessor</span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Host service bundle injected by the Echo runtime when instantiating an <a href="-extension-definition/index.html">ExtensionDefinition</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-545606477%2FClasslikes%2F-670353282" anchor-label="EchoImageProcessor" id="-545606477%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-image-processor/index.html"><span>Echo</span><wbr></wbr><span>Image</span><wbr></wbr><span><span>Processor</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-545606477%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-image-processor/index.html">EchoImageProcessor</a></div><div class="brief "><p class="paragraph">Host-backed image resizing and re-encoding service exposed via <a href="-echo-services/image-processor.html">EchoServices.imageProcessor</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1993760838%2FClasslikes%2F-670353282" anchor-label="EchoLogger" id="-1993760838%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-logger/index.html"><span>Echo</span><wbr></wbr><span><span>Logger</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1993760838%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-logger/index.html">EchoLogger</a></div><div class="brief "><p class="paragraph">Structured host logger exposed via <a href="-echo-services/log.html">EchoScope.log</a>, tagged with the extension ID.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1490361662%2FClasslikes%2F-670353282" anchor-label="EchoMessages" id="1490361662%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-messages/index.html"><span>Echo</span><wbr></wbr><span><span>Messages</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1490361662%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-messages/index.html">EchoMessages</a></div><div class="brief "><p class="paragraph">User-visible notification/toast surface exposed via <a href="-echo-services/messages.html">EchoServices.messages</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="10159691%2FClasslikes%2F-670353282" anchor-label="EchoNativeDriver" id="10159691%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-native-driver/index.html"><span>Echo</span><wbr></wbr><span>Native</span><wbr></wbr><span><span>Driver</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="10159691%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-native-driver/index.html">EchoNativeDriver</a></div><div class="brief "><p class="paragraph">Bridge to an optional platform-specific native driver bundled inside a universal <code class="lang-kotlin">.ewasm</code> package (<code class="lang-kotlin">manifest.artifacts.drivers</code>, requires <code class="lang-kotlin">permissions { nativeDriver() }</code>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-845155894%2FClasslikes%2F-670353282" anchor-label="EchoNetwork" id="-845155894%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-network/index.html"><span>Echo</span><wbr></wbr><span><span>Network</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-845155894%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-network/index.html">EchoNetwork</a></div><div class="brief "><p class="paragraph">Current host connectivity state exposed via <a href="-echo-services/network.html">EchoScope.network</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1834115335%2FClasslikes%2F-670353282" anchor-label="EchoPlayerEngineScope" id="1834115335%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-player-engine-scope/index.html"><span>Echo</span><wbr></wbr><span>Player</span><wbr></wbr><span>Engine</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1834115335%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-player-engine-scope/index.html">EchoPlayerEngineScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">DSL scope for registering a cross-platform playback engine inside <code class="lang-kotlin">extension { player(...) { ... } }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1272742581%2FClasslikes%2F-670353282" anchor-label="EchoRuntimeInstance" id="-1272742581%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-runtime-instance/index.html"><span>Echo</span><wbr></wbr><span>Runtime</span><wbr></wbr><span><span>Instance</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1272742581%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-echo-runtime-instance/index.html">EchoRuntimeInstance</a> : <a href="-echo-extension-runtime/index.html">EchoExtensionRuntime</a></div><div class="brief "><p class="paragraph">Live instantiated Echo extension backing host dispatch and sandboxed Wasm CBOR bridges.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="673233444%2FClasslikes%2F-670353282" anchor-label="EchoScope" id="673233444%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-scope/index.html"><span>Echo</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="673233444%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-scope/index.html">EchoScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Root configuration DSL receiver passed to <a href="extension.html">extension</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1069824404%2FClasslikes%2F-670353282" anchor-label="EchoServices" id="-1069824404%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-services/index.html"><span>Echo</span><wbr></wbr><span><span>Services</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1069824404%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Host services exposed on <a href="-echo-scope/index.html">EchoScope</a> and every nested capability DSL scope (<code class="lang-kotlin">home</code>, <code class="lang-kotlin">tracks</code>, <code class="lang-kotlin">auth</code>, <code class="lang-kotlin">actions</code>, <code class="lang-kotlin">ui</code>, <code class="lang-kotlin">player</code>, <code class="lang-kotlin">cli</code>, <code class="lang-kotlin">settings</code>, etc.).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-477429852%2FClasslikes%2F-670353282" anchor-label="EchoSettingCodec" id="-477429852%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-setting-codec/index.html"><span>Echo</span><wbr></wbr><span>Setting</span><wbr></wbr><span><span>Codec</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-477429852%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">object </span><a href="-echo-setting-codec/index.html">EchoSettingCodec</a></div><div class="brief "><p class="paragraph">Wire-format string codecs shared between Echo's extension settings DSL and client settings UI.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="826542621%2FClasslikes%2F-670353282" anchor-label="EchoStorage" id="826542621%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-storage/index.html"><span>Echo</span><wbr></wbr><span><span>Storage</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="826542621%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-storage/index.html">EchoStorage</a></div><div class="brief "><p class="paragraph">Sandboxed host-managed file and SQLite storage exposed via <a href="-echo-services/storage.html">EchoServices.storage</a> (and shared package-wide via <a href="-echo-services/package-storage.html">EchoServices.packageStorage</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="299315795%2FClasslikes%2F-670353282" anchor-label="EchoStorageBucket" id="299315795%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-storage-bucket/index.html"><span>Echo</span><wbr></wbr><span>Storage</span><wbr></wbr><span><span>Bucket</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="299315795%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-echo-storage-bucket/index.html">EchoStorageBucket</a></div><div class="brief "><p class="paragraph">Area-bound view of an <a href="-echo-storage/index.html">EchoStorage</a> bucket (accessed via <a href="-echo-storage/persistent.html">EchoStorage.persistent</a>, <a href="-echo-storage/cache.html">EchoStorage.cache</a>, or <a href="-echo-storage/temp.html">EchoStorage.temp</a>) so callers don't have to repeat <code class="lang-kotlin">StorageArea</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-2066711581%2FClasslikes%2F-670353282" anchor-label="EchoUiContainerScope" id="-2066711581%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-ui-container-scope/index.html"><span>Echo</span><wbr></wbr><span>Ui</span><wbr></wbr><span>Container</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2066711581%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">class </span><a href="-echo-ui-container-scope/index.html">EchoUiContainerScope</a></div><div class="brief "><p class="paragraph">Pure builder scope for constructing a tree of <a href="../dev.brahmkshatriya.echo.models/-echo-ui-node/index.html">EchoUiNode</a> elements inside <a href="echo-ui.html">echoUi</a> or declarative <code class="lang-kotlin">render { ... }</code> callbacks.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="736866062%2FClasslikes%2F-670353282" anchor-label="EchoUiRenderScope" id="736866062%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-ui-render-scope/index.html"><span>Echo</span><wbr></wbr><span>Ui</span><wbr></wbr><span>Render</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="736866062%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-echo-ui-render-scope/index.html">EchoUiRenderScope</a> : <a href="-echo-ui-container-scope/index.html">EchoUiContainerScope</a>, <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Service-aware declarative UI builder receiver passed to <code class="lang-kotlin">render { ... }</code> callbacks inside <code class="lang-kotlin">ui { block/screen }</code>, <code class="lang-kotlin">settings.custom(...)</code>, and <code class="lang-kotlin">auth { customLogin(...) }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="207275032%2FClasslikes%2F-670353282" anchor-label="EchoUiScope" id="207275032%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-ui-scope/index.html"><span>Echo</span><wbr></wbr><span>Ui</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="207275032%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-ui-scope/index.html">EchoUiScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Declarative Material3 UI registration scope exposed via <a href="-echo-scope/ui.html">EchoScope.ui</a> for reusable feed blocks (<a href="-echo-ui-scope/block.html">block</a>) and standalone custom screens (<a href="-echo-ui-scope/screen.html">screen</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1072854465%2FClasslikes%2F-670353282" anchor-label="EchoWebView" id="-1072854465%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-echo-web-view/index.html"><span>Echo</span><wbr></wbr><span>Web</span><wbr></wbr><span><span>View</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1072854465%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-echo-web-view/index.html">EchoWebView</a></div><div class="brief "><p class="paragraph">Host WebView automation/login runner exposed via <a href="-echo-services/web-view.html">EchoServices.webView</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="464865601%2FClasslikes%2F-670353282" anchor-label="ExtensionDefinition" id="464865601%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-extension-definition/index.html"><span>Extension</span><wbr></wbr><span><span>Definition</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="464865601%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-extension-definition/index.html">ExtensionDefinition</a></div><div class="brief "><p class="paragraph">Reusable blueprint describing an Echo extension built with <a href="extension.html">extension</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1099078285%2FClasslikes%2F-670353282" anchor-label="FeedFeatureScope" id="-1099078285%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-feed-feature-scope/index.html"><span>Feed</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1099078285%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-feed-feature-scope/index.html">FeedFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for standalone feed pages (<a href="-echo-scope/home.html">EchoScope.home</a> and <a href="-echo-scope/library.html">EchoScope.library</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-497116195%2FClasslikes%2F-670353282" anchor-label="FeedScope" id="-497116195%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-feed-scope/index.html"><span>Feed</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-497116195%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-feed-scope/index.html">FeedScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Unified DSL for every tabbed, cursor-paginated feed in Echo (<a href="-echo-scope/home.html">home</a>, <a href="-echo-scope/library.html">library</a>, <a href="-echo-scope/search.html">search</a>, <a href="-echo-scope/feeds.html">feeds</a>, <a href="-echo-scope/tracks.html">tracks</a>, <a href="-echo-scope/albums.html">albums</a>, <a href="-echo-scope/artists.html">artists</a>, and <a href="-echo-scope/playlists.html">playlists</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="506045382%2FClasslikes%2F-670353282" anchor-label="FollowActionScope" id="506045382%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-follow-action-scope/index.html"><span>Follow</span><wbr></wbr><span>Action</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="506045382%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-follow-action-scope/index.html">FollowActionScope</a> : <a href="-toggle-action-scope/index.html">ToggleActionScope</a></div><div class="brief "><p class="paragraph">Configuration DSL inside <code class="lang-kotlin">actions { follow { ... } }</code> (<a href="../dev.brahmkshatriya.echo.models/-capability/-follow/index.html">Capability.Follow</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-46447168%2FClasslikes%2F-670353282" anchor-label="FormLoginScope" id="-46447168%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-form-login-scope/index.html"><span>Form</span><wbr></wbr><span>Login</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-46447168%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-form-login-scope/index.html">FormLoginScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">DSL scope configuring a native credential form inside <code class="lang-kotlin">auth { formLogin(...) { ... } }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1809596761%2FClasslikes%2F-670353282" anchor-label="ImagesFeatureScope" id="1809596761%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-images-feature-scope/index.html"><span>Images</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1809596761%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-images-feature-scope/index.html">ImagesFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for lazily resolving <a href="../dev.brahmkshatriya.echo.models/-image-source/-custom/index.html">ImageSource.Custom</a> references on demand (<a href="-echo-scope/images.html">EchoScope.images</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-968946946%2FClasslikes%2F-670353282" anchor-label="InMemoryEchoAccounts" id="-968946946%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-in-memory-echo-accounts/index.html"><span>In</span><wbr></wbr><span>Memory</span><wbr></wbr><span>Echo</span><wbr></wbr><span><span>Accounts</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-968946946%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">class </span><a href="-in-memory-echo-accounts/index.html">InMemoryEchoAccounts</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">onActiveAccountChanged<span class="token operator">: </span><span class="token keyword">suspend </span><span class="token punctuation">(</span><a href="../dev.brahmkshatriya.echo.models/-account/index.html">Account</a><span class="token operator">?</span><span class="token punctuation">, </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-map/index.html">Map</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">onReauthRequested<span class="token operator">: </span><span class="token keyword">suspend </span><span class="token punctuation">(</span>accountId<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token punctuation">, </span>message<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a><span class="token operator">?</span><span class="token operator"> = </span>null</span></span><span class="token punctuation">)</span> : <a href="-echo-accounts/index.html">EchoAccounts</a></div><div class="brief "><p class="paragraph">In-memory <a href="-echo-accounts/index.html">EchoAccounts</a> implementation used by default in headless hosts and unit tests.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-357910775%2FClasslikes%2F-670353282" anchor-label="InMemoryEchoDatabase" id="-357910775%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-in-memory-echo-database/index.html"><span>In</span><wbr></wbr><span>Memory</span><wbr></wbr><span>Echo</span><wbr></wbr><span><span>Database</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-357910775%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="-in-memory-echo-database/index.html">InMemoryEchoDatabase</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">schema<span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-db-schema/index.html">DbSchema</a></span></span><span class="token punctuation">)</span> : <a href="-echo-database/index.html">EchoDatabase</a></div><div class="brief "><p class="paragraph">Pure-Kotlin thread-safe in-memory <a href="-echo-database/index.html">EchoDatabase</a> implementation backing headless hosts and <code class="lang-kotlin">EchoTestStorage</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-203508484%2FClasslikes%2F-670353282" anchor-label="LinksFeatureScope" id="-203508484%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-links-feature-scope/index.html"><span>Links</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-203508484%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-links-feature-scope/index.html">LinksFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for resolving external URLs and custom protocol links (<a href="-echo-scope/links.html">EchoScope.links</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-415508131%2FClasslikes%2F-670353282" anchor-label="LyricsFeatureScope" id="-415508131%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-lyrics-feature-scope/index.html"><span>Lyrics</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-415508131%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-lyrics-feature-scope/index.html">LyricsFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for track-matched and free-text lyrics (<a href="-echo-scope/lyrics.html">EchoScope.lyrics</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-398767585%2FClasslikes%2F-670353282" anchor-label="NonInteractiveEchoCliSession" id="-398767585%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-non-interactive-echo-cli-session/index.html"><span>Non</span><wbr></wbr><span>Interactive</span><wbr></wbr><span>Echo</span><wbr></wbr><span>Cli</span><wbr></wbr><span><span>Session</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-398767585%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">object </span><a href="-non-interactive-echo-cli-session/index.html">NonInteractiveEchoCliSession</a> : <a href="-echo-cli-session/index.html">EchoCliSession</a></div><div class="brief "><p class="paragraph">Fallback <a href="-echo-cli-session/index.html">EchoCliSession</a> used when no interactive CLI client is attached.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="719095604%2FClasslikes%2F-670353282" anchor-label="NoOpEchoEventEmitter" id="719095604%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-no-op-echo-event-emitter/index.html"><span>No</span><wbr></wbr><span>Op</span><wbr></wbr><span>Echo</span><wbr></wbr><span>Event</span><wbr></wbr><span><span>Emitter</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="719095604%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">object </span><a href="-no-op-echo-event-emitter/index.html">NoOpEchoEventEmitter</a> : <a href="-echo-event-emitter/index.html">EchoEventEmitter</a></div><div class="brief "><p class="paragraph">No-op <a href="-echo-event-emitter/index.html">EchoEventEmitter</a> used when no event listener is attached.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="685786811%2FClasslikes%2F-670353282" anchor-label="PlaylistEditScope" id="685786811%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-playlist-edit-scope/index.html"><span>Playlist</span><wbr></wbr><span>Edit</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="685786811%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-playlist-edit-scope/index.html">PlaylistEditScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Configuration DSL inside <code class="lang-kotlin">playlists { editing { ... } }</code> for user playlist management.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1280912063%2FClasslikes%2F-670353282" anchor-label="PlaylistFeatureScope" id="1280912063%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-playlist-feature-scope/index.html"><span>Playlist</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1280912063%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-playlist-feature-scope/index.html">PlaylistFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for loading playlists, playlist tracks, optional related shelves, and playlist editing (<a href="-echo-scope/playlists.html">EchoScope.playlists</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1019531770%2FClasslikes%2F-670353282" anchor-label="RadioFeatureScope" id="1019531770%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-radio-feature-scope/index.html"><span>Radio</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1019531770%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-radio-feature-scope/index.html">RadioFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for dynamic radio generation and radio track pagination (<a href="-echo-scope/radio.html">EchoScope.radio</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2090634362%2FClasslikes%2F-670353282" anchor-label="RemoteExtension" id="2090634362%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-remote-extension/index.html"><span>Remote</span><wbr></wbr><span><span>Extension</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2090634362%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-remote-extension/index.html">RemoteExtension</a></div><div class="brief "><p class="paragraph">Authorized proxy handle to a sibling Echo extension obtained from <a href="-echo-extensions/get.html">EchoExtensions.get</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="586914857%2FClasslikes%2F-670353282" anchor-label="SearchFeatureScope" id="586914857%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-search-feature-scope/index.html"><span>Search</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="586914857%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-search-feature-scope/index.html">SearchFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for search results and optional quick-search suggestions (<a href="-echo-scope/search.html">EchoScope.search</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1413704862%2FClasslikes%2F-670353282" anchor-label="SearchSuggestionsScope" id="-1413704862%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-search-suggestions-scope/index.html"><span>Search</span><wbr></wbr><span>Suggestions</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1413704862%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-search-suggestions-scope/index.html">SearchSuggestionsScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Configuration DSL inside <code class="lang-kotlin">search { suggestions { ... } }</code> for autocomplete and search history (<a href="../dev.brahmkshatriya.echo.models/-capability/-quick-search/index.html">Capability.QuickSearch</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="480589902%2FClasslikes%2F-670353282" anchor-label="SettingProperty" id="480589902%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-setting-property/index.html"><span>Setting</span><wbr></wbr><span><span>Property</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="480589902%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="-setting-property/index.html">T</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Live handle to a persisted preference declared on <a href="-settings-scope/index.html">SettingsScope</a> or <a href="-setting-state-scope/index.html">SettingStateScope</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1500449442%2FClasslikes%2F-670353282" anchor-label="SettingsScope" id="1500449442%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-settings-scope/index.html"><span>Settings</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1500449442%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-settings-scope/index.html">SettingsScope</a> : <a href="-setting-state-scope/index.html">SettingStateScope</a></div><div class="brief "><p class="paragraph">Declarative settings builder exposed via <a href="-echo-scope/settings.html">EchoScope.settings</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-637041376%2FClasslikes%2F-670353282" anchor-label="SettingStateScope" id="-637041376%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-setting-state-scope/index.html"><span>Setting</span><wbr></wbr><span>State</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-637041376%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-setting-state-scope/index.html">SettingStateScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Declares unrendered persisted setting properties backed by Echo's settings store.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1599294953%2FClasslikes%2F-670353282" anchor-label="ToggleActionScope" id="1599294953%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-toggle-action-scope/index.html"><span>Toggle</span><wbr></wbr><span>Action</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1599294953%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-toggle-action-scope/index.html">ToggleActionScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Configuration DSL for boolean toggle actions (<a href="-actions-feature-scope/like.html">ActionsFeatureScope.like</a>, <a href="-actions-feature-scope/save.html">ActionsFeatureScope.save</a>, <a href="-actions-feature-scope/hide.html">ActionsFeatureScope.hide</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1470740573%2FClasslikes%2F-670353282" anchor-label="TrackerFeatureScope" id="1470740573%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-tracker-feature-scope/index.html"><span>Tracker</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1470740573%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-tracker-feature-scope/index.html">TrackerFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for playback state tracking and scrobbling (<a href="-echo-scope/tracker.html">EchoScope.tracker</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1524100960%2FClasslikes%2F-670353282" anchor-label="TrackerMarkScope" id="1524100960%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-tracker-mark-scope/index.html"><span>Tracker</span><wbr></wbr><span>Mark</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1524100960%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-tracker-mark-scope/index.html">TrackerMarkScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Configuration DSL inside <code class="lang-kotlin">tracker { mark { ... } }</code> for scrobbling / listen-marking (<a href="../dev.brahmkshatriya.echo.models/-capability/-tracker-mark/index.html">Capability.TrackerMark</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1636304554%2FClasslikes%2F-670353282" anchor-label="TrackFeatureScope" id="1636304554%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-track-feature-scope/index.html"><span>Track</span><wbr></wbr><span>Feature</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1636304554%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-track-feature-scope/index.html">TrackFeatureScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">Capability DSL for loading track metadata, resolving playable streams, chapters, and related feeds (<a href="-echo-scope/tracks.html">EchoScope.tracks</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1878632114%2FClasslikes%2F-670353282" anchor-label="UnsupportedEchoFiles" id="1878632114%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-unsupported-echo-files/index.html"><span>Unsupported</span><wbr></wbr><span>Echo</span><wbr></wbr><span><span>Files</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1878632114%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">object </span><a href="-unsupported-echo-files/index.html">UnsupportedEchoFiles</a> : <a href="-echo-files/index.html">EchoFiles</a></div><div class="brief "><p class="paragraph">Default <a href="-echo-files/index.html">EchoFiles</a> used when local file access is unavailable or not granted to an extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1499900798%2FClasslikes%2F-670353282" anchor-label="UnsupportedEchoImageProcessor" id="-1499900798%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-unsupported-echo-image-processor/index.html"><span>Unsupported</span><wbr></wbr><span>Echo</span><wbr></wbr><span>Image</span><wbr></wbr><span><span>Processor</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1499900798%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">object </span><a href="-unsupported-echo-image-processor/index.html">UnsupportedEchoImageProcessor</a> : <a href="-echo-image-processor/index.html">EchoImageProcessor</a></div><div class="brief "><p class="paragraph">Default <a href="-echo-image-processor/index.html">EchoImageProcessor</a> used when host-side image re-encoding is unavailable.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="590171610%2FClasslikes%2F-670353282" anchor-label="UnsupportedEchoNativeDriver" id="590171610%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-unsupported-echo-native-driver/index.html"><span>Unsupported</span><wbr></wbr><span>Echo</span><wbr></wbr><span>Native</span><wbr></wbr><span><span>Driver</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="590171610%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">object </span><a href="-unsupported-echo-native-driver/index.html">UnsupportedEchoNativeDriver</a> : <a href="-echo-native-driver/index.html">EchoNativeDriver</a></div><div class="brief "><p class="paragraph">Default <a href="-echo-native-driver/index.html">EchoNativeDriver</a> used when an extension has no bundled driver for the current platform.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1175886708%2FClasslikes%2F-670353282" anchor-label="WebLoginScope" id="1175886708%2FClasslikes%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-web-login-scope/index.html"><span>Web</span><wbr></wbr><span>Login</span><wbr></wbr><span><span>Scope</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1175886708%2FClasslikes%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="-web-login-scope/index.html">WebLoginScope</a> : <a href="-echo-services/index.html">EchoServices</a></div><div class="brief "><p class="paragraph">DSL scope configuring an interactive browser sign-in flow inside <code class="lang-kotlin">auth { webLogin(...) { ... } }</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="FUNCTION">
+        <h2 class="tableheader">Functions</h2>
+        <div class="table"><a data-name="1221079085%2FFunctions%2F-670353282" anchor-label="callCbor" id="1221079085%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="call-cbor.html"><span>call</span><wbr></wbr><span><span>Cbor</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1221079085%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="call-cbor.html">Res</a><span class="token operator">&gt; </span><a href="-echo-native-driver/index.html">EchoNativeDriver</a><span class="token punctuation">.</span><a href="call-cbor.html"><span class="token function">callCbor</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">method<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="call-cbor.html">Res</a></div><div class="brief "><p class="paragraph">Invokes <a href="call-cbor.html">method</a> with an empty payload and decodes the CBOR response as <a href="call-cbor.html">Res</a>.</p></div><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="call-cbor.html">Req</a><span class="token punctuation">, </span><span class="token keyword">reified </span><a href="call-cbor.html">Res</a><span class="token operator">&gt; </span><a href="-echo-native-driver/index.html">EchoNativeDriver</a><span class="token punctuation">.</span><a href="call-cbor.html"><span class="token function">callCbor</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">method<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">request<span class="token operator">: </span><a href="call-cbor.html">Req</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="call-cbor.html">Res</a></div><div class="brief "><p class="paragraph">Encodes <a href="call-cbor.html">request</a> as CBOR, invokes <a href="call-cbor.html">method</a>, and decodes the CBOR response as <a href="call-cbor.html">Res</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1135889074%2FFunctions%2F-670353282" anchor-label="callCborUnit" id="1135889074%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="call-cbor-unit.html"><span>call</span><wbr></wbr><span>Cbor</span><wbr></wbr><span><span>Unit</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1135889074%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="call-cbor-unit.html">Req</a><span class="token operator">&gt; </span><a href="-echo-native-driver/index.html">EchoNativeDriver</a><span class="token punctuation">.</span><a href="call-cbor-unit.html"><span class="token function">callCborUnit</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">method<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">request<span class="token operator">: </span><a href="call-cbor-unit.html">Req</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Encodes <a href="call-cbor-unit.html">request</a> as CBOR and invokes <a href="call-cbor-unit.html">method</a>, ignoring any response payload.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-620647171%2FFunctions%2F-670353282" anchor-label="contains" id="-620647171%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="contains.html"><span><span>contains</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-620647171%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-set/index.html">Set</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="contains.html"><span class="token function">contains</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this multi-choice or extension-picker setting contains <a href="contains.html">value</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="492175122%2FFunctions%2F-670353282" anchor-label="echoUi" id="492175122%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="echo-ui.html"><span>echo</span><wbr></wbr><span><span>Ui</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="492175122%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="echo-ui.html"><span class="token function">echoUi</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">id<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">surfaceId<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">block<span class="token operator">: </span><a href="-echo-ui-container-scope/index.html">EchoUiContainerScope</a><span class="token punctuation">.</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-feed-item/-custom/index.html">FeedItem.Custom</a></div><div class="brief "><p class="paragraph">Builds an inline <a href="../dev.brahmkshatriya.echo.models/-feed-item/-custom/index.html">FeedItem.Custom</a> from a declarative <a href="-echo-ui-container-scope/index.html">EchoUiContainerScope</a> block (no <a href="-echo-services/index.html">EchoServices</a> receiver required).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-466651682%2FFunctions%2F-670353282" anchor-label="extension" id="-466651682%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="extension.html"><span><span>extension</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-466651682%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="extension.html"><span class="token function">extension</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">block<span class="token operator">: </span><a href="-echo-scope/index.html">EchoScope</a><span class="token punctuation">.</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="-extension-definition/index.html">ExtensionDefinition</a></div><div class="brief "><p class="paragraph">Entry-point builder creating an <a href="-extension-definition/index.html">ExtensionDefinition</a> for a cross-platform Echo extension.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1084505828%2FFunctions%2F-670353282" anchor-label="isAtLeast" id="1084505828%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-at-least.html"><span>is</span><wbr></wbr><span>At</span><wbr></wbr><span><span>Least</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1084505828%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-at-least.html"><span class="token function">isAtLeast</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this integer setting is greater than or equal to <a href="is-at-least.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-at-least.html"><span class="token function">isAtLeast</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this 64-bit integer setting is greater than or equal to <a href="is-at-least.html">value</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-648645956%2FFunctions%2F-670353282" anchor-label="isAtMost" id="-648645956%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-at-most.html"><span>is</span><wbr></wbr><span>At</span><wbr></wbr><span><span>Most</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-648645956%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-at-most.html"><span class="token function">isAtMost</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this integer setting is less than or equal to <a href="is-at-most.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-at-most.html"><span class="token function">isAtMost</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this 64-bit integer setting is less than or equal to <a href="is-at-most.html">value</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1497143702%2FFunctions%2F-670353282" anchor-label="isBlank" id="1497143702%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-blank.html"><span>is</span><wbr></wbr><span><span>Blank</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1497143702%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-blank.html"><span class="token function">isBlank</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this string setting is empty or blank.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1488716861%2FFunctions%2F-670353282" anchor-label="isEmpty" id="1488716861%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-empty.html"><span>is</span><wbr></wbr><span><span>Empty</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1488716861%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-set/index.html">Set</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-empty.html"><span class="token function">isEmpty</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this multi-choice or extension-picker setting has no selections.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-949544818%2FFunctions%2F-670353282" anchor-label="isEqualTo" id="-949544818%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-equal-to.html"><span>is</span><wbr></wbr><span>Equal</span><wbr></wbr><span><span>To</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-949544818%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-equal-to.html"><span class="token function">isEqualTo</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this boolean setting equals <a href="is-equal-to.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-equal-to.html"><span class="token function">isEqualTo</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this integer setting equals <a href="is-equal-to.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-equal-to.html"><span class="token function">isEqualTo</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this 64-bit integer setting equals <a href="is-equal-to.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-equal-to.html"><span class="token function">isEqualTo</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this string/choice setting equals <a href="is-equal-to.html">value</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-73632266%2FFunctions%2F-670353282" anchor-label="isFalse" id="-73632266%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-false.html"><span>is</span><wbr></wbr><span><span>False</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-73632266%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-false.html"><span class="token function">isFalse</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this boolean setting is <code class="lang-kotlin">false</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1623662254%2FFunctions%2F-670353282" anchor-label="isGreaterThan" id="1623662254%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-greater-than.html"><span>is</span><wbr></wbr><span>Greater</span><wbr></wbr><span><span>Than</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1623662254%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-greater-than.html"><span class="token function">isGreaterThan</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this integer setting is strictly greater than <a href="is-greater-than.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-greater-than.html"><span class="token function">isGreaterThan</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this 64-bit integer setting is strictly greater than <a href="is-greater-than.html">value</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-595611234%2FFunctions%2F-670353282" anchor-label="isIn" id="-595611234%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-in.html"><span>is</span><wbr></wbr><span><span>In</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-595611234%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-in.html"><span class="token function">isIn</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">values<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-iterable/index.html">Iterable</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this string/choice setting equals any value in <a href="is-in.html">values</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-in.html"><span class="token function">isIn</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter "><span class="token keyword">vararg </span>values<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this string/choice setting equals any of <a href="is-in.html">values</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1651524%2FFunctions%2F-670353282" anchor-label="isLessThan" id="-1651524%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-less-than.html"><span>is</span><wbr></wbr><span>Less</span><wbr></wbr><span><span>Than</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1651524%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-less-than.html"><span class="token function">isLessThan</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this integer setting is strictly less than <a href="is-less-than.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-less-than.html"><span class="token function">isLessThan</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this 64-bit integer setting is strictly less than <a href="is-less-than.html">value</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="123966075%2FFunctions%2F-670353282" anchor-label="isNotBlank" id="123966075%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-not-blank.html"><span>is</span><wbr></wbr><span>Not</span><wbr></wbr><span><span>Blank</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="123966075%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-not-blank.html"><span class="token function">isNotBlank</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this string setting is non-blank.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2125454882%2FFunctions%2F-670353282" anchor-label="isNotEmpty" id="2125454882%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-not-empty.html"><span>is</span><wbr></wbr><span>Not</span><wbr></wbr><span><span>Empty</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2125454882%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-set/index.html">Set</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-not-empty.html"><span class="token function">isNotEmpty</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this multi-choice or extension-picker setting has at least one selection.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1868257036%2FFunctions%2F-670353282" anchor-label="isNotEqualTo" id="-1868257036%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-not-equal-to.html"><span>is</span><wbr></wbr><span>Not</span><wbr></wbr><span>Equal</span><wbr></wbr><span><span>To</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1868257036%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-not-equal-to.html"><span class="token function">isNotEqualTo</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this integer setting does not equal <a href="is-not-equal-to.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-not-equal-to.html"><span class="token function">isNotEqualTo</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this 64-bit integer setting does not equal <a href="is-not-equal-to.html">value</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-not-equal-to.html"><span class="token function">isNotEqualTo</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this string/choice setting does not equal <a href="is-not-equal-to.html">value</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="245585584%2FFunctions%2F-670353282" anchor-label="isNotIn" id="245585584%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-not-in.html"><span>is</span><wbr></wbr><span>Not</span><wbr></wbr><span><span>In</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="245585584%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-not-in.html"><span class="token function">isNotIn</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">values<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-iterable/index.html">Iterable</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this string/choice setting is not in <a href="is-not-in.html">values</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-not-in.html"><span class="token function">isNotIn</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter "><span class="token keyword">vararg </span>values<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this string/choice setting is not among <a href="is-not-in.html">values</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-500929105%2FFunctions%2F-670353282" anchor-label="isTrue" id="-500929105%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-true.html"><span>is</span><wbr></wbr><span><span>True</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-500929105%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator">&gt;</span><span class="token punctuation">.</span><a href="is-true.html"><span class="token function">isTrue</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-setting-condition/index.html">SettingCondition</a></div><div class="brief "><p class="paragraph">Matches when this boolean setting is <code class="lang-kotlin">true</code>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-110602346%2FFunctions%2F-670353282" anchor-label="jsonState" id="-110602346%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="json-state.html"><span>json</span><wbr></wbr><span><span>State</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-110602346%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">inline </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="json-state.html">T</a><span class="token operator">&gt; </span><a href="-setting-state-scope/index.html">SettingStateScope</a><span class="token punctuation">.</span><a href="json-state.html"><span class="token function">jsonState</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">key<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">default<span class="token operator">: </span><a href="json-state.html">T</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.properties/-read-only-property/index.html">ReadOnlyProperty</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token operator">?</span><span class="token punctuation">, </span><a href="-setting-property/index.html">SettingProperty</a><span class="token operator">&lt;</span><a href="json-state.html">T</a><span class="token operator">&gt;</span><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Declares an unrendered persisted <code class="lang-kotlin">@Serializable</code> setting backed by JSON in Echo's settings store.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-2046306072%2FFunctions%2F-670353282" anchor-label="readJson" id="-2046306072%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="read-json.html"><span>read</span><wbr></wbr><span><span>Json</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2046306072%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="read-json.html">T</a><span class="token operator">&gt; </span><a href="-echo-storage-bucket/index.html">EchoStorageBucket</a><span class="token punctuation">.</span><a href="read-json.html"><span class="token function">readJson</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="read-json.html">T</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Reads and decodes a JSON-serialized value of type <a href="read-json.html">T</a> from this <a href="-echo-storage-bucket/index.html">EchoStorageBucket</a>.</p></div><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="read-json.html">T</a><span class="token operator">&gt; </span><a href="-echo-storage/index.html">EchoStorage</a><span class="token punctuation">.</span><a href="read-json.html"><span class="token function">readJson</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">area<span class="token operator">: </span><a href="-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token operator"> = </span>EchoStorage.StorageArea.Persistent</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="read-json.html">T</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Reads and decodes a JSON-serialized value of type <a href="read-json.html">T</a> from <a href="-echo-storage/index.html">EchoStorage</a> (defaults to <a href="-echo-storage/-storage-area/-persistent/index.html">EchoStorage.StorageArea.Persistent</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1343825053%2FFunctions%2F-670353282" anchor-label="write" id="-1343825053%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="write.html"><span><span>write</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1343825053%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="-echo-database/index.html">EchoDatabase</a><span class="token punctuation">.</span><a href="write.html"><span class="token function">write</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">block<span class="token operator">: </span><a href="../dev.brahmkshatriya.echo.models/-db-mutation-builder/index.html">DbMutationBuilder</a><span class="token punctuation">.</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Executes a batch of mutations built with <a href="../dev.brahmkshatriya.echo.models/-db-mutation-builder/index.html">DbMutationBuilder</a> atomically inside a single transaction.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1325917294%2FFunctions%2F-670353282" anchor-label="writeJson" id="1325917294%2FFunctions%2F-670353282" data-filterable-set=":lib/commonMain"></a>
+          <div class="table-row table-row_content" data-togglable="EXTENSION_FUNCTION" data-filterable-current=":lib/commonMain" data-filterable-set=":lib/commonMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="write-json.html"><span>write</span><wbr></wbr><span><span>Json</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1325917294%2FFunctions%2F-670353282"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":lib/commonMain"><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="write-json.html">T</a><span class="token operator">&gt; </span><a href="-echo-storage-bucket/index.html">EchoStorageBucket</a><span class="token punctuation">.</span><a href="write-json.html"><span class="token function">writeJson</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">value<span class="token operator">: </span><a href="write-json.html">T</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Encodes <a href="write-json.html">value</a> as JSON and writes it to this <a href="-echo-storage-bucket/index.html">EchoStorageBucket</a>.</p></div><div class="symbol monospace"><span class="token keyword">inline suspend </span><span class="token keyword">fun </span><span class="token operator">&lt;</span><span class="token keyword">reified </span><a href="write-json.html">T</a><span class="token operator">&gt; </span><a href="-echo-storage/index.html">EchoStorage</a><span class="token punctuation">.</span><a href="write-json.html"><span class="token function">writeJson</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">path<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token punctuation">, </span></span><span class="parameter ">value<span class="token operator">: </span><a href="write-json.html">T</a><span class="token punctuation">, </span></span><span class="parameter ">area<span class="token operator">: </span><a href="-echo-storage/-storage-area/index.html">EchoStorage.StorageArea</a><span class="token operator"> = </span>EchoStorage.StorageArea.Persistent</span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Encodes <a href="write-json.html">value</a> as JSON and writes it to <a href="-echo-storage/index.html">EchoStorage</a> (defaults to <a href="-echo-storage/-storage-area/-persistent/index.html">EchoStorage.StorageArea.Persistent</a>).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>made by <a style="color: inherit; text-decoration: underline;" href="https://github.com/brahmkshatriya">@brahmkshatriya</a></div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>
