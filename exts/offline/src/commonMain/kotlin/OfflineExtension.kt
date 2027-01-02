@@ -123,6 +123,7 @@ public val offlineExtension: ExtensionDefinition = extension {
             tabs(
                 "playlists" to "Playlists",
                 "albums" to "Albums",
+                "artists" to "Artists",
                 "folders" to "Folders",
                 "filesystem" to "File System",
             )

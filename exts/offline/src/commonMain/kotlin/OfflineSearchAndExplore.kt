@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.offline
 
 import dev.brahmkshatriya.echo.models.CardColor
 import dev.brahmkshatriya.echo.models.CategoryImage
+import dev.brahmkshatriya.echo.models.CategoryStyle
 import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
@@ -15,7 +16,6 @@ import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.toFeedPage
 import dev.brahmkshatriya.echo.models.toSection
 import dev.brahmkshatriya.echo.offline.storage.OfflineDatabase
-import dev.brahmkshatriya.echo.runCatchingNonCancellation
 
 internal suspend fun OfflineExtensionBackend.searchSuggestions(query: String): List<QuickSearchItem> {
     val trimmed = query.trim()
@@ -38,10 +38,10 @@ internal suspend fun OfflineExtensionBackend.searchSuggestions(query: String): L
 
 internal fun offlineSearchTabs(query: String): List<Tab> = if (query.isBlank()) {
     listOf(
+        Tab("explore", "Explore"),
         Tab("songs", "Songs"),
         Tab("albums", "Albums"),
         Tab("artists", "Artists"),
-        Tab("explore", "Explore"),
         Tab("genres", "Genres"),
     )
 } else {
@@ -62,7 +62,7 @@ internal suspend fun OfflineExtensionBackend.searchPage(
     cursor: String?,
 ): FeedPage<FeedItem> {
     val trimmed = query.trim()
-    if (trimmed.isEmpty()) return emptySearchTabPage(tabId ?: "songs", cursor)
+    if (trimmed.isEmpty()) return emptySearchTabPage(tabId ?: "explore", cursor)
     val feedQuery = FeedQuery(search = trimmed)
 
     return when (tabId ?: "all") {
@@ -101,9 +101,8 @@ private suspend fun OfflineExtensionBackend.searchBrowsePage(cursor: String?): F
     }
 
     val taxonomies = OfflineDatabase.summarizeGenresAndOrigins(allTracks)
-    val topStats = runCatchingNonCancellation {
-        controller.database.topTrackCounts(limit = 30)
-    }.getOrDefault(emptyList())
+    val topStats = loadPlayCountsList(limit = 500)
+    val playCountsById = topStats.toMap()
     val usedCoverKeys = hashSetOf<String>()
 
     val exploreCategories = buildExploreCategories(allTracks, taxonomies, topStats.map { it.first }, usedCoverKeys)
@@ -115,35 +114,21 @@ private suspend fun OfflineExtensionBackend.searchBrowsePage(cursor: String?): F
         )
     }
 
-    val folders = controller.listFoldersAt(
-        allTracks = allTracks,
-        parentPath = null,
-        flat = controller.settings.value.flatFolderView,
-    ).subfolders.sortedByDescending { it.trackCount }
-    if (folders.isNotEmpty()) {
-        items += folders.take(12).map { folderToCategory(it) }.toSection(
-            id = "search:browse:folders",
-            title = "Folders",
-            layout = SectionLayout.Horizontal(),
-            more = if (folders.size > 4) FeedRef(FEED_FOLDER, title = "Folders") else null,
-        )
-    }
-
     val topGenres = taxonomies.genres.sortedByDescending { it.trackCount }
     if (topGenres.isNotEmpty()) {
         val tracksByGenre = groupTracksByGenre(allTracks)
-        items += topGenres.take(16).map { genre ->
+        items += topGenres.take(12).map { genre ->
             val cover = pickSampleCover(tracksByGenre[genre.name.lowercase()].orEmpty(), usedCoverKeys)
             genreToCategory(genre, sampleCover = cover)
         }.toSection(
             id = "search:browse:genres",
             title = "Genres",
-            layout = SectionLayout.Horizontal(),
-            more = if (topGenres.size > 16) FeedRef(FEED_GENRES, title = "Genres") else null,
+            layout = SectionLayout.Grid,
+            more = if (topGenres.size > 12) FeedRef(FEED_GENRES, title = "Genres") else null,
         )
     }
 
-    val decadeCategories = buildDecadeCategories(allTracks, usedCoverKeys)
+    val decadeCategories = buildDecadeCategories(allTracks, usedCoverKeys, posterStyle = true)
     if (decadeCategories.isNotEmpty()) {
         items += decadeCategories.toSection(
             id = "search:browse:decades",
@@ -152,24 +137,59 @@ private suspend fun OfflineExtensionBackend.searchBrowsePage(cursor: String?): F
         )
     }
 
-    val discoverTracks = pickDiscoverTracks(allTracks)
+    val allArtists = controller.database.loadAllArtists()
+    val artistsById = allArtists.associateBy { it.id }
+    val playedArtists = computeArtistPlayTotals(allTracks, playCountsById)
+        .mapNotNull { [artistId, plays] -> artistsById[artistId]?.let { it to plays } }
+        .take(10)
+    if (playedArtists.size >= 3) {
+        val rankedEchoArtists = controller.toEchoArtists(playedArtists.map { it.first })
+            .mapIndexed { idx, echoArtist ->
+                echoArtist.copy(subtitle = playCountLabel(playedArtists[idx].second))
+            }
+        items += rankedEchoArtists.toSection(
+            id = "search:browse:artists",
+            title = "Top Artists",
+            layout = SectionLayout.Horizontal(),
+            numbered = true,
+            more = FeedRef(FEED_ARTISTS, title = "Artists", query = FeedQuery(sortId = "tracks")),
+        )
+    } else {
+        val topArtists = allArtists
+            .sortedByDescending { it.trackCount }
+            .take(10)
+        if (topArtists.isNotEmpty()) {
+            items += controller.toEchoArtists(topArtists).toSection(
+                id = "search:browse:artists",
+                title = "Top Artists",
+                layout = SectionLayout.Horizontal(),
+                numbered = true,
+                more = FeedRef(FEED_ARTISTS, title = "Artists", query = FeedQuery(sortId = "tracks")),
+            )
+        }
+    }
+
+    val folders = controller.listFoldersAt(
+        allTracks = allTracks,
+        parentPath = null,
+        flat = controller.settings.value.flatFolderView,
+    ).subfolders.sortedByDescending { it.trackCount }
+    if (folders.isNotEmpty()) {
+        items += folders.take(6).map { folderToCategory(it) }.toSection(
+            id = "search:browse:folders",
+            title = "Folders",
+            layout = SectionLayout.Grid,
+            more = if (folders.size > 6) FeedRef(FEED_FOLDER, title = "Folders") else null,
+        )
+    }
+
+    val discoverTracks = pickDiscoverTracks(allTracks, limit = 16)
     if (discoverTracks.isNotEmpty()) {
         items += controller.toEchoTracks(discoverTracks).toSection(
             id = "search:browse:discover",
             title = "Discover",
             subtitle = "From your local library",
-            layout = SectionLayout.Horizontal(rows = 3),
-        )
-    }
-
-    val topArtists = controller.database.loadAllArtists()
-        .sortedByDescending { it.trackCount }
-        .take(12)
-    if (topArtists.isNotEmpty()) {
-        items += controller.toEchoArtists(topArtists).toSection(
-            id = "search:browse:artists",
-            title = "Top Artists",
-            more = FeedRef(FEED_ARTISTS, title = "Artists", query = FeedQuery(sortId = "tracks")),
+            layout = SectionLayout.Horizontal(rows = if (discoverTracks.size >= 8) 4 else 3),
         )
     }
 
@@ -179,7 +199,8 @@ private suspend fun OfflineExtensionBackend.searchBrowsePage(cursor: String?): F
     if (recentAlbums.isNotEmpty()) {
         items += controller.toEchoAlbums(recentAlbums).toSection(
             id = "search:browse:albums",
-            title = "Albums",
+            title = "Recently Added Albums",
+            layout = SectionLayout.Horizontal(),
             more = FeedRef(FEED_ALBUMS, title = "Albums", query = FeedQuery(sortId = "added")),
         )
     }
@@ -202,9 +223,10 @@ private suspend fun OfflineExtensionBackend.buildExploreCategories(
         title = "Recently Added",
         count = allTracks.size,
         cover = newestCover,
-        backgroundColor = CardColor.Custom(GENRE_PALETTE[5]),
+        backgroundColor = CardColor.Auto,
         feedId = FEED_SONGS_ADDED,
         query = FeedQuery(sortId = "added"),
+        posterStyle = true,
     )
 
     val playedTracks = topTrackIds.mapNotNull { tracksById[it] }
@@ -214,9 +236,10 @@ private suspend fun OfflineExtensionBackend.buildExploreCategories(
             title = "Most Played",
             count = playedTracks.size,
             cover = pickSampleCover(playedTracks, usedCoverKeys),
-            backgroundColor = CardColor.Custom(GENRE_PALETTE[1]),
+            backgroundColor = CardColor.Auto,
             feedId = FEED_SONGS,
             query = FeedQuery(sortId = "plays"),
+            posterStyle = true,
         )
     }
 
@@ -227,9 +250,10 @@ private suspend fun OfflineExtensionBackend.buildExploreCategories(
             title = "Lossless",
             count = losslessTracks.size,
             cover = pickSampleCover(losslessTracks, usedCoverKeys),
-            backgroundColor = CardColor.Custom(GENRE_PALETTE[7]),
+            backgroundColor = CardColor.Auto,
             feedId = FEED_SONGS,
             query = FeedQuery(filters = mapOf("lossless" to listOf(FeedQuery.TOGGLE_TRUE))),
+            posterStyle = true,
         )
     }
 
@@ -240,21 +264,23 @@ private suspend fun OfflineExtensionBackend.buildExploreCategories(
             title = "With Lyrics",
             count = lyricsTracks.size,
             cover = pickSampleCover(lyricsTracks, usedCoverKeys),
-            backgroundColor = CardColor.Custom(GENRE_PALETTE[9]),
+            backgroundColor = CardColor.Auto,
             feedId = FEED_LYRICS,
+            posterStyle = true,
         )
     }
 
-    taxonomies.origins.sortedByDescending { it.trackCount }.take(4).forEachIndexed { idx, origin ->
+    taxonomies.origins.sortedByDescending { it.trackCount }.take(4).forEach { origin ->
         val originTracks = allTracks.filter { it.origin?.extensionId == origin.extensionId }
         categories += exploreCategory(
             id = "explore:origin:${origin.extensionId}",
             title = origin.extensionName,
             count = origin.trackCount,
             cover = pickSampleCover(originTracks, usedCoverKeys),
-            backgroundColor = CardColor.Custom(GENRE_PALETTE[(idx + 2) % GENRE_PALETTE.size]),
+            backgroundColor = CardColor.Auto,
             feedId = FEED_SONGS,
             query = FeedQuery(filters = mapOf("origin" to listOf(origin.extensionId))),
+            posterStyle = true,
         )
     }
 
@@ -264,6 +290,7 @@ private suspend fun OfflineExtensionBackend.buildExploreCategories(
 internal suspend fun OfflineExtensionBackend.buildDecadeCategories(
     allTracks: List<IndexedTrack>,
     usedCoverKeys: MutableSet<String>,
+    posterStyle: Boolean = false,
 ): List<FeedItem.Category> {
     val grouped = allTracks
         .mapNotNull { track ->
@@ -281,9 +308,14 @@ internal suspend fun OfflineExtensionBackend.buildDecadeCategories(
                 title = "${decade}s",
                 count = tracks.size,
                 cover = pickSampleCover(tracks, usedCoverKeys),
-                backgroundColor = CardColor.Custom(GENRE_PALETTE[((decade / 10) and Int.MAX_VALUE) % GENRE_PALETTE.size]),
+                backgroundColor = if (posterStyle) {
+                    CardColor.Auto
+                } else {
+                    CardColor.Custom(GENRE_PALETTE[((decade / 10) and Int.MAX_VALUE) % GENRE_PALETTE.size])
+                },
                 feedId = FEED_DECADE,
                 extras = mapOf("decade" to decade.toString()),
+                posterStyle = posterStyle,
             )
         }
 }
@@ -297,14 +329,17 @@ internal fun exploreCategory(
     feedId: String,
     query: FeedQuery? = null,
     extras: Map<String, String> = emptyMap(),
+    posterStyle: Boolean = false,
 ): FeedItem.Category {
     val subtitle = songCountLabel(count)
+    val image = cover?.let { if (posterStyle) CategoryImage.Cover(it) else CategoryImage.Angled(it) }
     return FeedItem.Category(
         id = id,
         title = title,
         subtitle = subtitle,
-        image = cover?.let(CategoryImage::Angled),
+        image = image,
         backgroundColor = backgroundColor,
+        style = if (posterStyle) CategoryStyle.Poster else CategoryStyle.Card,
         feed = FeedRef(
             id = feedId,
             title = title,
@@ -344,8 +379,10 @@ internal suspend fun OfflineExtensionBackend.pickSampleCover(
     return controller.resolveCover(chosen.coverKey, chosen.folderCoverUri, chosen.rootId, sourceTrack = chosen)
 }
 
-internal fun pickDiscoverTracks(allTracks: List<IndexedTrack>): List<IndexedTrack> {
-    val limit = 12
+internal fun pickDiscoverTracks(
+    allTracks: List<IndexedTrack>,
+    limit: Int = 12,
+): List<IndexedTrack> {
     val buckets = allTracks.groupBy { it.folderPath.ifEmpty { it.artistNames } }
         .values
         .map { it.shuffled().iterator() }
@@ -370,17 +407,22 @@ private suspend fun OfflineExtensionBackend.searchAllPage(
     cursor: String?,
 ): FeedPage<FeedItem> {
     if (cursor != null) return emptyList<FeedItem>().toFeedPage()
-    val [matchingTracks, totalTracks] = controller.database.searchTracksPage(rawQuery, offset = 0, limit = 8)
+    val [matchingTracks, totalTracks] = controller.database.searchTracksPage(rawQuery, offset = 0, limit = 12)
     val [matchingAlbums, totalAlbums] = controller.database.searchAlbumsPage(rawQuery, offset = 0, limit = 10)
     val [matchingArtists, totalArtists] = controller.database.searchArtistsPage(rawQuery, offset = 0, limit = 10)
     val items = mutableListOf<FeedItem>()
 
     if (matchingTracks.isNotEmpty()) {
+        val tracksLayout = if (matchingTracks.size <= 4) {
+            SectionLayout.Vertical
+        } else {
+            SectionLayout.Horizontal(rows = 4)
+        }
         items += controller.toEchoTracks(matchingTracks).toSection(
             id = "search:songs",
             title = "Songs",
-            layout = SectionLayout.Horizontal(rows = 3),
-            more = if (totalTracks > 8L) {
+            layout = tracksLayout,
+            more = if (totalTracks > 12L) {
                 FeedRef(FEED_SONGS, title = "Songs matching \"$rawQuery\"", query = feedQuery)
             } else {
                 null
@@ -422,12 +464,19 @@ private suspend fun OfflineExtensionBackend.searchAllPage(
         )
     }
     if (controller.database.isCatalogLoaded() || controller.database.trackCount() <= SEARCH_INLINE_GENRES_LIMIT) {
-        val genres = OfflineDatabase.summarizeGenresAndOrigins(controller.database.loadAllTracks()).genres
+        val allTracks = controller.database.loadAllTracks()
+        val genres = OfflineDatabase.summarizeGenresAndOrigins(allTracks).genres
         val matchingGenres = genres.filter { it.name.lowercase().contains(lower) }
         if (matchingGenres.isNotEmpty()) {
-            items += matchingGenres.take(12).map { genreToCategory(it) }.toSection(
+            val tracksByGenre = groupTracksByGenre(allTracks)
+            val usedCoverKeys = hashSetOf<String>()
+            items += matchingGenres.take(12).map { genre ->
+                val cover = pickSampleCover(tracksByGenre[genre.name.lowercase()].orEmpty(), usedCoverKeys)
+                genreToCategory(genre, sampleCover = cover)
+            }.toSection(
                 id = "search:genres",
                 title = "Genres",
+                layout = SectionLayout.Grid,
             )
         }
     }
@@ -481,9 +530,15 @@ private suspend fun OfflineExtensionBackend.searchGenresPage(
 ): FeedPage<FeedItem> {
     if (cursor != null) return emptyList<FeedItem>().toFeedPage()
     val lower = query.lowercase()
-    val genres = controller.database.listGenresAndOrigins().genres
+    val allTracks = controller.database.loadAllTracks()
+    val genres = OfflineDatabase.summarizeGenresAndOrigins(allTracks).genres
+    val tracksByGenre = groupTracksByGenre(allTracks)
+    val usedCoverKeys = hashSetOf<String>()
     return genres
         .filter { it.name.lowercase().contains(lower) }
-        .map { genreToCategory(it) }
+        .map { genre ->
+            val cover = pickSampleCover(tracksByGenre[genre.name.lowercase()].orEmpty(), usedCoverKeys)
+            genreToCategory(genre, sampleCover = cover)
+        }
         .toFeedPage()
 }

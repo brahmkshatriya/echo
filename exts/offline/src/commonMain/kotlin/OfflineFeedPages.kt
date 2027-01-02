@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.offline
 
 import dev.brahmkshatriya.echo.models.CardColor
 import dev.brahmkshatriya.echo.models.CategoryImage
+import dev.brahmkshatriya.echo.models.CategoryStyle
 import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedFilter
 import dev.brahmkshatriya.echo.models.FeedFilterGroup
@@ -15,6 +16,7 @@ import dev.brahmkshatriya.echo.models.FeedSort
 import dev.brahmkshatriya.echo.models.FeedSortOption
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.ItemAction
+import dev.brahmkshatriya.echo.models.MediaList
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.toFeedPage
 import dev.brahmkshatriya.echo.offline.storage.OfflineDatabase
@@ -39,6 +41,7 @@ internal class OfflineExtensionBackend(
         controller.syncWatchChangesIfAny()
         val page = when (tabId) {
             "albums" -> albumsPage(query = null, cursor = cursor)
+            "artists" -> artistsPage(query = null, cursor = cursor)
             "folders" -> foldersPage(parentPath = null, query = null, cursor = cursor, flatOverride = true)
             "filesystem" -> foldersPage(parentPath = null, query = null, cursor = cursor, flatOverride = false)
             else -> playlistsPage(cursor = cursor)
@@ -321,8 +324,14 @@ internal class OfflineExtensionBackend(
 
     internal suspend fun genresPage(cursor: String?): FeedPage<FeedItem> {
         if (cursor != null) return emptyList<FeedItem>().toFeedPage()
-        val genres = controller.database.listGenresAndOrigins().genres
-        return genres.map { genreToCategory(it) }.toFeedPage(buttons = localSearchAndSortButtons())
+        val allTracks = controller.database.loadAllTracks()
+        val genres = OfflineDatabase.summarizeGenresAndOrigins(allTracks).genres
+        val tracksByGenre = groupTracksByGenre(allTracks)
+        val usedCoverKeys = hashSetOf<String>()
+        return genres.map { genre ->
+            val cover = pickSampleCover(tracksByGenre[genre.name.lowercase()].orEmpty(), usedCoverKeys)
+            genreToCategory(genre, sampleCover = cover)
+        }.toFeedPage(buttons = localSearchAndSortButtons())
     }
 
     private suspend fun genreTracksPage(
@@ -479,11 +488,35 @@ internal class OfflineExtensionBackend(
         )
     }
 
-    private suspend fun loadPlayCounts(): Map<String, Long> =
+    internal suspend fun buildCardedMediaListCard(
+        mediaList: MediaList,
+        tracks: List<IndexedTrack>,
+        kicker: String? = null,
+    ): FeedItem.Media {
+        val inlineTracks = if (tracks.size <= CARDED_LIST_INLINE_TRACK_LIMIT) {
+            controller.toEchoTracks(tracks)
+        } else {
+            emptyList()
+        }
+        return FeedItem.Media(
+            item = mediaList,
+            kicker = kicker,
+            tint = CardColor.Auto,
+            tracks = inlineTracks,
+            loadTracks = inlineTracks.isEmpty(),
+        )
+    }
+
+    internal suspend fun loadPlayCountsList(limit: Int = 500): List<Pair<String, Long>> =
         runCatchingNonCancellation {
-            controller.database.topTrackCounts(limit = 500).toMap()
-        }.getOrDefault(emptyMap())
+            controller.database.topTrackCounts(limit = limit)
+        }.getOrDefault(emptyList())
+
+    internal suspend fun loadPlayCounts(): Map<String, Long> =
+        loadPlayCountsList(limit = 500).toMap()
 }
+
+private const val CARDED_LIST_INLINE_TRACK_LIMIT = 32
 
 // ---- Feed Button & Filter Builders ----
 
@@ -730,6 +763,7 @@ internal fun genreToCategory(
         subtitle = subtitle,
         image = sampleCover?.let(CategoryImage::Angled),
         backgroundColor = CardColor.Custom(color),
+        style = CategoryStyle.Card,
         feed = FeedRef(
             id = FEED_GENRE,
             title = genre.name,

@@ -37,28 +37,49 @@ internal suspend fun OfflineExtensionBackend.trackRelatedPage(
     if (albumId != null) {
         val albumTracks = controller.database.loadAlbumTracks(albumId).filter { it.id != indexed.id }
         if (albumTracks.isNotEmpty()) {
-            items += controller.toEchoTracks(albumTracks.take(12)).toSection(
+            val slice = albumTracks.take(12)
+            items += controller.toEchoTracks(slice).toSection(
                 id = "track:more-album",
                 title = "More from ${indexed.albumTitle ?: "this album"}",
-                layout = SectionLayout.Horizontal(rows = 3),
+                layout = if (slice.size <= 4) SectionLayout.Vertical else SectionLayout.Horizontal(rows = 4),
             )
         }
     }
+    val allTracks = controller.database.loadAllTracks()
     val primaryArtist = indexed.artists.firstOrNull()
+    val artistIds = indexed.artists.mapTo(hashSetOf()) { it.id }
     if (primaryArtist != null) {
-        val artistTracks = controller.database.loadAllTracks()
+        val artistTracks = allTracks
             .filter { t -> t.id != indexed.id && t.artists.any { it.id == primaryArtist.id } }
             .take(12)
         if (artistTracks.isNotEmpty()) {
             items += controller.toEchoTracks(artistTracks).toSection(
                 id = "track:more-artist",
                 title = "More by ${primaryArtist.name}",
-                layout = SectionLayout.Horizontal(rows = 3),
+                layout = if (artistTracks.size <= 4) SectionLayout.Vertical else SectionLayout.Horizontal(rows = 4),
                 more = FeedRef(
                     id = FEED_ARTIST_TRACKS,
                     title = "Songs by ${primaryArtist.name}",
                     extras = mapOf("artistId" to primaryArtist.id),
                 ),
+            )
+        }
+    }
+    val trackGenres = indexed.genres.mapTo(hashSetOf()) { it.lowercase() }
+    if (trackGenres.isNotEmpty()) {
+        val similarTracks = allTracks
+            .filter { candidate ->
+                candidate.id != indexed.id &&
+                    (albumId == null || candidate.albumId != albumId) &&
+                    candidate.artists.none { it.id in artistIds } &&
+                    candidate.genres.any { it.lowercase() in trackGenres }
+            }
+            .take(12)
+        if (similarTracks.isNotEmpty()) {
+            items += controller.toEchoTracks(similarTracks).toSection(
+                id = "track:similar",
+                title = "Similar Songs",
+                layout = if (similarTracks.size <= 4) SectionLayout.Vertical else SectionLayout.Horizontal(rows = 4),
             )
         }
     }
@@ -85,16 +106,58 @@ internal suspend fun OfflineExtensionBackend.albumRelatedPage(
 ): FeedPage<FeedItem> {
     if (cursor != null) return emptyList<FeedItem>().toFeedPage()
     val indexed = controller.database.getAlbum(album.id) ?: return emptyList<FeedItem>().toFeedPage()
-    val primaryArtist = indexed.artists.firstOrNull() ?: return emptyList<FeedItem>().toFeedPage()
-    val otherAlbums = controller.database.loadAllAlbums()
-        .filter { a -> a.id != indexed.id && a.artists.any { it.id == primaryArtist.id } }
-    if (otherAlbums.isEmpty()) return emptyList<FeedItem>().toFeedPage()
-    return listOf(
-        controller.toEchoAlbums(otherAlbums).toSection(
-            id = "album:more-by-artist",
-            title = "More by ${primaryArtist.name}",
-        ),
-    ).toFeedPage()
+    val allAlbums = controller.database.loadAllAlbums()
+    val items = mutableListOf<FeedItem>()
+
+    val primaryArtist = indexed.artists.firstOrNull()
+    val shownAlbumIds = hashSetOf(indexed.id)
+    if (primaryArtist != null) {
+        val otherAlbums = allAlbums
+            .filter { a -> a.id != indexed.id && a.artists.any { it.id == primaryArtist.id } }
+            .sortedByDescending { it.year ?: 0 }
+        if (otherAlbums.isNotEmpty()) {
+            otherAlbums.forEach { shownAlbumIds += it.id }
+            items += controller.toEchoAlbums(otherAlbums).toSection(
+                id = "album:more-by-artist",
+                title = "More by ${primaryArtist.name}",
+            )
+        }
+    }
+
+    val albumTracks = controller.database.loadAlbumTracks(indexed.id)
+    val primaryGenre = albumTracks
+        .flatMap { it.genres }
+        .groupingBy { it }
+        .eachCount()
+        .maxByOrNull { it.value }
+        ?.key
+    if (primaryGenre != null) {
+        val allTracks = controller.database.loadAllTracks()
+        val matchingAlbumIds = allTracks
+            .filter { t ->
+                t.albumId != null &&
+                    t.albumId !in shownAlbumIds &&
+                    t.genres.any { it.equals(primaryGenre, ignoreCase = true) }
+            }
+            .mapNotNullTo(hashSetOf()) { it.albumId }
+        val genreAlbums = allAlbums
+            .filter { it.id in matchingAlbumIds }
+            .sortedByDescending { it.year ?: 0 }
+            .take(10)
+        if (genreAlbums.isNotEmpty()) {
+            items += controller.toEchoAlbums(genreAlbums).toSection(
+                id = "album:more-in-genre",
+                title = "More in $primaryGenre",
+                more = FeedRef(
+                    id = FEED_GENRE,
+                    title = primaryGenre,
+                    extras = mapOf("genre" to primaryGenre),
+                ),
+            )
+        }
+    }
+
+    return items.toFeedPage()
 }
 
 internal suspend fun OfflineExtensionBackend.loadArtist(partial: Artist): Artist {
@@ -108,17 +171,34 @@ internal suspend fun OfflineExtensionBackend.artistFeedPage(
 ): FeedPage<FeedItem> {
     if (cursor != null) return emptyList<FeedItem>().toFeedPage()
     val allTracks = controller.database.loadAllTracks()
-    val artistTracks = tracksForArtist(allTracks, artist.id).sortedBy { it.sortTitle }
-    val artistAlbums = controller.database.loadAllAlbums().filter { a ->
-        a.artists.any { it.id == artist.id }
+    val playCounts = loadPlayCounts()
+    val rawArtistTracks = tracksForArtist(allTracks, artist.id)
+    val hasPlayHistory = rawArtistTracks.any { (playCounts[it.id] ?: 0L) > 0L }
+    val artistTracks = if (hasPlayHistory) {
+        rawArtistTracks.sortedWith(
+            compareByDescending<IndexedTrack> { playCounts[it.id] ?: 0L }
+                .thenBy { it.sortTitle },
+        )
+    } else {
+        rawArtistTracks.sortedBy { it.sortTitle }
     }
+    val artistAlbums = controller.database.loadAllAlbums()
+        .filter { a -> a.artists.any { it.id == artist.id } }
+        .sortedByDescending { it.year ?: 0 }
+
     val items = mutableListOf<FeedItem>()
     if (artistTracks.isNotEmpty()) {
-        items += controller.toEchoTracks(artistTracks.take(15)).toSection(
+        val slice = artistTracks.take(16)
+        val echoTracks = controller.toEchoTracks(slice).map { tr ->
+            val plays = playCounts[tr.id]
+            if (plays != null && plays > 0L) tr.copy(plays = plays) else tr
+        }
+        items += echoTracks.toSection(
             id = "artist:songs",
-            title = "Songs",
-            layout = SectionLayout.Horizontal(rows = 3),
-            more = if (artistTracks.size > 15) {
+            title = if (hasPlayHistory) "Top Songs" else "Songs",
+            layout = if (slice.size <= 5) SectionLayout.Vertical else SectionLayout.Horizontal(rows = 4),
+            numbered = hasPlayHistory,
+            more = if (artistTracks.size > slice.size) {
                 FeedRef(
                     id = FEED_ARTIST_TRACKS,
                     title = "Songs by ${artist.name}",
@@ -129,11 +209,60 @@ internal suspend fun OfflineExtensionBackend.artistFeedPage(
             },
         )
     }
-    if (artistAlbums.isNotEmpty()) {
+    if (artistAlbums.size == 1 && artistAlbums[0].trackCount >= 3) {
+        val soloAlbum = artistAlbums[0]
+        val soloTracks = controller.database.loadAlbumTracks(soloAlbum.id)
+        if (soloTracks.isNotEmpty()) {
+            items += listOf(
+                buildCardedMediaListCard(
+                    mediaList = controller.toEchoAlbum(soloAlbum),
+                    tracks = soloTracks,
+                    kicker = soloAlbum.year?.let { "Album • $it" } ?: "Album",
+                ),
+            ).toSection(
+                id = "artist:albums",
+                title = "Album",
+                layout = SectionLayout.Grid,
+            )
+        }
+    } else if (artistAlbums.isNotEmpty()) {
         items += controller.toEchoAlbums(artistAlbums).toSection(
             id = "artist:albums",
             title = "Albums",
         )
+    }
+
+    val artistGenres = rawArtistTracks
+        .flatMap { it.genres }
+        .mapTo(hashSetOf()) { it.lowercase() }
+    if (artistGenres.isNotEmpty()) {
+        val overlapCounts = hashMapOf<String, Int>()
+        for (track in allTracks) {
+            val shared = track.genres.count { it.lowercase() in artistGenres }
+            if (shared == 0) continue
+            for (ref in track.artists) {
+                if (ref.id != artist.id) {
+                    overlapCounts[ref.id] = (overlapCounts[ref.id] ?: 0) + shared
+                }
+            }
+        }
+        if (overlapCounts.isNotEmpty()) {
+            val artistsById = controller.database.loadArtistsById()
+            val similarArtists = overlapCounts.entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, Int>> { it.value }
+                        .thenByDescending { artistsById[it.key]?.trackCount ?: 0 },
+                )
+                .mapNotNull { artistsById[it.key] }
+                .take(10)
+            if (similarArtists.isNotEmpty()) {
+                items += controller.toEchoArtists(similarArtists).toSection(
+                    id = "artist:similar",
+                    title = "Similar in Your Library",
+                    layout = SectionLayout.Horizontal(),
+                )
+            }
+        }
     }
     return items.toFeedPage()
 }
