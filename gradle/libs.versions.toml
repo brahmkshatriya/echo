@@ -5,11 +5,12 @@ compose = "1.14.0-alpha01"
 composeNative = "1.14.0-alpha04"
 androidxLifecycle = "2.11.0"
 landscapist = "2.13.7"
-kmplayer = "0.2.14"
-nanowasm = "0.1.4"
+kmplayer = "0.2.15"
+nanowasm = "0.1.7"
 webview = "0.3.10"
 kmpstorage = "0.2.0"
 ktor = "3.6.3"
+ktorwasi = "3.6.3.1"
 kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.13.0"
 kotlinxIo = "0.9.3"
@@ -62,8 +63,8 @@ ktor-client-js = { module = "io.ktor:ktor-client-js", version.ref = "ktor" }
 ktor-client-winhttp = { module = "io.ktor:ktor-client-winhttp", version.ref = "ktor" }
 ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
 ktor-network = { module = "io.ktor:ktor-network", version.ref = "ktor" }
-ktorwasi-client-wasi = { module = "dev.brahmkshatriya.ktorwasi:ktor-client-wasi", version.ref = "ktor" }
-ktorwasi-network = { module = "dev.brahmkshatriya.ktorwasi:ktor-network", version.ref = "ktor" }
+ktorwasi-client-wasi = { module = "dev.brahmkshatriya.ktorwasi:ktor-client-wasi", version.ref = "ktorwasi" }
+ktorwasi-network = { module = "dev.brahmkshatriya.ktorwasi:ktor-network", version.ref = "ktorwasi" }
 
 compose-foundation = { module = "dev.brahmkshatriya.compose.foundation:foundation", version.ref = "composeNative" }
 compose-material3 = { module = "dev.brahmkshatriya.compose.material3:material3", version.ref = "composeNative" }
@@ -92,7 +93,7 @@ androidx-activity-compose = { module = "androidx.activity:activity-compose", ver
 compose-native-desktop = { module = "dev.brahmkshatriya.compose.desktop:desktop-native", version.ref = "composeNative" }
 ktui = { module = "dev.brahmkshatriya.ktui:lib", version = "0.1.0" }
 skiko-ganesh = { module = "org.jetbrains.skiko:skiko-ganesh", version = "0.158.0" }
-zstd-jni = { module = "com.github.luben:zstd-jni", version = "1.5.7-2" }
+zstd-jni = { module = "com.github.luben:zstd-jni", version = "1.6.0-1" }
 
 [bundles]
 compose = ["compose-runtime", "compose-foundation", "compose-components-resources", "ui", "compose-material3"]

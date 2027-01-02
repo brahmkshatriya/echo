@@ -38,7 +38,7 @@ class EchoWorkspacePlugin : Plugin<Project> {
         val echoMavenRepository = providers.gradleProperty("echoMavenRepository")
             .orElse(providers.environmentVariable("ECHO_MAVEN_REPOSITORY"))
             .orElse(layout.buildDirectory.dir("maven-release-shard").map { it.asFile.absolutePath })
-        val ktorVersion = libs.findVersion("ktor").get().requiredVersion
+        val ktorWasiVersion = libs.findVersion("ktorwasi").get().requiredVersion
         val compileSdkParts = libs.findVersion("compileSdk").get().requiredVersion.split('.').map(String::toInt)
         val minSdkVersion = libs.findVersion("minSdk").get().requiredVersion.toInt()
 
@@ -46,7 +46,7 @@ class EchoWorkspacePlugin : Plugin<Project> {
             configureSubprojectDefaults(echoGroup, compileSdkParts, minSdkVersion)
         }
         configure(SDK_MODULES.map(::project)) {
-            configureSdkModule(echoGroup, echoSdkVersion, ktorVersion, echoMavenRepository.get())
+            configureSdkModule(echoGroup, echoSdkVersion, ktorWasiVersion, echoMavenRepository.get())
         }
         configure(listOf(project(":core"))) {
             configureClientGeneratedVersions(echoSdkVersion)

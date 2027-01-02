@@ -59,7 +59,8 @@ internal val ECHO_PLATFORM_PACKAGE_TARGETS: List<EchoPlatformPackageTarget> = li
     },
 )
 
-private const val KTOR_WASI_VERSION: String = "3.6.3"
+private const val KTOR_VERSION: String = "3.6.3"
+private const val KTOR_WASI_VERSION: String = "3.6.3.1"
 private const val KOTLINX_SERIALIZATION_VERSION: String = "1.13.0"
 private const val KOTLINX_DATETIME_VERSION: String = "0.9.1"
 private const val KOTLINX_DATETIME_ZONEINFO_VERSION: String = "2026f-spi.0.9.1"
@@ -104,8 +105,8 @@ class EchoWasmExtensionPlugin @Inject constructor(
         dependencies.add("commonMainImplementation", "dev.brahmkshatriya.echo:lib:$pluginSdkVersion")
         dependencies.add("commonMainImplementation", "org.jetbrains.kotlinx:kotlinx-serialization-json:$KOTLINX_SERIALIZATION_VERSION")
         dependencies.add("commonMainImplementation", "org.jetbrains.kotlinx:kotlinx-datetime:$KOTLINX_DATETIME_VERSION")
-        dependencies.add("commonMainImplementation", "io.ktor:ktor-client-core:$KTOR_WASI_VERSION")
-        dependencies.add("commonMainImplementation", "io.ktor:ktor-network:$KTOR_WASI_VERSION")
+        dependencies.add("commonMainImplementation", "io.ktor:ktor-client-core:$KTOR_VERSION")
+        dependencies.add("commonMainImplementation", "io.ktor:ktor-network:$KTOR_VERSION")
         dependencies.add("commonTestImplementation", "dev.brahmkshatriya.echo:test:$pluginSdkVersion")
         dependencies.add("commonTestImplementation", "org.jetbrains.kotlin:kotlin-test:2.5.0")
         dependencies.add("commonTestImplementation", "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
