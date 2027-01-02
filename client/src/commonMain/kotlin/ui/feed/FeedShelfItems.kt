@@ -1599,7 +1599,6 @@ internal fun SectionMediaHorizontalCarousel(
 
     val listState = rememberFeedNestedLazyListState()
     val hasListStackItems = remember(mediaCards) { mediaCards.any { it.item is MediaList } }
-    val chunks = remember(mediaCards, clampedRows) { mediaCards.chunked(clampedRows) }
     val itemGap = when (resolvedStyle) {
         MediaCardStyle.Tile -> 6.dp
         MediaCardStyle.Square, MediaCardStyle.Auto, MediaCardStyle.Wide -> 4.dp
@@ -1621,6 +1620,12 @@ internal fun SectionMediaHorizontalCarousel(
             )
         }
     }
+    val effectiveRows = if (resolvedStyle == MediaCardStyle.Tile) {
+        (mediaCards.size / tileMetrics.visibleColumns).coerceIn(1, clampedRows)
+    } else {
+        clampedRows
+    }
+    val chunks = remember(mediaCards, effectiveRows) { mediaCards.chunked(effectiveRows) }
     val cardWidth = when (resolvedStyle) {
         MediaCardStyle.Tile -> tileMetrics.tileSize
         MediaCardStyle.Portrait -> PortraitCarouselWidth
@@ -1700,7 +1705,7 @@ internal fun SectionMediaHorizontalCarousel(
                     verticalArrangement = Arrangement.spacedBy(itemGap),
                 ) {
                     group.forEachIndexed { rowIdx, card ->
-                        val flatIdx = colIdx * clampedRows + rowIdx
+                        val flatIdx = colIdx * effectiveRows + rowIdx
                         SectionCarouselCardCell(
                             section = section,
                             card = card,
@@ -1934,7 +1939,7 @@ private fun computeTileCarouselMetrics(
         val gapPx = itemGap.roundToPx()
         val availablePx = (rowWidthPx - padPx * 2).coerceAtLeast(200.dp.roundToPx())
         val availableDp = availablePx.toDp()
-        val columns = ((availableDp + itemGap) / (116.dp + itemGap)).roundToInt().coerceAtLeast(3)
+        val columns = ((availableDp + itemGap) / (128.dp + itemGap)).roundToInt().coerceIn(3, 9)
         val tilePx = ((availablePx - gapPx * (columns - 1)) / columns).coerceAtLeast(80.dp.roundToPx())
         TileCarouselMetrics(tileSize = tilePx.toDp(), visibleColumns = columns)
     }
