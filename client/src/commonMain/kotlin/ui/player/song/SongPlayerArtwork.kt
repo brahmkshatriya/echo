@@ -119,7 +119,7 @@ internal fun SongPlayerArtwork(
 ) {
     val sheet = LocalPlayerSheet.current
     val coverMaxSize = (if (desktop) MAX_DESKTOP_SONG_COVER_SIZE else MAX_PLAYER_ARTWORK_SIZE).dp
-    val baseSizePx = with(LocalDensity.current) { coverMaxSize.toPx() }
+    val baseSizePx = with(LocalDensity.current) { coverMaxSize.roundToPx().toFloat() }
     val maxRadiusPx = with(LocalDensity.current) { 8.dp.toPx() }
     val currentHeroAtTop by rememberUpdatedState(heroAtTop)
     val currentHeroOrigin by rememberUpdatedState(heroOrigin)

@@ -52,6 +52,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -750,10 +751,18 @@ private fun AppContent(
     )
     val railWidthState = animateDpAsState(if (showNavigationBar) 0.dp else 72.dp, tween())
     val barHeightState = animateDpAsState(if (showNavigationBar) 64.dp else 0.dp, tween())
+    // Direct snapshot-state reader instead of derivedStateOf because PlayerBackground reads
+    // LocalPlayerPadding inside graphicsLayer, where derivedStateOf can trigger re-entrant
+    // NodeCoordinator.updateLayerParameters on Android.
     val animatedStartPaddingState = remember(railWidthState, navigationHiddenProgress) {
-        derivedStateOf(structuralEqualityPolicy()) {
-            val visibility = 1f - navigationHiddenProgress.value
-            (railWidthState.value * visibility).coerceAtLeast(0.dp)
+        object : State<Dp> {
+            override val value: Dp
+                get() {
+                    val railWidth = railWidthState.value
+                    if (railWidth <= 0.dp) return 0.dp
+                    val visibility = 1f - navigationHiddenProgress.value
+                    return (railWidth * visibility).coerceAtLeast(0.dp)
+                }
         }
     }
     val density = LocalDensity.current

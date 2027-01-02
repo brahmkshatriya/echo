@@ -68,14 +68,16 @@ fun Modifier.playerBackground(
         val peekPx = peekHeight.toPx().coerceAtMost(size.height)
         val clipHeight = peekPx + (size.height - peekPx) * progress
         val radius = 16.dp.toPx()
-        val startPadding =
-            playerPadding.calculateStartPadding(layoutDirection) + horizontalCollapsedPadding
-        val endPadding =
-            playerPadding.calculateEndPadding(layoutDirection) + horizontalCollapsedPadding
+        val startInsetPx = if (collapsed > 0f) {
+            (playerPadding.calculateStartPadding(layoutDirection) + horizontalCollapsedPadding).toPx() * collapsed
+        } else 0f
+        val endInsetPx = if (collapsed > 0f) {
+            (playerPadding.calculateEndPadding(layoutDirection) + horizontalCollapsedPadding).toPx() * collapsed
+        } else 0f
         clip = true
         shape = HorizontalPlayerClip(
-            startInset = startPadding.toPx() * collapsed,
-            endInset = endPadding.toPx() * collapsed,
+            startInset = startInsetPx,
+            endInset = endInsetPx,
             clipHeight = clipHeight,
             cornerRadius = max(radius * collapsed, radius * 2f * backProgress),
         )

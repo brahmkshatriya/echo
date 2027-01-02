@@ -220,7 +220,7 @@ internal fun PlayerHero(
     isCurrentItem: Boolean,
     immersiveContentActive: Boolean,
     @Suppress("ModifierParameter") transformModifier: Modifier,
-    chromeOffset: State<Int>,
+    chromeOffset: () -> Int,
     heroOpacity: () -> Float,
     collapseTimelineRowsForLyrics: Boolean,
     onCollapseTimelineRowsForLyricsChange: (Boolean) -> Unit,
@@ -1259,7 +1259,7 @@ private fun PlayerHeroKineticPage(
     presentation: PlayerPresentationState,
     geometry: PlayerHeroGeometry,
     chromeCollapseProgress: State<Float>,
-    chromeOffset: State<Int>,
+    chromeOffset: () -> Int,
     @Suppress("ModifierParameter") transformModifier: Modifier,
     shaderMode: Boolean,
     sheet: BetterSheet?,
@@ -1290,7 +1290,7 @@ private fun PlayerHeroKineticPage(
     if (desktop) return
     val fadeColor = playerItemBackgroundColor
     val opacity: (() -> Float)? = if (shaderMode) {
-        { pageOpacity() * heroOpacity() * (sheet?.expandedControlsAlpha?.value ?: 0f) }
+        { pageOpacity() * heroOpacity() * (sheet?.currentExpandedControlsAlpha() ?: 0f) }
     } else null
     val expandedForVideo by remember(sheet) {
         derivedStateOf { (sheet?.progressState?.value ?: 1f) > 0.05f }
@@ -1310,7 +1310,7 @@ private fun PlayerHeroKineticPage(
 
     val contentFade = if (landscape) Modifier else Modifier.edgeFade()
     val placement =
-        if (shaderMode) Modifier.offset { IntOffset(0, chromeOffset.value) }
+        if (shaderMode) Modifier.offset { IntOffset(0, chromeOffset()) }
         else transformModifier
     Box(
         Modifier.fillMaxSize()

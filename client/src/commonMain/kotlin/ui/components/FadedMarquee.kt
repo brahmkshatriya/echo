@@ -2,11 +2,12 @@ package dev.brahmkshatriya.echo.app.ui.components
 
 import androidx.compose.animation.core.AnimationConstants
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
@@ -25,7 +26,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -76,6 +77,7 @@ internal fun FadedMarqueeBox(
     val measured = remember { MarqueeMeasuredWidths() }
     val availableWidthState = remember { mutableIntStateOf(0) }
     val contentWidthState = remember { mutableIntStateOf(0) }
+    val overflowingLayerState = remember { mutableStateOf(false) }
     val offsetPxState = remember { mutableFloatStateOf(0f) }
 
     val availableWidthPx = availableWidthState.intValue
@@ -102,18 +104,24 @@ internal fun FadedMarqueeBox(
 
     Layout(
         modifier = modifier
-            .onPlaced {
+            .onGloballyPositioned {
+                // Commit measured widths after the measure/placement pass finishes so writing
+                // snapshot state observed by fadedMarqueeScrollDraw never leaves a pending
+                // graphicsLayer invalidation mid-placement.
                 if (availableWidthState.intValue != measured.availableWidthPx) {
                     availableWidthState.intValue = measured.availableWidthPx
                 }
                 if (contentWidthState.intValue != measured.contentWidthPx) {
                     contentWidthState.intValue = measured.contentWidthPx
                 }
+                val isOverflowing = measured.isOverflowing
+                if (overflowingLayerState.value != isOverflowing) {
+                    overflowingLayerState.value = isOverflowing
+                }
             }
             .fadedMarqueeScrollDraw(
                 measured = measured,
-                availableWidthState = availableWidthState,
-                contentWidthState = contentWidthState,
+                overflowingLayerState = overflowingLayerState,
                 offsetPx = { offsetPxState.floatValue },
                 startFade = startFade,
                 endFade = endFade,
@@ -185,18 +193,16 @@ private suspend fun runMarqueeScrollLoop(
 
 private fun Modifier.fadedMarqueeScrollDraw(
     measured: MarqueeMeasuredWidths,
-    availableWidthState: IntState,
-    contentWidthState: IntState,
+    overflowingLayerState: State<Boolean>,
     offsetPx: () -> Float,
     startFade: Dp,
     endFade: Dp,
 ): Modifier = graphicsLayer {
-    // Read both the synchronously measured layout widths (ready on frame 1 before draw) and the
-    // snapshot states (triggering layer updates if content width changes while outer size stays
-    // fixed) so offscreen compositing is enabled on the very first overflowing frame.
-    val stateOverflowing =
-        availableWidthState.intValue > 0 && contentWidthState.intValue > availableWidthState.intValue
-    val overflowing = measured.isOverflowing || stateOverflowing
+    // Subscribe to post-layout overflow transitions (when text changes while outer bounds stay
+    // fixed) while using the synchronously measured flag so offscreen compositing is enabled on
+    // the very first overflowing frame without stale state reads.
+    val subscribedOverflowing = overflowingLayerState.value
+    val overflowing = measured.isOverflowing || (measured.availableWidthPx <= 0 && subscribedOverflowing)
     compositingStrategy = if (overflowing) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     measured.isOffscreenLayer = overflowing
 }.drawWithCache {

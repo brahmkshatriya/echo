@@ -402,9 +402,9 @@ private fun SongPlayerItemContent(
         )
 
         val playerViewportHeightPx = viewport.height
-        val chromeOffset = remember(playerSheet, playerViewportHeightPx) {
-            derivedStateOf {
-                val expansion = playerSheet?.expansionProgress?.value ?: 0f
+        val chromeOffset: () -> Int = remember(playerSheet, playerViewportHeightPx) {
+            {
+                val expansion = playerSheet?.currentExpansionProgress() ?: 0f
                 ((1f - expansion) * playerViewportHeightPx * 0.33f).roundToInt()
             }
         }
@@ -437,7 +437,7 @@ private fun SongPlayerItemContent(
         // already positions its content strictly inside safeDrawing insets.
         val insetMask = if (!hasKineticBackdrop && !desktop) {
             Modifier.paddingMask(safeDrawing, playerItemBackgroundColor, gradient = false) {
-                playerSheet?.expansionProgress?.value ?: 0f
+                playerSheet?.currentExpansionProgress() ?: 0f
             }
         } else Modifier
         val hostOpenSleepTimer = LocalOpenSleepTimer.current
@@ -475,7 +475,7 @@ private fun SongPlayerItemContent(
                     isPlaying = controls.isPlaying,
                     expandedForVideo = expandedForVideo,
                     opacity = {
-                        mediaFieldOpacity() * (playerSheet?.expandedControlsAlpha?.value ?: 1f)
+                        mediaFieldOpacity() * (playerSheet?.currentExpandedControlsAlpha() ?: 1f)
                     },
                     windowPadding = safeDrawing,
                     modifier = Modifier.matchParentSize(),
@@ -495,7 +495,7 @@ private fun SongPlayerItemContent(
                     shaderMode = shaderMode,
                     opacity = {
                         shapeFieldOpacity() * shapesOpacity.value *
-                            (playerSheet?.expandedControlsAlpha?.value ?: 1f)
+                            (playerSheet?.currentExpandedControlsAlpha() ?: 1f)
                     },
                     windowPadding = safeDrawing,
                     modifier = Modifier.matchParentSize(),
@@ -883,7 +883,7 @@ private fun SongPlayerItemContent(
                 heroAtTop = { heroScrollProgress == 0f },
                 heroOrigin = heroOrigin,
                 chromeTranslation = {
-                    if (landscape || playerSheet == null) 0f else chromeOffset.value.toFloat()
+                    if (landscape || playerSheet == null) 0f else chromeOffset().toFloat()
                 },
                 description = "${controls.mediaFor(i)?.album ?: "Album"} cover art",
                 expandedAlpha = heroAlpha,
